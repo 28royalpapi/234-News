@@ -58,3 +58,11 @@ The compose file binds port 8000 to localhost. Keep the service behind authentic
 ## Current limitations
 
 This is the foundation milestone, not the complete broadcasting platform. Human editorial approval, AI synthesis, live interviews, virtual presenters and social publishing are not claimed as implemented. News source RSS/sitemap availability is discovered at runtime rather than assumed. An empty source result is recorded honestly.
+
+## Visual media research
+
+The first no-paid-key media discovery connector searches Wikimedia Commons through its public MediaWiki API. It retrieves original-file and file-page URLs, uploader timestamp, media type, and available creator/licence metadata. Commons metadata may be incomplete or free-text: the search endpoint therefore stores every result as an unapproved, illustrative candidate. It never marks a result cleared for broadcast automatically.
+
+Before broadcast, an editor must inspect the Commons file page, the specific licence and its attribution conditions, the media's creation/event date where available, and its relevance to the current story. The uploaded file timestamp is not assumed to be the date the photograph or video was created. Each candidate retains its original file URL, file-page URL, creator field, licence URL and attribution note.
+
+The MediaWiki API client includes a meaningful User-Agent and limits the number of results per request. It retries once after a 429 or 503 response, respecting Retry-After within a bounded wait.

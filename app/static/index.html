@@ -31,7 +31,7 @@
     <main class="main">
       <header class="topbar">
         <div><div class="eyebrow">NEWS OPERATIONS</div><h1>Newsroom overview</h1><p class="muted" id="date-line">Preparing your newsroom…</p></div>
-        <div class="top-actions"><div class="time-card"><span class="pulse"></span><span id="local-clock">--:--:-- WAT</span></div><button class="button button-primary" id="ingest-button">↻ Run source ingestion</button></div>
+        <div class="top-actions"><input class="key-input" id="operator-key" type="password" autocomplete="off" placeholder="Operator key (optional)"><div class="time-card"><span class="pulse"></span><span id="local-clock">--:--:-- WAT</span></div><button class="button button-primary" id="ingest-button">↻ Run source ingestion</button></div>
       </header>
       <section class="hero-strip">
         <div><div class="eyebrow light">TODAY'S EDITORIAL PRIORITY</div><h2 id="today-theme">Loading weekly editorial theme</h2><p id="theme-description">The daily theme sets priorities. Breaking news always takes precedence.</p></div>
@@ -79,7 +79,12 @@
             <div><span class="rule-icon">✓</span><span><strong>Rights are explicit</strong><small>Unknown licence means not cleared for broadcast.</small></span></div>
             <div><span class="rule-icon">✓</span><span><strong>Illustrative assets are labelled</strong><small>Historical or generic footage is not presented as current event evidence.</small></span></div>
           </div>
-          <div class="empty-state compact">No visual assets recorded yet.</div>
+          <form id="visual-search-form" class="visual-search-form">
+            <label for="visual-query">Search public media candidates</label>
+            <div class="search-line"><input id="visual-query" type="search" placeholder="e.g. Lagos power station, Dangote refinery" minlength="2" maxlength="180" required><button class="button button-primary" id="visual-search-button" type="submit">Search media</button></div>
+            <small>Searches Wikimedia Commons. Results remain unapproved until rights and relevance are checked.</small>
+          </form>
+          <div id="visual-results" class="visual-results"><div class="empty-state compact">No visual research candidates yet.</div></div>
         </div>
         <div class="panel" id="sources">
           <div class="panel-heading"><div><div class="eyebrow">CONNECTOR STATUS</div><h3>Source health</h3></div><span class="subtle-tag" id="source-health-summary">Not checked</span></div>

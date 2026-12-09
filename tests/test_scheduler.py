@@ -1,11 +1,14 @@
-from datetime import datetime, time
+from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
-from app.models import Programme, ProgrammeSlot, ResearchDesk, ResearchTask, ResearchAssignment, ProgrammeOccurrence
+from app.models import (
+    Programme, ProgrammeSlot, ResearchDesk, ResearchTask,
+    ResearchAssignment, ProgrammeOccurrence,
+)
 import app.services.scheduler as scheduler
 
 
@@ -13,6 +16,12 @@ class FrozenDateTime(datetime):
     @classmethod
     def now(cls, tz=None):
         return cls(2026, 12, 13, 7, 59, tzinfo=tz or ZoneInfo("Africa/Lagos"))
+
+
+def as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def test_scheduler_creates_monday_advance_jobs_and_theme_desk_assignments(monkeypatch):
@@ -49,11 +58,11 @@ def test_scheduler_creates_monday_advance_jobs_and_theme_desk_assignments(monkey
             "T_MINUS_24H", "T_MINUS_6H", "T_MINUS_2H",
             "T_MINUS_30M", "ON_AIR", "AFTER_BROADCAST",
         }
-        assert by_stage["T_MINUS_24H"].scheduled_at == datetime(
-            2026, 12, 13, 7, 0, tzinfo=ZoneInfo("UTC")
+        assert as_utc(by_stage["T_MINUS_24H"].scheduled_at) == datetime(
+            2026, 12, 13, 7, 0, tzinfo=timezone.utc
         )
-        assert by_stage["AFTER_BROADCAST"].scheduled_at == datetime(
-            2026, 12, 14, 7, 30, tzinfo=ZoneInfo("UTC")
+        assert as_utc(by_stage["AFTER_BROADCAST"].scheduled_at) == datetime(
+            2026, 12, 14, 7, 30, tzinfo=timezone.utc
         )
         assignments = db.query(ResearchAssignment).filter(
             ResearchAssignment.occurrence_id == occurrence.id
@@ -62,7 +71,6 @@ def test_scheduler_creates_monday_advance_jobs_and_theme_desk_assignments(monkey
             "energy-oil-gas", "electricity-infrastructure", "agriculture-environment"
         }
 
-        # Reconciliation is safe to repeat: it must not duplicate occurrences or work.
         assert scheduler.sync_upcoming_occurrences(db, horizon_days=2) == 0
         assert db.query(ProgrammeOccurrence).count() == 1
         assert db.query(ResearchTask).count() == 6

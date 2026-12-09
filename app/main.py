@@ -22,6 +22,7 @@ from app.models import (
 )
 from app.services.editorial import resolve_theme
 from app.services.freshness import classify_freshness
+from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
@@ -82,6 +83,19 @@ def seed_database(db: Session) -> None:
                 crawl_interval_minutes=30 if authority == "primary" else 60,
                 last_status="not_checked",
             ))
+    commons_url = "https://commons.wikimedia.org/"
+    if not db.query(Source).filter(Source.url == commons_url).first():
+        db.add(Source(
+            name="Wikimedia Commons",
+            url=commons_url,
+            source_type="visual_media_source",
+            category="visual",
+            authority_level="secondary",
+            description="Open media catalogue. Individual file licences and attribution must be reviewed.",
+            active=False,
+            crawl_interval_minutes=1440,
+            last_status="api_search_only",
+        ))
     db.commit()
 
 
@@ -355,7 +369,9 @@ def list_visual_assets(db: Session = Depends(get_db)):
     rows = db.query(VisualAsset).order_by(VisualAsset.created_at.desc()).limit(100).all()
     return [{
         "id": a.id, "media_type": a.media_type, "source_url": a.source_url,
-        "creator": a.creator, "description": a.description, "licence_status": a.licence_status,
+        "source_page_url": a.source_page_url, "license_url": a.license_url,
+        "creator": a.creator, "uploaded_at": a.uploaded_at.isoformat() if a.uploaded_at else None,
+        "description": a.description, "licence_status": a.licence_status,
         "reuse_approved": a.reuse_approved, "illustrative_only": a.illustrative_only,
     } for a in rows]
 
@@ -561,6 +577,9 @@ class VisualAssetCreate(BaseModel):
     source_url: str = Field(min_length=8, max_length=1500)
     creator: str | None = None
     location: str | None = None
+    source_page_url: str | None = None
+    license_url: str | None = None
+    uploaded_at: datetime | None = None
     description: str = ""
     relevance: str = ""
     licence_status: str = "unknown"
@@ -648,6 +667,51 @@ def verify_observation(observation_id: str, db: Session = Depends(get_db)):
     row.verified_at = datetime.now(timezone.utc)
     db.commit()
     return {"verified": True, "verified_at": row.verified_at.isoformat()}
+
+
+
+@app.post("/api/visual-research/search", dependencies=[Depends(require_operator)])
+async def visual_research_search(
+    query: str = Query(min_length=2, max_length=180),
+    limit: int = Query(default=8, ge=1, le=12),
+    db: Session = Depends(get_db),
+):
+    try:
+        candidates = await search_commons(query, limit)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"Wikimedia Commons search failed: {exc}") from exc
+    saved = []
+    for item in candidates:
+        asset = db.query(VisualAsset).filter(VisualAsset.source_url == item["source_url"]).first()
+        if asset is None:
+            asset = VisualAsset(
+                media_type=item["media_type"],
+                source_url=item["source_url"],
+                source_page_url=item["source_page_url"],
+                license_url=item["licence_url"] or None,
+                creator=item["creator"],
+                uploaded_at=item["file_upload_timestamp"],
+                description=item["description"],
+                relevance=f"Search query: {query}",
+                licence_status=item["licence_status"],
+                attribution_requirements=item["attribution_requirements"],
+                reuse_approved=False,
+                illustrative_only=True,
+            )
+            db.add(asset)
+            db.flush()
+        saved.append({"asset_id": asset.id, **item})
+    db.commit()
+    return {
+        "provider": "Wikimedia Commons",
+        "query": query,
+        "candidate_count": len(saved),
+        "cleared_for_broadcast": 0,
+        "candidates": saved,
+        "warning": "Search results are candidates only. Review the file page, event/date relevance, individual licence and attribution before use.",
+    }
 
 
 @app.get("/api/source-health")

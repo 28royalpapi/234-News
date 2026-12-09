@@ -19,7 +19,7 @@ function timeLabel(iso) {
   return new Intl.DateTimeFormat("en-NG",{hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"Africa/Lagos"}).format(new Date(iso));
 }
 async function api(path, options={}) {
-  const response = await fetch(path,{headers:{"Content-Type":"application/json",...(options.headers||{})},...options});
+  const response = await fetch(path,{headers:{"Content-Type":"application/json","X-Newsroom-Key":($("operator-key")?.value || "" ),...(options.headers||{})},...options});
   if (!response.ok) {
     const message = await response.text();
     throw new Error(message || ("Request failed ("+response.status+")"));
@@ -114,6 +114,48 @@ $("ingest-button").addEventListener("click", async () => {
     button.textContent = "↻ Run source ingestion";
   }
 });
+
+
+function renderVisualCandidates(rows) {
+  if (!rows.length) {
+    $("visual-results").innerHTML = '<div class="empty-state compact">No candidates were returned for this search.</div>';
+    return;
+  }
+  $("visual-results").innerHTML = rows.map(row => {
+    const thumb = String(row.thumbnail_url || "");
+    const safeThumb = thumb.startsWith("https://upload.wikimedia.org/") ? thumb : "";
+    const filePage = String(row.source_page_url || "");
+    const safePage = filePage.startsWith("https://commons.wikimedia.org/wiki/") ? filePage : "#";
+    return '<article class="media-candidate">'+
+      (safeThumb ? '<img loading="lazy" src="'+esc(safeThumb)+'" alt="'+esc(row.title)+'">' : '')+
+      '<div class="media-candidate-body"><a href="'+esc(safePage)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
+      '<p>'+esc(row.creator || "Creator not supplied")+' · '+esc(row.media_type)+'</p>'+
+      '<div class="media-meta">'+esc(row.licence_name || "Licence unknown")+' · NOT CLEARED</div>'+
+      '<p><a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p></div></article>';
+  }).join("");
+}
+
+$("visual-search-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const query = $("visual-query").value.trim();
+  const button = $("visual-search-button");
+  if (query.length < 2) return;
+  button.disabled = true;
+  button.textContent = "Searching…";
+  $("visual-results").innerHTML = '<div class="empty-state">Checking the media catalogue…</div>';
+  try {
+    const result = await api("/api/visual-research/search?query="+encodeURIComponent(query)+"&limit=8",{method:"POST"});
+    renderVisualCandidates(result.candidates);
+    showToast(result.candidate_count+" media candidates saved. None are cleared for broadcast.");
+  } catch (error) {
+    $("visual-results").innerHTML = '<div class="empty-state">Visual research failed. '+esc(error.message)+'</div>';
+    showToast("Visual research failed: "+error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Search media";
+  }
+});
+
 updateClock();
 setInterval(updateClock,1000);
 refresh();
