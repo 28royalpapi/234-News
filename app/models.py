@@ -90,6 +90,25 @@ class Source(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+
+class SourceObservation(Base):
+    __tablename__ = "source_observations"
+    __table_args__ = (Index("ix_source_observations_published_at", "published_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    source_id: Mapped[str] = mapped_column(ForeignKey("sources.id", ondelete="RESTRICT"))
+    metric_name: Mapped[str] = mapped_column(String(240))
+    value_text: Mapped[str] = mapped_column(Text)
+    unit: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    reference_period: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    source_url: Mapped[str] = mapped_column(String(1500))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    freshness_window_minutes: Mapped[int] = mapped_column(Integer, default=1440)
+    reported_delay_minutes: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class Article(Base):
     __tablename__ = "articles"
     __table_args__ = (

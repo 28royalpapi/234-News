@@ -18,9 +18,10 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, StoryCorrection,
+    VisualAsset, ResearchAssignment, StoryCorrection, SourceObservation,
 )
 from app.services.editorial import resolve_theme
+from app.services.freshness import classify_freshness
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
@@ -500,9 +501,7 @@ def verify_story(story_id: str, payload: StoryVerify, db: Session = Depends(get_
             if item.article_id:
                 article = db.query(Article).filter(Article.id == item.article_id).first()
                 if article:
-                    independent_groups.add(article.syndication_group or item.independent_source_key)
-            else:
-                independent_groups.add(item.independent_source_key)
+                    independent_groups.add(article.syndication_group or article.content_hash)
         if len(independent_groups) < 2:
             raise HTTPException(409, "Corroboration requires at least two independent source groups.")
     if payload.status == "confirmed_by_primary_evidence":
@@ -582,6 +581,73 @@ def create_visual_asset(payload: VisualAssetCreate, db: Session = Depends(get_db
     db.commit()
     return {"id": asset.id, "reuse_approved": asset.reuse_approved,
             "licence_status": asset.licence_status}
+
+
+
+class ObservationCreate(BaseModel):
+    source_id: str
+    metric_name: str = Field(min_length=2, max_length=240)
+    value_text: str = Field(min_length=1, max_length=4000)
+    unit: str | None = None
+    reference_period: str | None = None
+    source_url: str = Field(min_length=8, max_length=1500)
+    published_at: datetime | None = None
+    freshness_window_minutes: int = Field(default=1440, ge=1, le=525600)
+    reported_delay_minutes: int = Field(default=0, ge=0, le=525600)
+
+
+@app.get("/api/observations")
+def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    rows = db.query(SourceObservation).order_by(SourceObservation.retrieved_at.desc()).limit(limit).all()
+    output = []
+    for row in rows:
+        source = db.query(Source).filter(Source.id == row.source_id).first()
+        freshness = classify_freshness(
+            row.published_at, row.freshness_window_minutes, row.reported_delay_minutes
+        )
+        output.append({
+            "id": row.id,
+            "metric_name": row.metric_name,
+            "value": row.value_text,
+            "unit": row.unit,
+            "reference_period": row.reference_period,
+            "source": source.name if source else "Unknown source",
+            "source_url": row.source_url,
+            "publication_timestamp": row.published_at.isoformat() if row.published_at else None,
+            "retrieval_timestamp": row.retrieved_at.isoformat(),
+            "verification_timestamp": row.verified_at.isoformat() if row.verified_at else None,
+            "freshness_window_minutes": row.freshness_window_minutes,
+            "reported_delay_minutes": row.reported_delay_minutes,
+            "freshness": freshness,
+        })
+    return output
+
+
+@app.post("/api/observations", dependencies=[Depends(require_operator)])
+def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)):
+    source = db.query(Source).filter(Source.id == payload.source_id).first()
+    if not source:
+        raise HTTPException(404, "Source not found")
+    row = SourceObservation(
+        **payload.model_dump(),
+        retrieved_at=datetime.now(timezone.utc),
+    )
+    db.add(row)
+    db.commit()
+    freshness = classify_freshness(
+        row.published_at, row.freshness_window_minutes, row.reported_delay_minutes
+    )
+    return {"id": row.id, "freshness": freshness, "is_live": False}
+
+
+@app.post("/api/observations/{observation_id}/verify", dependencies=[Depends(require_operator)])
+def verify_observation(observation_id: str, db: Session = Depends(get_db)):
+    row = db.query(SourceObservation).filter(SourceObservation.id == observation_id).first()
+    if not row:
+        raise HTTPException(404, "Observation not found")
+    row.verified_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"verified": True, "verified_at": row.verified_at.isoformat()}
 
 
 @app.get("/api/source-health")

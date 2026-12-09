@@ -181,6 +181,21 @@ create table if not exists public.crawl_events (
 );
 
 
+create table if not exists public.source_observations (
+  id varchar(36) primary key,
+  source_id varchar(36) not null references public.sources(id) on delete restrict,
+  metric_name varchar(240) not null,
+  value_text text not null,
+  unit varchar(80),
+  reference_period varchar(180),
+  source_url varchar(1500) not null,
+  published_at timestamptz,
+  retrieved_at timestamptz not null,
+  verified_at timestamptz,
+  freshness_window_minutes integer not null default 1440 check (freshness_window_minutes > 0),
+  reported_delay_minutes integer not null default 0 check (reported_delay_minutes >= 0)
+);
+
 create table if not exists public.story_corrections (
   id varchar(36) primary key,
   story_id varchar(36) not null references public.stories(id) on delete cascade,
@@ -206,6 +221,7 @@ create table if not exists public.research_assignments (
   unique(occurrence_id, desk_slug)
 );
 
+create index if not exists ix_source_observations_published_at on public.source_observations(published_at);
 create index if not exists ix_research_assignments_due on public.research_assignments(status, due_at);
 create index if not exists ix_story_corrections_story on public.story_corrections(story_id, created_at);
 
@@ -234,15 +250,16 @@ alter table public.rundown_segments enable row level security;
 alter table public.crawl_events enable row level security;
 alter table public.story_corrections enable row level security;
 alter table public.research_assignments enable row level security;
+alter table public.source_observations enable row level security;
 
 revoke all on table public.programmes, public.programme_slots, public.editorial_themes,
   public.research_desks, public.sources, public.articles, public.stories, public.evidence,
   public.programme_occurrences, public.research_tasks, public.visual_assets, public.rundowns,
   public.rundown_segments, public.crawl_events, public.story_corrections,
-  public.research_assignments from anon, authenticated;
+  public.research_assignments, public.source_observations from anon, authenticated;
 
 grant all on table public.programmes, public.programme_slots, public.editorial_themes,
   public.research_desks, public.sources, public.articles, public.stories, public.evidence,
   public.programme_occurrences, public.research_tasks, public.visual_assets, public.rundowns,
   public.rundown_segments, public.crawl_events, public.story_corrections,
-  public.research_assignments to service_role;
+  public.research_assignments, public.source_observations to service_role;
