@@ -1,13 +1,21 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from __future__ import annotations
 
-class Settings(BaseSettings):
-    app_name: str = "234 Newsroom"
-    environment: str = "development"
-    database_url: str = "sqlite:///./234_newsroom.db"
-    timezone: str = "Africa/Lagos"
-    ingestion_user_agent: str = "234NewsroomBot/0.1"
-    ingestion_timeout_seconds: int = 20
-    ingestion_max_articles_per_source: int = 20
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+import os
+from zoneinfo import ZoneInfo
 
-settings = Settings()
+APP_NAME = "234 Newsroom"
+TIMEZONE_NAME = os.getenv("TIMEZONE", "Africa/Lagos")
+NEWSROOM_TZ = ZoneInfo(TIMEZONE_NAME)
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./234_newsroom.db")
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+APP_ENV = os.getenv("APP_ENV", "development")
+NEWSROOM_API_KEY = os.getenv("NEWSROOM_API_KEY", "")
+ENABLE_SCHEDULER = os.getenv("ENABLE_SCHEDULER", "true").lower() == "true"
+ENABLE_BROWSER_CRAWLER = os.getenv("ENABLE_BROWSER_CRAWLER", "true").lower() == "true"
+CRAWL_USER_AGENT = os.getenv(
+    "CRAWL_USER_AGENT",
+    "234NewsResearchBot/0.1 (+https://example.org/contact)",
+)
+CRAWL_TIMEOUT_SECONDS = float(os.getenv("CRAWL_TIMEOUT_SECONDS", "20"))
+CRAWL_MAX_ARTICLES_PER_SOURCE = int(os.getenv("CRAWL_MAX_ARTICLES_PER_SOURCE", "8"))
+SCHEDULER_INTERVAL_SECONDS = int(os.getenv("SCHEDULER_INTERVAL_SECONDS", "30"))

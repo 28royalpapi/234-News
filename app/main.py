@@ -1,128 +1,745 @@
+from __future__ import annotations
+
+import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime
-from zoneinfo import ZoneInfo
-from fastapi import FastAPI, Depends, HTTPException
-from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
-from app.config import settings
-from app.database import Base, engine, get_db
-from app.models import Programme, Desk, Source, Article, Story, ResearchTask, Rundown, MediaAsset
-from app.services import seed_catalogue, schedule_research, build_rundown, themes_for_week
-from app.ingestion import ingest_source
+
+from app.config import APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ
+from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
+from app.db import Base, SessionLocal, engine, get_db
+from app.models import (
+    Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
+    ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
+    VisualAsset, ResearchAssignment, StoryCorrection, SourceObservation,
+)
+from app.services.editorial import resolve_theme
+from app.services.freshness import classify_freshness
+from app.services.media_research import search_commons
+from app.services.ingestion import crawl_source, run_ingestion
+from app.services.rundown import generate_draft_rundown
+from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+def require_operator(x_newsroom_key: str | None = Header(default=None)) -> None:
+    if APP_ENV == "production" and not NEWSROOM_API_KEY:
+        raise HTTPException(503, "Operator access key is not configured")
+    if NEWSROOM_API_KEY and not secrets.compare_digest(x_newsroom_key or "", NEWSROOM_API_KEY):
+        raise HTTPException(401, "Valid X-Newsroom-Key header required")
+
+
+def seed_database(db: Session) -> None:
+    for slug, name, minutes, start_time, theme_aware, description in PROGRAMMES:
+        programme = db.query(Programme).filter(Programme.slug == slug).first()
+        if programme is None:
+            programme = Programme(
+                slug=slug, name=name, description=description,
+                default_duration_minutes=minutes, theme_aware=theme_aware, active=True,
+            )
+            db.add(programme)
+            db.flush()
+        hh, mm = (int(part) for part in start_time.split(":"))
+        for weekday in range(7):
+            notes = ""
+            if slug == "markets-money" and weekday >= 5:
+                notes = "Weekend format: weekly market wrap, explainers and economic context; do not imply live trading."
+            slot = db.query(ProgrammeSlot).filter(
+                ProgrammeSlot.programme_id == programme.id,
+                ProgrammeSlot.weekday == weekday,
+                ProgrammeSlot.start_time == time(hh, mm),
+            ).first()
+            if slot is None:
+                db.add(ProgrammeSlot(
+                    programme_id=programme.id, weekday=weekday, start_time=time(hh, mm),
+                    duration_minutes=minutes, format_notes=notes, active=True,
+                ))
+
+    for weekday, slug, name, description, topics in WEEKLY_THEMES:
+        if not db.query(EditorialTheme).filter(EditorialTheme.weekday == weekday).first():
+            db.add(EditorialTheme(
+                weekday=weekday, slug=slug, name=name, description=description, topics=topics
+            ))
+
+    for slug, name, remit, keywords, scope in DESKS:
+        if not db.query(ResearchDesk).filter(ResearchDesk.slug == slug).first():
+            db.add(ResearchDesk(
+                slug=slug, name=name, remit=remit, keywords=keywords, scope=scope, active=True
+            ))
+
+    for name, url, source_type, category, authority, description in SOURCES:
+        if not db.query(Source).filter(Source.url == url).first():
+            db.add(Source(
+                name=name, url=url, source_type=source_type, category=category,
+                authority_level=authority, description=description, active=True,
+                crawl_interval_minutes=30 if authority == "primary" else 60,
+                last_status="not_checked",
+            ))
+    commons_url = "https://commons.wikimedia.org/"
+    if not db.query(Source).filter(Source.url == commons_url).first():
+        db.add(Source(
+            name="Wikimedia Commons",
+            url=commons_url,
+            source_type="visual_media_source",
+            category="visual",
+            authority_level="secondary",
+            description="Open media catalogue. Individual file licences and attribution must be reviewed.",
+            active=False,
+            crawl_interval_minutes=1440,
+            last_status="api_search_only",
+        ))
+    db.commit()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
-    from app.database import SessionLocal
-    db = SessionLocal()
-    try: seed_catalogue(db)
-    finally: db.close()
+    with SessionLocal() as db:
+        seed_database(db)
+        sync_upcoming_occurrences(db)
+    if ENABLE_SCHEDULER:
+        start_scheduler()
     yield
+    if ENABLE_SCHEDULER:
+        stop_scheduler()
 
-app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 
-@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+app = FastAPI(
+    title="234 Newsroom API",
+    version="0.1.0",
+    description="Evidence-backed newsroom scheduling, research and media provenance.",
+    lifespan=lifespan,
+)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/")
 def dashboard():
-    from pathlib import Path
-    return (Path(__file__).parent / "static" / "index.html").read_text()
+    return FileResponse(STATIC_DIR / "index.html")
 
-@app.get("/health")
-def health():
-    return {"status": "ok", "service": "234-newsroom-api", "timezone": settings.timezone,
-            "now": datetime.now(ZoneInfo(settings.timezone)).isoformat()}
 
-@app.get("/api/timetable")
-def timetable(db: Session = Depends(get_db)):
-    return {"timezone": settings.timezone, "programmes": [vars_public(p) for p in db.scalars(select(Programme).order_by(Programme.start_time)).all()],
-            "weekly_themes": themes_for_week()}
+@app.get("/api/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {
+        "status": "ok",
+        "database": "connected",
+        "timezone": "Africa/Lagos",
+        "local_time": datetime.now(NEWSROOM_TZ).isoformat(),
+        "scheduler_enabled": ENABLE_SCHEDULER,
+    }
 
-@app.patch("/api/programmes/{programme_id}")
-def update_programme(programme_id: int, payload: dict, db: Session = Depends(get_db)):
-    item = db.get(Programme, programme_id)
-    if not item: raise HTTPException(404, "Programme not found")
-    if "name" in payload: item.name = str(payload["name"])[:160]
-    if "start_time" in payload:
-        value = str(payload["start_time"])
-        if len(value) != 5 or value[2] != ":": raise HTTPException(422, "start_time must be HH:MM")
-        item.start_time = value
-    if "duration_minutes" in payload:
-        value = int(payload["duration_minutes"])
-        if not 1 <= value <= 240: raise HTTPException(422, "duration_minutes must be 1..240")
-        item.duration_minutes = value
-    if "active" in payload: item.active = bool(payload["active"])
-    db.commit(); db.refresh(item)
-    return vars_public(item)
+
+@app.get("/api/dashboard")
+def dashboard_data(db: Session = Depends(get_db)):
+    now = datetime.now(NEWSROOM_TZ)
+    today = now.date()
+    slots = (
+        db.query(ProgrammeSlot, Programme)
+        .join(Programme, Programme.id == ProgrammeSlot.programme_id)
+        .filter(ProgrammeSlot.weekday == today.weekday(), ProgrammeSlot.active.is_(True))
+        .order_by(ProgrammeSlot.start_time)
+        .all()
+    )
+    schedule = []
+    for slot, programme in slots:
+        start_local = datetime.combine(today, slot.start_time, NEWSROOM_TZ)
+        end_local = start_local + timedelta(minutes=slot.duration_minutes)
+        schedule.append({
+            "slot_id": slot.id, "programme_id": programme.id, "name": programme.name,
+            "slug": programme.slug, "start": start_local.isoformat(), "end": end_local.isoformat(),
+            "duration_minutes": slot.duration_minutes, "format_notes": slot.format_notes,
+            "status": "upcoming" if end_local > now else "past",
+            "theme": resolve_theme(today.weekday()) if programme.theme_aware else None,
+        })
+    counts = {
+        "desks": db.query(ResearchDesk).filter(ResearchDesk.active.is_(True)).count(),
+        "sources": db.query(Source).filter(Source.active.is_(True)).count(),
+        "articles": db.query(Article).count(),
+        "stories": db.query(Story).count(),
+        "queued_tasks": db.query(ResearchTask).filter(ResearchTask.status == "queued").count(),
+        "desk_assignments": db.query(ResearchAssignment).count(),
+        "failed_sources": db.query(Source).filter(Source.last_status == "failed").count(),
+    }
+    recent = db.query(Article).order_by(Article.retrieved_at.desc()).limit(8).all()
+    return {
+        "local_date": today.isoformat(),
+        "local_time": now.isoformat(),
+        "timezone": "Africa/Lagos",
+        "theme": resolve_theme(today.weekday()),
+        "counts": counts,
+        "today_schedule": schedule,
+        "recent_articles": [
+            {"id": a.id, "title": a.title, "publisher": a.publisher, "url": a.original_url,
+             "published_at": a.published_at.isoformat() if a.published_at else None,
+             "retrieved_at": a.retrieved_at.isoformat(), "feed_summary": a.feed_summary}
+            for a in recent
+        ],
+    }
+
+
+@app.get("/api/programmes")
+def list_programmes(db: Session = Depends(get_db)):
+    rows = db.query(ProgrammeSlot, Programme).join(
+        Programme, Programme.id == ProgrammeSlot.programme_id
+    ).filter(ProgrammeSlot.active.is_(True)).order_by(
+        ProgrammeSlot.weekday, ProgrammeSlot.start_time
+    ).all()
+    return [{
+        "slot_id": slot.id, "programme_id": programme.id, "programme": programme.name,
+        "slug": programme.slug, "weekday": slot.weekday,
+        "day": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][slot.weekday],
+        "start_time": slot.start_time.strftime("%H:%M"),
+        "duration_minutes": slot.duration_minutes,
+        "presenter": slot.presenter, "format_notes": slot.format_notes,
+        "theme": resolve_theme(slot.weekday) if programme.theme_aware else None,
+    } for slot, programme in rows]
+
+
+class SlotUpdate(BaseModel):
+    start_time: time | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=240)
+    presenter: str | None = None
+    format_notes: str | None = None
+    active: bool | None = None
+
+
+@app.patch("/api/slots/{slot_id}", dependencies=[Depends(require_operator)])
+def update_slot(slot_id: str, payload: SlotUpdate, db: Session = Depends(get_db)):
+    slot = db.query(ProgrammeSlot).filter(ProgrammeSlot.id == slot_id).first()
+    if not slot:
+        raise HTTPException(404, "Programme slot not found")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(slot, key, value)
+    db.commit()
+    return {"updated": True, "slot_id": slot.id}
+
+
+@app.get("/api/themes")
+def list_themes(db: Session = Depends(get_db)):
+    rows = db.query(EditorialTheme).order_by(EditorialTheme.weekday).all()
+    return [{"weekday": r.weekday, "name": r.name, "description": r.description, "topics": r.topics}
+            for r in rows]
+
 
 @app.get("/api/desks")
-def desks(db: Session = Depends(get_db)):
-    return [ {"id": d.id, "slug": d.slug, "name": d.name, "coverage": d.coverage, "active": d.active}
-             for d in db.scalars(select(Desk).order_by(Desk.name)).all() ]
+def list_desks(db: Session = Depends(get_db)):
+    rows = db.query(ResearchDesk).order_by(ResearchDesk.name).all()
+    return [{"slug": r.slug, "name": r.name, "remit": r.remit, "keywords": r.keywords,
+             "scope": r.scope, "active": r.active} for r in rows]
+
 
 @app.get("/api/sources")
-def sources(db: Session = Depends(get_db)):
-    return [{"id": s.id, "name": s.name, "url": s.url, "source_class": s.source_class,
-             "source_type": s.source_type, "feed_url": s.feed_url, "enabled": s.enabled,
-             "last_success_at": s.last_success_at, "last_error": s.last_error}
-            for s in db.scalars(select(Source).order_by(Source.name)).all()]
+def list_sources(db: Session = Depends(get_db)):
+    rows = db.query(Source).order_by(Source.authority_level, Source.name).all()
+    return [{
+        "id": r.id, "name": r.name, "url": r.url, "source_type": r.source_type,
+        "category": r.category, "authority_level": r.authority_level, "active": r.active,
+        "last_status": r.last_status,
+        "last_checked_at": r.last_checked_at.isoformat() if r.last_checked_at else None,
+        "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
+        "last_error": r.last_error,
+    } for r in rows]
 
-@app.patch("/api/sources/{source_id}")
-def update_source(source_id: int, payload: dict, db: Session = Depends(get_db)):
-    source = db.get(Source, source_id)
-    if not source: raise HTTPException(404, "Source not found")
-    if "feed_url" in payload: source.feed_url = payload["feed_url"]
-    if "enabled" in payload: source.enabled = bool(payload["enabled"])
-    db.commit()
-    return {"id": source.id, "name": source.name, "feed_url": source.feed_url, "enabled": source.enabled}
 
-@app.post("/api/sources/{source_id}/ingest")
-def run_ingestion(source_id: int, db: Session = Depends(get_db)):
-    source = db.get(Source, source_id)
-    if not source: raise HTTPException(404, "Source not found")
-    if not source.enabled: raise HTTPException(409, "Source is disabled")
-    return ingest_source(db, source)
+@app.post("/api/ingestion/run", dependencies=[Depends(require_operator)])
+async def manual_ingestion(
+    limit_sources: int = Query(default=6, ge=1, le=24),
+    db: Session = Depends(get_db),
+):
+    return await run_ingestion(db, limit_sources=limit_sources)
+
+
+@app.post("/api/sources/{source_id}/crawl", dependencies=[Depends(require_operator)])
+async def crawl_one_source(source_id: str, db: Session = Depends(get_db)):
+    source = db.query(Source).filter(Source.id == source_id).first()
+    if not source:
+        raise HTTPException(404, "Source not found")
+    return await crawl_source(db, source)
+
 
 @app.get("/api/articles")
-def articles(limit: int = 50, db: Session = Depends(get_db)):
-    limit = max(1, min(limit, 200))
-    return [{"id": a.id, "title": a.title, "url": a.canonical_url, "publisher": a.publisher,
-             "author": a.author, "retrieved_at": a.retrieved_at, "status": a.status}
-            for a in db.scalars(select(Article).order_by(Article.retrieved_at.desc()).limit(limit)).all()]
+def list_articles(limit: int = Query(default=30, ge=1, le=100), db: Session = Depends(get_db)):
+    rows = db.query(Article).order_by(Article.retrieved_at.desc()).limit(limit).all()
+    return [{
+        "id": r.id, "title": r.title, "publisher": r.publisher, "url": r.original_url,
+        "published_at": r.published_at.isoformat() if r.published_at else None,
+        "retrieved_at": r.retrieved_at.isoformat(), "extraction_method": r.extraction_method,
+        "feed_summary": r.feed_summary, "syndication_group": r.syndication_group,
+    } for r in rows]
 
-@app.post("/api/research/schedule")
-def create_research_schedule(payload: dict, db: Session = Depends(get_db)):
-    name = payload.get("programme_name")
-    broadcast = payload.get("broadcast_at")
-    if not name or not broadcast: raise HTTPException(422, "programme_name and timezone-aware broadcast_at are required")
-    try: at = datetime.fromisoformat(broadcast.replace("Z", "+00:00"))
-    except ValueError: raise HTTPException(422, "broadcast_at must be ISO-8601")
-    try: tasks = schedule_research(db, name, at)
-    except ValueError as exc: raise HTTPException(422, str(exc))
-    return [{"id": t.id, "stage": t.stage, "due_at": t.due_at, "status": t.status} for t in tasks]
 
-@app.get("/api/research/tasks")
-def research_tasks(db: Session = Depends(get_db)):
-    return [{"id": t.id, "programme_name": t.programme_name, "broadcast_at": t.broadcast_at,
-             "due_at": t.due_at, "stage": t.stage, "status": t.status}
-            for t in db.scalars(select(ResearchTask).order_by(ResearchTask.due_at)).all()]
+@app.get("/api/tasks")
+def list_tasks(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    rows = db.query(ResearchTask).order_by(ResearchTask.scheduled_at.desc()).limit(limit).all()
+    return [{
+        "id": r.id, "occurrence_id": r.occurrence_id, "stage": r.stage,
+        "scheduled_at": r.scheduled_at.isoformat(), "status": r.status,
+        "attempts": r.attempts, "last_error": r.last_error,
+    } for r in rows]
 
-@app.post("/api/rundowns/validate")
-def validate_rundown(payload: dict):
-    try: return build_rundown(payload["programme_name"], int(payload["target_minutes"]), payload["segments"])
-    except (KeyError, ValueError, TypeError) as exc: raise HTTPException(422, str(exc))
+
+@app.get("/api/occurrences")
+def list_occurrences(
+    from_date: date | None = None, days: int = Query(default=7, ge=1, le=14),
+    db: Session = Depends(get_db),
+):
+    start_day = from_date or datetime.now(NEWSROOM_TZ).date()
+    start = datetime.combine(start_day, time.min, NEWSROOM_TZ).astimezone(timezone.utc)
+    end = start + timedelta(days=days)
+    rows = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.start_at >= start,
+        ProgrammeOccurrence.start_at < end,
+    ).order_by(ProgrammeOccurrence.start_at).all()
+    output = []
+    for row in rows:
+        slot = db.query(ProgrammeSlot).filter(ProgrammeSlot.id == row.slot_id).first()
+        programme = db.query(Programme).filter(Programme.id == slot.programme_id).first() if slot else None
+        output.append({
+            "id": row.id, "programme": programme.name if programme else "Unknown",
+            "start_at": row.start_at.isoformat(), "end_at": row.end_at.isoformat(),
+            "status": row.status, "duration_minutes": slot.duration_minutes if slot else 0,
+        })
+    return output
+
+
+class StoryCreate(BaseModel):
+    headline: str = Field(min_length=8, max_length=1000)
+    summary: str = ""
+    category: str = "general"
+    location: str | None = None
+    programme_id: str | None = None
+    requires_editorial_review: bool = True
+
+
+class EvidenceCreate(BaseModel):
+    claim_text: str = Field(min_length=5, max_length=4000)
+    evidence_excerpt: str = Field(min_length=5, max_length=8000)
+    source_url: str = Field(min_length=8, max_length=1500)
+    independent_source_key: str = Field(min_length=2, max_length=300)
+    evidence_role: str = "supporting"
+    article_id: str | None = None
+
 
 @app.get("/api/stories")
-def stories(db: Session = Depends(get_db)):
-    return [{"id": s.id, "headline": s.headline, "topic": s.topic, "verification_status": s.verification_status,
-             "editorial_status": s.editorial_status, "assigned_programme": s.assigned_programme}
-            for s in db.scalars(select(Story).order_by(Story.created_at.desc()).limit(100)).all()]
+def list_stories(db: Session = Depends(get_db)):
+    rows = db.query(Story).order_by(Story.updated_at.desc()).limit(100).all()
+    return [{
+        "id": s.id, "headline": s.headline, "summary": s.summary, "category": s.category,
+        "verification_status": s.verification_status, "editorial_status": s.editorial_status,
+        "requires_editorial_review": s.requires_editorial_review,
+        "evidence_count": db.query(Evidence).filter(Evidence.story_id == s.id).count(),
+    } for s in rows]
 
-@app.get("/api/media")
-def media(db: Session = Depends(get_db)):
-    return [{"id": m.id, "url": m.url, "description": m.description, "rights_status": m.rights_status,
-             "cleared_for_broadcast": m.cleared_for_broadcast, "illustrative_only": m.illustrative_only}
-            for m in db.scalars(select(MediaAsset).order_by(MediaAsset.id.desc()).limit(100)).all()]
 
-def vars_public(p):
-    return {"id": p.id, "name": p.name, "start_time": p.start_time, "duration_minutes": p.duration_minutes,
-            "format_key": p.format_key, "active": p.active}
+@app.post("/api/stories", dependencies=[Depends(require_operator)])
+def create_story(payload: StoryCreate, db: Session = Depends(get_db)):
+    story = Story(**payload.model_dump())
+    db.add(story)
+    db.commit()
+    db.refresh(story)
+    return {"id": story.id, "headline": story.headline, "verification_status": story.verification_status}
+
+
+@app.post("/api/stories/{story_id}/evidence", dependencies=[Depends(require_operator)])
+def add_evidence(story_id: str, payload: EvidenceCreate, db: Session = Depends(get_db)):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+    if payload.article_id and not db.query(Article).filter(Article.id == payload.article_id).first():
+        raise HTTPException(404, "Article not found")
+    evidence = Evidence(story_id=story_id, **payload.model_dump())
+    db.add(evidence)
+    story.verification_status = "developing"
+    story.editorial_status = "needs_review"
+    db.commit()
+    return {"id": evidence.id, "evidence_linked": True}
+
+
+@app.get("/api/visual-assets")
+def list_visual_assets(db: Session = Depends(get_db)):
+    rows = db.query(VisualAsset).order_by(VisualAsset.created_at.desc()).limit(100).all()
+    return [{
+        "id": a.id, "media_type": a.media_type, "source_url": a.source_url,
+        "source_page_url": a.source_page_url, "license_url": a.license_url,
+        "creator": a.creator, "uploaded_at": a.uploaded_at.isoformat() if a.uploaded_at else None,
+        "description": a.description, "licence_status": a.licence_status,
+        "reuse_approved": a.reuse_approved, "illustrative_only": a.illustrative_only,
+    } for a in rows]
+
+
+@app.get("/api/rundowns")
+def list_rundowns(db: Session = Depends(get_db)):
+    rows = db.query(Rundown).order_by(Rundown.generated_at.desc()).limit(50).all()
+    return [{
+        "id": r.id, "occurrence_id": r.occurrence_id, "target_duration_minutes": r.target_duration_minutes,
+        "shortage_minutes": r.shortage_minutes, "status": r.status,
+        "generated_at": r.generated_at.isoformat(),
+        "segments": [{
+            "position": s.position, "title": s.title, "duration_minutes": s.duration_minutes,
+            "editorial_status": s.editorial_status,
+        } for s in db.query(RundownSegment).filter(RundownSegment.rundown_id == r.id).order_by(RundownSegment.position)],
+    } for r in rows]
+
+
+@app.post("/api/rundowns/{occurrence_id}/generate", dependencies=[Depends(require_operator)])
+def generate_rundown(occurrence_id: str, db: Session = Depends(get_db)):
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == occurrence_id
+    ).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    rundown = generate_draft_rundown(db, occurrence)
+    segments = db.query(RundownSegment).filter(
+        RundownSegment.rundown_id == rundown.id
+    ).order_by(RundownSegment.position).all()
+    return {
+        "id": rundown.id, "status": rundown.status,
+        "target_duration_minutes": rundown.target_duration_minutes,
+        "shortage_minutes": rundown.shortage_minutes,
+        "segment_total_minutes": sum(s.duration_minutes for s in segments),
+        "segments": [{"title": s.title, "duration_minutes": s.duration_minutes} for s in segments],
+    }
+
+
+
+@app.get("/api/assignments")
+def list_assignments(
+    status: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = db.query(ResearchAssignment, ResearchDesk, ProgrammeOccurrence).join(
+        ResearchDesk, ResearchDesk.slug == ResearchAssignment.desk_slug
+    ).join(
+        ProgrammeOccurrence, ProgrammeOccurrence.id == ResearchAssignment.occurrence_id
+    )
+    if status:
+        query = query.filter(ResearchAssignment.status == status)
+    rows = query.order_by(ResearchAssignment.due_at.asc()).limit(limit).all()
+    output = []
+    for assignment, desk, occurrence in rows:
+        slot = db.query(ProgrammeSlot).filter(ProgrammeSlot.id == occurrence.slot_id).first()
+        programme = db.query(Programme).filter(Programme.id == slot.programme_id).first() if slot else None
+        output.append({
+            "id": assignment.id,
+            "desk_slug": desk.slug,
+            "desk": desk.name,
+            "programme": programme.name if programme else "Unknown",
+            "occurrence_id": occurrence.id,
+            "broadcast_start": occurrence.start_at.isoformat(),
+            "due_at": assignment.due_at.isoformat(),
+            "priority": assignment.priority,
+            "instructions": assignment.instructions,
+            "status": assignment.status,
+        })
+    return output
+
+
+class AssignmentUpdate(BaseModel):
+    status: str
+
+
+@app.patch("/api/assignments/{assignment_id}", dependencies=[Depends(require_operator)])
+def update_assignment(
+    assignment_id: str, payload: AssignmentUpdate, db: Session = Depends(get_db)
+):
+    allowed = {"assigned", "in_progress", "ready_for_review", "blocked", "completed"}
+    if payload.status not in allowed:
+        raise HTTPException(422, "Unsupported research assignment status")
+    assignment = db.query(ResearchAssignment).filter(
+        ResearchAssignment.id == assignment_id
+    ).first()
+    if not assignment:
+        raise HTTPException(404, "Research assignment not found")
+    assignment.status = payload.status
+    db.commit()
+    return {"updated": True, "id": assignment.id, "status": assignment.status}
+
+
+@app.get("/api/dossiers/{story_id}")
+def get_dossier(story_id: str, db: Session = Depends(get_db)):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+    evidence = db.query(Evidence).filter(Evidence.story_id == story_id).all()
+    corrections = db.query(StoryCorrection).filter(
+        StoryCorrection.story_id == story_id
+    ).order_by(StoryCorrection.created_at).all()
+    return {
+        "story": {
+            "id": story.id, "headline": story.headline, "summary": story.summary,
+            "category": story.category, "location": story.location,
+            "verification_status": story.verification_status,
+            "editorial_status": story.editorial_status,
+            "requires_editorial_review": story.requires_editorial_review,
+        },
+        "evidence": [{
+            "id": row.id, "claim_text": row.claim_text,
+            "evidence_excerpt": row.evidence_excerpt, "source_url": row.source_url,
+            "evidence_role": row.evidence_role,
+            "independent_source_key": row.independent_source_key,
+            "article_id": row.article_id,
+        } for row in evidence],
+        "correction_history": [{
+            "created_at": row.created_at.isoformat(), "previous_headline": row.previous_headline,
+            "revised_headline": row.revised_headline, "previous_summary": row.previous_summary,
+            "revised_summary": row.revised_summary, "reason": row.reason,
+            "corrected_by": row.corrected_by,
+        } for row in corrections],
+    }
+
+
+class StoryVerify(BaseModel):
+    status: str
+
+
+@app.post("/api/stories/{story_id}/verify", dependencies=[Depends(require_operator)])
+def verify_story(story_id: str, payload: StoryVerify, db: Session = Depends(get_db)):
+    allowed = {"unverified", "developing", "corroborated", "confirmed_by_primary_evidence", "disputed"}
+    if payload.status not in allowed:
+        raise HTTPException(422, "Use the correction endpoint to record a correction")
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+    evidence_rows = db.query(Evidence).filter(Evidence.story_id == story_id).all()
+    if payload.status == "corroborated":
+        independent_groups = set()
+        for item in evidence_rows:
+            if item.article_id:
+                article = db.query(Article).filter(Article.id == item.article_id).first()
+                if article:
+                    independent_groups.add(article.syndication_group or article.content_hash)
+        if len(independent_groups) < 2:
+            raise HTTPException(409, "Corroboration requires at least two independent source groups.")
+    if payload.status == "confirmed_by_primary_evidence":
+        primary_found = False
+        for item in evidence_rows:
+            if item.evidence_role != "primary" or not item.article_id:
+                continue
+            article = db.query(Article).filter(Article.id == item.article_id).first()
+            source = db.query(Source).filter(Source.id == article.source_id).first() if article else None
+            if source and source.authority_level == "primary":
+                primary_found = True
+                break
+        if not primary_found:
+            raise HTTPException(409, "Primary confirmation requires evidence from a registered primary source.")
+    story.verification_status = payload.status
+    story.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"updated": True, "verification_status": story.verification_status,
+            "evidence_records": len(evidence_rows)}
+
+
+class StoryCorrectionCreate(BaseModel):
+    revised_headline: str = Field(min_length=8, max_length=1000)
+    revised_summary: str = ""
+    reason: str = Field(min_length=8, max_length=4000)
+    corrected_by: str = "editorial"
+
+
+@app.post("/api/stories/{story_id}/corrections", dependencies=[Depends(require_operator)])
+def correct_story(story_id: str, payload: StoryCorrectionCreate, db: Session = Depends(get_db)):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+    correction = StoryCorrection(
+        story_id=story.id,
+        previous_headline=story.headline,
+        revised_headline=payload.revised_headline,
+        previous_summary=story.summary,
+        revised_summary=payload.revised_summary,
+        reason=payload.reason,
+        corrected_by=payload.corrected_by,
+    )
+    db.add(correction)
+    story.headline = payload.revised_headline
+    story.summary = payload.revised_summary
+    story.verification_status = "corrected"
+    story.editorial_status = "needs_review"
+    story.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"correction_recorded": True, "correction_id": correction.id,
+            "verification_status": story.verification_status}
+
+
+class VisualAssetCreate(BaseModel):
+    story_id: str | None = None
+    media_type: str = "image"
+    source_url: str = Field(min_length=8, max_length=1500)
+    creator: str | None = None
+    location: str | None = None
+    source_page_url: str | None = None
+    license_url: str | None = None
+    uploaded_at: datetime | None = None
+    description: str = ""
+    relevance: str = ""
+    licence_status: str = "unknown"
+    attribution_requirements: str = ""
+    reuse_approved: bool = False
+    illustrative_only: bool = False
+
+
+@app.post("/api/visual-assets", dependencies=[Depends(require_operator)])
+def create_visual_asset(payload: VisualAssetCreate, db: Session = Depends(get_db)):
+    approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
+    if payload.reuse_approved and payload.licence_status not in approved_licences:
+        raise HTTPException(409, "An unknown or unverified licence cannot be cleared for broadcast")
+    if payload.story_id and not db.query(Story).filter(Story.id == payload.story_id).first():
+        raise HTTPException(404, "Story not found")
+    asset = VisualAsset(**payload.model_dump())
+    db.add(asset)
+    db.commit()
+    return {"id": asset.id, "reuse_approved": asset.reuse_approved,
+            "licence_status": asset.licence_status}
+
+
+
+class ObservationCreate(BaseModel):
+    source_id: str
+    metric_name: str = Field(min_length=2, max_length=240)
+    value_text: str = Field(min_length=1, max_length=4000)
+    unit: str | None = None
+    reference_period: str | None = None
+    source_url: str = Field(min_length=8, max_length=1500)
+    published_at: datetime | None = None
+    freshness_window_minutes: int = Field(default=1440, ge=1, le=525600)
+    reported_delay_minutes: int = Field(default=0, ge=0, le=525600)
+
+
+@app.get("/api/observations")
+def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    rows = db.query(SourceObservation).order_by(SourceObservation.retrieved_at.desc()).limit(limit).all()
+    output = []
+    for row in rows:
+        source = db.query(Source).filter(Source.id == row.source_id).first()
+        freshness = classify_freshness(
+            row.published_at, row.freshness_window_minutes, row.reported_delay_minutes
+        )
+        output.append({
+            "id": row.id,
+            "metric_name": row.metric_name,
+            "value": row.value_text,
+            "unit": row.unit,
+            "reference_period": row.reference_period,
+            "source": source.name if source else "Unknown source",
+            "source_url": row.source_url,
+            "publication_timestamp": row.published_at.isoformat() if row.published_at else None,
+            "retrieval_timestamp": row.retrieved_at.isoformat(),
+            "verification_timestamp": row.verified_at.isoformat() if row.verified_at else None,
+            "freshness_window_minutes": row.freshness_window_minutes,
+            "reported_delay_minutes": row.reported_delay_minutes,
+            "freshness": freshness,
+        })
+    return output
+
+
+@app.post("/api/observations", dependencies=[Depends(require_operator)])
+def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)):
+    source = db.query(Source).filter(Source.id == payload.source_id).first()
+    if not source:
+        raise HTTPException(404, "Source not found")
+    row = SourceObservation(
+        **payload.model_dump(),
+        retrieved_at=datetime.now(timezone.utc),
+    )
+    db.add(row)
+    db.commit()
+    freshness = classify_freshness(
+        row.published_at, row.freshness_window_minutes, row.reported_delay_minutes
+    )
+    return {"id": row.id, "freshness": freshness, "is_live": False}
+
+
+@app.post("/api/observations/{observation_id}/verify", dependencies=[Depends(require_operator)])
+def verify_observation(observation_id: str, db: Session = Depends(get_db)):
+    row = db.query(SourceObservation).filter(SourceObservation.id == observation_id).first()
+    if not row:
+        raise HTTPException(404, "Observation not found")
+    row.verified_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"verified": True, "verified_at": row.verified_at.isoformat()}
+
+
+
+@app.post("/api/visual-research/search", dependencies=[Depends(require_operator)])
+async def visual_research_search(
+    query: str = Query(min_length=2, max_length=180),
+    limit: int = Query(default=8, ge=1, le=12),
+    db: Session = Depends(get_db),
+):
+    try:
+        candidates = await search_commons(query, limit)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"Wikimedia Commons search failed: {exc}") from exc
+    saved = []
+    for item in candidates:
+        asset = db.query(VisualAsset).filter(VisualAsset.source_url == item["source_url"]).first()
+        if asset is None:
+            asset = VisualAsset(
+                media_type=item["media_type"],
+                source_url=item["source_url"],
+                source_page_url=item["source_page_url"],
+                license_url=item["licence_url"] or None,
+                creator=item["creator"],
+                uploaded_at=item["file_upload_timestamp"],
+                description=item["description"],
+                relevance=f"Search query: {query}",
+                licence_status=item["licence_status"],
+                attribution_requirements=item["attribution_requirements"],
+                reuse_approved=False,
+                illustrative_only=True,
+            )
+            db.add(asset)
+            db.flush()
+        saved.append({"asset_id": asset.id, **item})
+    db.commit()
+    return {
+        "provider": "Wikimedia Commons",
+        "query": query,
+        "candidate_count": len(saved),
+        "cleared_for_broadcast": 0,
+        "candidates": saved,
+        "warning": "Search results are candidates only. Review the file page, event/date relevance, individual licence and attribution before use.",
+    }
+
+
+@app.get("/api/source-health")
+def source_health(db: Session = Depends(get_db)):
+    rows = db.query(Source).all()
+    return {
+        "total": len(rows),
+        "not_checked": sum(1 for r in rows if r.last_status == "not_checked"),
+        "success": sum(1 for r in rows if r.last_status in {"success", "no_items"}),
+        "failed": sum(1 for r in rows if r.last_status == "failed"),
+        "sources": [{"name": r.name, "url": r.url, "status": r.last_status,
+                     "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
+                     "error": r.last_error} for r in rows],
+    }
+
+
+@app.get("/api/research-readiness")
+def research_readiness(db: Session = Depends(get_db)):
+    return {
+        "scheduler_enabled": ENABLE_SCHEDULER,
+        "llm": {
+            "status": "not_configured",
+            "detail": "Research ingestion and evidence storage work without a model. Configure local Ollama before enabling AI-generated research synthesis."
+        },
+        "crawler": {
+            "primary": "RSS/Atom + HTTP/Trafilatura",
+            "browser_fallback": "Crawl4AI, then Playwright",
+            "paid_crawling_api_required": False,
+        },
+        "editorial_rule": "No story is treated as verified merely because multiple publishers repeat it.",
+    }

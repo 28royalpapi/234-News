@@ -1,46 +1,100 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>234 Newsroom</title>
-<style>
-:root{font-family:Inter,system-ui,sans-serif;color:#e9edf4;background:#10151d}*{box-sizing:border-box}body{margin:0}
-header{padding:22px 5vw;border-bottom:1px solid #28313e;display:flex;justify-content:space-between;align-items:center}
-.brand{font-weight:800;font-size:22px;letter-spacing:.3px}.brand span{color:#e8a84a}
-main{max-width:1280px;margin:30px auto;padding:0 22px}.muted{color:#98a5b5}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.panel,.metric{background:#19212c;border:1px solid #2b3543;border-radius:12px;padding:18px}.metric strong{font-size:28px;display:block;margin-top:8px}
-h1{font-size:30px;margin:0 0 8px}h2{font-size:18px;margin:0 0 15px}.section{margin-top:22px}.row{display:flex;gap:12px;flex-wrap:wrap}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px;border-bottom:1px solid #303a47;font-size:14px}th{color:#aab6c5}
-.pill{display:inline-block;padding:4px 8px;border-radius:20px;background:#25394a;color:#9ed5f5;font-size:12px}
-button{background:#e8a84a;border:0;border-radius:7px;padding:9px 13px;font-weight:700;cursor:pointer}
-input{background:#111923;color:white;border:1px solid #384555;padding:9px;border-radius:7px}
-@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}header{padding:18px}main{padding:0 14px}}@media(max-width:480px){.grid{grid-template-columns:1fr}}
-</style></head><body>
-<header><div class="brand"><span>234</span> NEWSROOM</div><div class="muted">Editorial operations · Africa/Lagos</div></header>
-<main><h1>Newsroom overview</h1><p class="muted">Evidence-led reporting operations. Research status is only reported when backed by stored records.</p>
-<div class="grid section">
-<div class="metric"><span class="muted">Programmes</span><strong id="programmes">—</strong></div>
-<div class="metric"><span class="muted">Research desks</span><strong id="desks">—</strong></div>
-<div class="metric"><span class="muted">Registered sources</span><strong id="sources">—</strong></div>
-<div class="metric"><span class="muted">Retrieved articles</span><strong id="articles">—</strong></div></div>
-<div class="panel section"><div class="row" style="justify-content:space-between"><h2>Today's programme structure</h2><span class="pill" id="clock">Loading local time…</span></div>
-<table><thead><tr><th>WAT</th><th>Programme</th><th>Duration</th><th>Format</th></tr></thead><tbody id="schedule"></tbody></table></div>
-<div class="grid section" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
-<div class="panel"><h2>Research desks</h2><div id="desk-list" class="muted">Loading…</div></div>
-<div class="panel"><h2>Source registry</h2><div id="source-list" class="muted">Loading…</div></div></div>
-<div class="panel section"><h2>Latest retrieved articles</h2><div id="article-list" class="muted">No articles retrieved yet. Configure a source RSS/Atom feed before ingestion; feeds are never guessed.</div></div>
-</main>
-<script>
-async function get(path){const r=await fetch(path);if(!r.ok)throw Error(await r.text());return r.json()}
-async function load(){try{
-const [t,d,s,a]=await Promise.all([get('/api/timetable'),get('/api/desks'),get('/api/sources'),get('/api/articles')]);
-document.getElementById('programmes').textContent=t.programmes.length;
-document.getElementById('desks').textContent=d.length;
-document.getElementById('sources').textContent=s.length;
-document.getElementById('articles').textContent=a.length;
-document.getElementById('clock').textContent=new Intl.DateTimeFormat('en-NG',{timeZone:'Africa/Lagos',dateStyle:'medium',timeStyle:'short'}).format(new Date())+' WAT';
-document.getElementById('schedule').innerHTML=t.programmes.map(p=>'<tr><td>'+p.start_time+'</td><td>'+p.name+'</td><td>'+p.duration_minutes+' min</td><td><span class="pill">'+p.format_key+'</span></td></tr>').join('');
-document.getElementById('desk-list').innerHTML=d.map(x=>'<p><b>'+x.name+'</b><br><small>'+x.coverage.join(' · ')+'</small></p>').join('');
-document.getElementById('source-list').innerHTML=s.map(x=>'<p><b>'+x.name+'</b><br><small>'+x.source_class+' · '+(x.feed_url?'feed configured':'feed not configured')+'</small></p>').join('');
-document.getElementById('article-list').innerHTML=a.length?a.map(x=>'<p><a style="color:#9ed5f5" href="'+x.url+'" target="_blank" rel="noopener">'+x.title+'</a><br><small>'+x.publisher+' · retrieved '+x.retrieved_at+'</small></p>').join(''):'No articles retrieved yet. Configure an RSS/Atom feed on a source, then run ingestion from the API.';
-}catch(e){document.body.insertAdjacentHTML('beforeend','<p style="color:#ff8e8e;padding:20px">API connection failed: '+e.message+'</p>')}}
-load();
-</script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a27">
+  <title>234 Newsroom</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">234</div><div><strong>NEWSROOM</strong><span>Editorial intelligence</span></div></div>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav class="nav">
+        <a class="nav-link active" href="#overview"><span>◫</span> Overview</a>
+        <a class="nav-link" href="#schedule"><span>▦</span> Programme calendar</a>
+        <a class="nav-link" href="#research"><span>⌘</span> Research department</a>
+        <a class="nav-link" href="#stories"><span>▤</span> Story dossiers</a>
+        <a class="nav-link" href="#visuals"><span>▧</span> Visual research</a>
+        <a class="nav-link" href="#sources"><span>◎</span> Source health</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="system-card"><span class="pulse"></span><div><strong>Newsroom engine</strong><small id="engine-state">Checking services…</small></div></div>
+        <div class="sidebar-foot">234 News · Nigeria<br>All times Africa/Lagos</div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div><div class="eyebrow">NEWS OPERATIONS</div><h1>Newsroom overview</h1><p class="muted" id="date-line">Preparing your newsroom…</p></div>
+        <div class="top-actions"><input class="key-input" id="operator-key" type="password" autocomplete="off" placeholder="Operator key (optional)"><div class="time-card"><span class="pulse"></span><span id="local-clock">--:--:-- WAT</span></div><button class="button button-primary" id="ingest-button">↻ Run source ingestion</button></div>
+      </header>
+      <section class="hero-strip">
+        <div><div class="eyebrow light">TODAY'S EDITORIAL PRIORITY</div><h2 id="today-theme">Loading weekly editorial theme</h2><p id="theme-description">The daily theme sets priorities. Breaking news always takes precedence.</p></div>
+        <div class="hero-meta"><span class="live-dot"></span><span>7-day newsroom operation</span><span class="hero-divider"></span><span>WAT · UTC+1</span></div>
+      </section>
+      <section class="stat-grid" id="stats">
+        <article class="stat-card"><div class="stat-label">Research desks</div><div class="stat-value" id="stat-desks">—</div><div class="stat-note">Specialist teams configured</div></article>
+        <article class="stat-card"><div class="stat-label">Registered sources</div><div class="stat-value" id="stat-sources">—</div><div class="stat-note">Institutional and publisher sources</div></article>
+        <article class="stat-card"><div class="stat-label">Articles retrieved</div><div class="stat-value" id="stat-articles">—</div><div class="stat-note">Actual stored source material</div></article>
+        <article class="stat-card"><div class="stat-label">Queued research tasks</div><div class="stat-value" id="stat-tasks">—</div><div class="stat-note">Advance programme preparation</div></article>
+      </section>
+      <section class="content-grid">
+        <div class="panel schedule-panel" id="overview">
+          <div class="panel-heading"><div><div class="eyebrow">ON THE RUNDOWN</div><h3>Today's programme schedule</h3></div><span class="subtle-tag">13 programme windows</span></div>
+          <div id="today-schedule" class="schedule-list"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+        </div>
+        <div class="panel readiness-panel">
+          <div class="panel-heading"><div><div class="eyebrow">SYSTEM READINESS</div><h3>Research infrastructure</h3></div><span class="status-pill status-neutral" id="readiness-pill">Checking</span></div>
+          <div class="readiness-row"><div class="readiness-icon">⌁</div><div><strong>Self-hosted retrieval</strong><small>RSS · Atom · sitemaps · HTTP</small></div><span class="status-pill status-good">Configured</span></div>
+          <div class="readiness-row"><div class="readiness-icon">▣</div><div><strong>Browser extraction</strong><small>Crawl4AI · Playwright fallback</small></div><span class="status-pill status-good">Integrated</span></div>
+          <div class="readiness-row"><div class="readiness-icon">⌘</div><div><strong>Evidence verification</strong><small>Source-linked dossiers and evidence records</small></div><span class="status-pill status-good">Structured</span></div>
+          <div class="readiness-row"><div class="readiness-icon">✧</div><div><strong>Local AI synthesis</strong><small id="llm-readiness">Waiting for local model configuration</small></div><span class="status-pill status-neutral" id="llm-pill">Not configured</span></div>
+          <p class="notice">AI-generated research is not claimed to be active until a local model is configured. Research retrieval and evidence storage do not require one.</p>
+        </div>
+      </section>
+      <section class="panel" id="schedule">
+        <div class="panel-heading"><div><div class="eyebrow">EDITORIAL WEEK</div><h3>Weekly theme map</h3></div><span class="muted small">Daily Sector Watch · Deep Dive · Big Conversation</span></div>
+        <div class="theme-grid" id="theme-grid"><div class="skeleton"></div></div>
+      </section>
+      <section class="content-grid">
+        <div class="panel" id="research">
+          <div class="panel-heading"><div><div class="eyebrow">SPECIALISED DESKS</div><h3>AI research department</h3></div><span class="subtle-tag" id="desk-count">12 desks</span></div>
+          <div class="desk-grid" id="desk-list"><div class="skeleton"></div></div>
+        </div>
+        <div class="panel" id="stories">
+          <div class="panel-heading"><div><div class="eyebrow">LATEST RETRIEVALS</div><h3>Recent source material</h3></div><a class="text-link" href="#sources">Source health →</a></div>
+          <div id="recent-articles" class="article-list"><div class="empty-state">No articles have been ingested yet. Start a source ingestion run to retrieve public material.</div></div>
+        </div>
+      </section>
+      <section class="content-grid">
+        <div class="panel" id="visuals">
+          <div class="panel-heading"><div><div class="eyebrow">PRODUCTION RESEARCH</div><h3>Visual asset controls</h3></div></div>
+          <div class="visual-rules">
+            <div><span class="rule-icon">✓</span><span><strong>Provenance required</strong><small>Every image or clip retains its source URL and creator.</small></span></div>
+            <div><span class="rule-icon">✓</span><span><strong>Rights are explicit</strong><small>Unknown licence means not cleared for broadcast.</small></span></div>
+            <div><span class="rule-icon">✓</span><span><strong>Illustrative assets are labelled</strong><small>Historical or generic footage is not presented as current event evidence.</small></span></div>
+          </div>
+          <form id="visual-search-form" class="visual-search-form">
+            <label for="visual-query">Search public media candidates</label>
+            <div class="search-line"><input id="visual-query" type="search" placeholder="e.g. Lagos power station, Dangote refinery" minlength="2" maxlength="180" required><button class="button button-primary" id="visual-search-button" type="submit">Search media</button></div>
+            <small>Searches Wikimedia Commons. Results remain unapproved until rights and relevance are checked.</small>
+          </form>
+          <div id="visual-results" class="visual-results"><div class="empty-state compact">No visual research candidates yet.</div></div>
+        </div>
+        <div class="panel" id="sources">
+          <div class="panel-heading"><div><div class="eyebrow">CONNECTOR STATUS</div><h3>Source health</h3></div><span class="subtle-tag" id="source-health-summary">Not checked</span></div>
+          <div id="source-health" class="source-list"><div class="empty-state">Source checks will appear here after ingestion.</div></div>
+        </div>
+      </section>
+      <footer class="footer"><span>234 Newsroom · Foundation build</span><span>Evidence first. No invented stories. No false live labels.</span></footer>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
