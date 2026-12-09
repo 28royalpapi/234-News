@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>234 Newsroom</title>
+<style>
+:root{font-family:Inter,system-ui,sans-serif;color:#e9edf4;background:#10151d}*{box-sizing:border-box}body{margin:0}
+header{padding:22px 5vw;border-bottom:1px solid #28313e;display:flex;justify-content:space-between;align-items:center}
+.brand{font-weight:800;font-size:22px;letter-spacing:.3px}.brand span{color:#e8a84a}
+main{max-width:1280px;margin:30px auto;padding:0 22px}.muted{color:#98a5b5}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.panel,.metric{background:#19212c;border:1px solid #2b3543;border-radius:12px;padding:18px}.metric strong{font-size:28px;display:block;margin-top:8px}
+h1{font-size:30px;margin:0 0 8px}h2{font-size:18px;margin:0 0 15px}.section{margin-top:22px}.row{display:flex;gap:12px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px;border-bottom:1px solid #303a47;font-size:14px}th{color:#aab6c5}
+.pill{display:inline-block;padding:4px 8px;border-radius:20px;background:#25394a;color:#9ed5f5;font-size:12px}
+button{background:#e8a84a;border:0;border-radius:7px;padding:9px 13px;font-weight:700;cursor:pointer}
+input{background:#111923;color:white;border:1px solid #384555;padding:9px;border-radius:7px}
+@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}header{padding:18px}main{padding:0 14px}}@media(max-width:480px){.grid{grid-template-columns:1fr}}
+</style></head><body>
+<header><div class="brand"><span>234</span> NEWSROOM</div><div class="muted">Editorial operations · Africa/Lagos</div></header>
+<main><h1>Newsroom overview</h1><p class="muted">Evidence-led reporting operations. Research status is only reported when backed by stored records.</p>
+<div class="grid section">
+<div class="metric"><span class="muted">Programmes</span><strong id="programmes">—</strong></div>
+<div class="metric"><span class="muted">Research desks</span><strong id="desks">—</strong></div>
+<div class="metric"><span class="muted">Registered sources</span><strong id="sources">—</strong></div>
+<div class="metric"><span class="muted">Retrieved articles</span><strong id="articles">—</strong></div></div>
+<div class="panel section"><div class="row" style="justify-content:space-between"><h2>Today's programme structure</h2><span class="pill" id="clock">Loading local time…</span></div>
+<table><thead><tr><th>WAT</th><th>Programme</th><th>Duration</th><th>Format</th></tr></thead><tbody id="schedule"></tbody></table></div>
+<div class="grid section" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+<div class="panel"><h2>Research desks</h2><div id="desk-list" class="muted">Loading…</div></div>
+<div class="panel"><h2>Source registry</h2><div id="source-list" class="muted">Loading…</div></div></div>
+<div class="panel section"><h2>Latest retrieved articles</h2><div id="article-list" class="muted">No articles retrieved yet. Configure a source RSS/Atom feed before ingestion; feeds are never guessed.</div></div>
+</main>
+<script>
+async function get(path){const r=await fetch(path);if(!r.ok)throw Error(await r.text());return r.json()}
+async function load(){try{
+const [t,d,s,a]=await Promise.all([get('/api/timetable'),get('/api/desks'),get('/api/sources'),get('/api/articles')]);
+document.getElementById('programmes').textContent=t.programmes.length;
+document.getElementById('desks').textContent=d.length;
+document.getElementById('sources').textContent=s.length;
+document.getElementById('articles').textContent=a.length;
+document.getElementById('clock').textContent=new Intl.DateTimeFormat('en-NG',{timeZone:'Africa/Lagos',dateStyle:'medium',timeStyle:'short'}).format(new Date())+' WAT';
+document.getElementById('schedule').innerHTML=t.programmes.map(p=>'<tr><td>'+p.start_time+'</td><td>'+p.name+'</td><td>'+p.duration_minutes+' min</td><td><span class="pill">'+p.format_key+'</span></td></tr>').join('');
+document.getElementById('desk-list').innerHTML=d.map(x=>'<p><b>'+x.name+'</b><br><small>'+x.coverage.join(' · ')+'</small></p>').join('');
+document.getElementById('source-list').innerHTML=s.map(x=>'<p><b>'+x.name+'</b><br><small>'+x.source_class+' · '+(x.feed_url?'feed configured':'feed not configured')+'</small></p>').join('');
+document.getElementById('article-list').innerHTML=a.length?a.map(x=>'<p><a style="color:#9ed5f5" href="'+x.url+'" target="_blank" rel="noopener">'+x.title+'</a><br><small>'+x.publisher+' · retrieved '+x.retrieved_at+'</small></p>').join(''):'No articles retrieved yet. Configure an RSS/Atom feed on a source, then run ingestion from the API.';
+}catch(e){document.body.insertAdjacentHTML('beforeend','<p style="color:#ff8e8e;padding:20px">API connection failed: '+e.message+'</p>')}}
+load();
+</script></body></html>

@@ -1,0 +1,68 @@
+"""Canonical, editable seed catalogue for the Nigerian newsroom."""
+from datetime import time
+
+WEEKLY_THEMES = {
+    0: ("Energy Africa", "Oil, gas, electricity, refineries, renewable energy and infrastructure"),
+    1: ("Nigeria Politics & Governance", "Government, public policy, elections, institutions, law and accountability"),
+    2: ("Business, Economy & Markets", "Banking, inflation, exchange rates, investments, jobs, trade and companies"),
+    3: ("Technology & Innovation", "Nigerian technology companies, AI, telecoms, startups, cybersecurity and science"),
+    4: ("Africa & Global Affairs", "African economies, international politics, diplomacy, trade, climate and global developments"),
+    5: ("People & Communities", "Health, education, agriculture, culture, local developments and human-interest reporting"),
+    6: ("The Week in Review", "Major weekly developments, investigations, explainers, interviews and next week's agenda"),
+}
+PROGRAMMES = [
+    ("Nigeria Morning Brief", "06:30", 30, "daily"),
+    ("Nigeria Today", "07:00", 60, "daily"),
+    ("Daily Sector Watch", "08:00", 30, "daily"),
+    ("The Agenda", "09:00", 60, "daily"),
+    ("Markets & Money", "10:00", 30, "weekday_market_weekend_review"),
+    ("Midday News Update", "12:00", 30, "daily"),
+    ("The Daily Deep Dive", "12:30", 60, "daily"),
+    ("Africa & World Brief", "15:00", 30, "daily"),
+    ("Evening Headlines", "18:00", 30, "daily"),
+    ("The Big Conversation", "19:00", 60, "daily"),
+    ("The Visual Report", "20:00", 30, "daily"),
+    ("Sports & Culture", "21:00", 30, "daily"),
+    ("The Late Brief", "22:00", 15, "daily"),
+]
+DESKS = [
+    ("nigerian-politics", "Nigerian Politics and Governance", ["government","policy","elections","institutions","law","accountability"]),
+    ("african-affairs", "African Politics and International Affairs", ["African Union","diplomacy","conflict","trade","international relations"]),
+    ("energy", "Energy, Oil and Gas", ["upstream","downstream","crude production","refining","gas","renewables"]),
+    ("electricity", "Electricity and Infrastructure", ["generation","transmission","distribution","grid","transport","infrastructure"]),
+    ("business", "Business and Corporate Affairs", ["companies","corporate results","trade","jobs","industry"]),
+    ("markets", "Financial Markets and Investments", ["NGX","bonds","banking","inflation","FX","rates"]),
+    ("technology", "Technology and Artificial Intelligence", ["startups","AI","telecoms","cybersecurity","digital policy"]),
+    ("science", "Science and Innovation", ["research","engineering","space","innovation","climate science"]),
+    ("education-health", "Education and Health", ["schools","universities","public health","hospitals","health policy"]),
+    ("agriculture-environment", "Agriculture and Environment", ["food security","farming","fisheries","climate","conservation"]),
+    ("sports", "Sports", ["football","athletics","basketball","sports governance"]),
+    ("culture", "Entertainment and Culture", ["music","film","arts","culture","creative economy"]),
+]
+# category, display name, URL, source class, domains/topics; feeds are discovered/verified separately.
+SOURCES = [
+    ("official_primary","National Bureau of Statistics","https://www.nigerianstat.gov.ng/","institution"),
+    ("official_primary","Central Bank of Nigeria","https://www.cbn.gov.ng/","institution"),
+    ("official_primary","CBN Statistics Database","https://statistics.cbn.gov.ng/shop","institution"),
+    ("official_primary","Nigerian Exchange","https://ngxgroup.com/","institution"),
+    ("official_primary","NGX Data Library","https://ngxgroup.com/exchange/data/data-library/","institution"),
+    ("regulator","NUPRC","https://www.nuprc.gov.ng/","institution"),
+    ("regulator","NUPRC NPMS","https://www.nuprc.gov.ng/npms","institution"),
+    ("regulator","NMDPRA","https://www.nmdpra.gov.ng/","institution"),
+    ("institution","NEITI","https://neiti.gov.ng/","institution"),
+    ("official_primary","NNPC","https://www.nnpcgroup.com/","institution"),
+    ("institution","Federal Ministry of Power","https://www.power.gov.ng/","institution"),
+    ("regulator","NERC","https://nerc.gov.ng/","institution"),
+    ("official_primary","Nigerian Independent System Operator","https://niso.org.ng/","institution"),
+    ("news_publisher","Channels Television","https://www.channelstv.com/","publisher"),
+    ("news_publisher","TVC News","https://www.tvcnews.tv/","publisher"),
+    ("news_publisher","ARISE News","https://www.arise.tv/","publisher"),
+    ("news_publisher","Premium Times","https://www.premiumtimesng.com/","publisher"),
+    ("news_publisher","The Punch","https://punchng.com/","publisher"),
+    ("news_publisher","TheCable","https://www.thecable.ng/","publisher"),
+    ("news_publisher","The Guardian Nigeria","https://guardian.ng/","publisher"),
+    ("news_publisher","Daily Trust","https://dailytrust.com/","publisher"),
+    ("news_publisher","BusinessDay","https://businessday.ng/","publisher"),
+    ("specialist_publication","Nairametrics","https://nairametrics.com/","publisher"),
+    ("specialist_publication","TechCabal","https://techcabal.com/","publisher"),
+]
