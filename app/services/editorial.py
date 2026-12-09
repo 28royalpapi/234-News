@@ -42,9 +42,7 @@ def research_deadlines(broadcast_start: datetime, duration_minutes: int) -> list
     start = broadcast_start.astimezone(NEWSROOM_TZ)
     rows = []
     for stage, offset in RESEARCH_OFFSETS:
-        when = start + duration_minutes * 0 * timedelta(minutes=1) if offset is None else start - offset
-        if stage == "AFTER_BROADCAST":
-            when = start + timedelta(minutes=duration_minutes)
+        when = start + timedelta(minutes=duration_minutes) if offset is None else start - offset
         rows.append({"stage": stage, "scheduled_at": when})
     return rows
 

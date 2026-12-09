@@ -141,7 +141,6 @@ def _extract_metadata(html: str, url: str) -> dict[str, Any]:
         "title": getattr(metadata, "title", None),
         "author": getattr(metadata, "author", None),
         "date": getattr(metadata, "date", None),
-        "updated": getattr(metadata, "sitename", None),
         "sitename": getattr(metadata, "sitename", None),
         "url": getattr(metadata, "url", None),
     }
@@ -180,7 +179,8 @@ async def _crawl_article(
         title = str(meta.get("title") or (soup.title.string if soup.title and soup.title.string else "")).strip()
         author = meta.get("author")
         published = _parse_date(meta.get("date"))
-        updated = _parse_date(meta.get("updated"))
+        modified_meta = soup.find("meta", attrs={"property": "article:modified_time"}) or soup.find("meta", attrs={"name": "last-modified"})
+        updated = _parse_date(modified_meta.get("content")) if modified_meta else None
         canonical = soup.find("link", rel=re.compile("canonical", re.I), href=True)
         original_url = urljoin(url, canonical["href"]) if canonical else None
         text = extracted

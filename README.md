@@ -20,7 +20,7 @@ This repository is being built in evidence-backed milestones. A feature is not o
 
 ## Run locally
 
-See [Deployment](docs/DEPLOYMENT.md) once the initial application scaffold is committed.
+See [Deployment](docs/DEPLOYMENT.md) for local Docker setup, API access, crawler behaviour and Supabase configuration.
 
 ## Security
 

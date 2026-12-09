@@ -180,6 +180,35 @@ create table if not exists public.crawl_events (
   error text
 );
 
+
+create table if not exists public.story_corrections (
+  id varchar(36) primary key,
+  story_id varchar(36) not null references public.stories(id) on delete cascade,
+  previous_headline text not null,
+  revised_headline text not null,
+  previous_summary text not null default '',
+  revised_summary text not null default '',
+  reason text not null,
+  corrected_by varchar(180) not null default 'editorial',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.research_assignments (
+  id varchar(36) primary key,
+  occurrence_id varchar(36) not null references public.programme_occurrences(id) on delete cascade,
+  desk_slug varchar(100) not null references public.research_desks(slug) on delete restrict,
+  priority varchar(20) not null default 'normal',
+  instructions text not null default '',
+  due_at timestamptz not null,
+  status varchar(30) not null default 'assigned',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(occurrence_id, desk_slug)
+);
+
+create index if not exists ix_research_assignments_due on public.research_assignments(status, due_at);
+create index if not exists ix_story_corrections_story on public.story_corrections(story_id, created_at);
+
 create index if not exists ix_programme_slots_weekday on public.programme_slots(weekday);
 create index if not exists ix_articles_content_hash on public.articles(content_hash);
 create index if not exists ix_articles_published_at on public.articles(published_at);
@@ -203,13 +232,17 @@ alter table public.visual_assets enable row level security;
 alter table public.rundowns enable row level security;
 alter table public.rundown_segments enable row level security;
 alter table public.crawl_events enable row level security;
+alter table public.story_corrections enable row level security;
+alter table public.research_assignments enable row level security;
 
 revoke all on table public.programmes, public.programme_slots, public.editorial_themes,
   public.research_desks, public.sources, public.articles, public.stories, public.evidence,
   public.programme_occurrences, public.research_tasks, public.visual_assets, public.rundowns,
-  public.rundown_segments, public.crawl_events from anon, authenticated;
+  public.rundown_segments, public.crawl_events, public.story_corrections,
+  public.research_assignments from anon, authenticated;
 
 grant all on table public.programmes, public.programme_slots, public.editorial_themes,
   public.research_desks, public.sources, public.articles, public.stories, public.evidence,
   public.programme_occurrences, public.research_tasks, public.visual_assets, public.rundowns,
-  public.rundown_segments, public.crawl_events to service_role;
+  public.rundown_segments, public.crawl_events, public.story_corrections,
+  public.research_assignments to service_role;

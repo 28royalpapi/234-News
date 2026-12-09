@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
+from datetime import timezone
+
+from app.config import NEWSROOM_TZ
+from app.services.editorial import resolve_theme
 
 from app.models import (
     Article, Evidence, Programme, ProgrammeOccurrence, ProgrammeSlot,
@@ -47,7 +51,10 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
     programme = db.query(Programme).filter(Programme.id == slot.programme_id).first()
     theme = ""
     if programme and programme.theme_aware:
-        theme = "daily theme"
+        start_at = occurrence.start_at
+        if start_at.tzinfo is None:
+            start_at = start_at.replace(tzinfo=timezone.utc)
+        theme = resolve_theme(start_at.astimezone(NEWSROOM_TZ).weekday())
     segments = allocate_segments(slot.duration_minutes, theme)
 
     if existing:
@@ -63,23 +70,13 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
         db.add(rundown)
         db.flush()
 
-    approved_stories = (
-        db.query(Story)
-        .filter(
-            Story.programme_id == (programme.id if programme else None),
-            Story.verification_status.in_(["corroborated", "confirmed_by_primary_evidence"]),
-            Story.editorial_status == "approved",
-        )
-        .all()
-    )
-    evidence_count = 0
-    for story in approved_stories:
-        evidence_count += db.query(Evidence).filter(Evidence.story_id == story.id).count()
-
-    rundown.shortage_minutes = slot.duration_minutes if not approved_stories or evidence_count == 0 else 0
-    rundown.status = "draft_needs_editorial_content" if rundown.shortage_minutes else "draft_for_editorial_review"
+    # A time-balanced outline is not proof that verified material fills airtime.
+    # Until approved, evidence-linked scripts have measured durations, report the full
+    # duration as a content gap rather than inventing copy or claiming readiness.
+    rundown.shortage_minutes = slot.duration_minutes
+    rundown.status = "draft_needs_editorial_content"
     for position, (title, minutes) in enumerate(segments, start=1):
-        refs = [story.id for story in approved_stories] if position == 2 else []
+        refs = []
         db.add(RundownSegment(
             rundown_id=rundown.id,
             position=position,

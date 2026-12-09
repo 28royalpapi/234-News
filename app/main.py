@@ -18,7 +18,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset,
+    VisualAsset, ResearchAssignment, StoryCorrection,
 )
 from app.services.editorial import resolve_theme
 from app.services.ingestion import crawl_source, run_ingestion
@@ -151,6 +151,7 @@ def dashboard_data(db: Session = Depends(get_db)):
         "articles": db.query(Article).count(),
         "stories": db.query(Story).count(),
         "queued_tasks": db.query(ResearchTask).filter(ResearchTask.status == "queued").count(),
+        "desk_assignments": db.query(ResearchAssignment).count(),
         "failed_sources": db.query(Source).filter(Source.last_status == "failed").count(),
     }
     recent = db.query(Article).order_by(Article.retrieved_at.desc()).limit(8).all()
@@ -390,6 +391,197 @@ def generate_rundown(occurrence_id: str, db: Session = Depends(get_db)):
         "segment_total_minutes": sum(s.duration_minutes for s in segments),
         "segments": [{"title": s.title, "duration_minutes": s.duration_minutes} for s in segments],
     }
+
+
+
+@app.get("/api/assignments")
+def list_assignments(
+    status: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = db.query(ResearchAssignment, ResearchDesk, ProgrammeOccurrence).join(
+        ResearchDesk, ResearchDesk.slug == ResearchAssignment.desk_slug
+    ).join(
+        ProgrammeOccurrence, ProgrammeOccurrence.id == ResearchAssignment.occurrence_id
+    )
+    if status:
+        query = query.filter(ResearchAssignment.status == status)
+    rows = query.order_by(ResearchAssignment.due_at.asc()).limit(limit).all()
+    output = []
+    for assignment, desk, occurrence in rows:
+        slot = db.query(ProgrammeSlot).filter(ProgrammeSlot.id == occurrence.slot_id).first()
+        programme = db.query(Programme).filter(Programme.id == slot.programme_id).first() if slot else None
+        output.append({
+            "id": assignment.id,
+            "desk_slug": desk.slug,
+            "desk": desk.name,
+            "programme": programme.name if programme else "Unknown",
+            "occurrence_id": occurrence.id,
+            "broadcast_start": occurrence.start_at.isoformat(),
+            "due_at": assignment.due_at.isoformat(),
+            "priority": assignment.priority,
+            "instructions": assignment.instructions,
+            "status": assignment.status,
+        })
+    return output
+
+
+class AssignmentUpdate(BaseModel):
+    status: str
+
+
+@app.patch("/api/assignments/{assignment_id}", dependencies=[Depends(require_operator)])
+def update_assignment(
+    assignment_id: str, payload: AssignmentUpdate, db: Session = Depends(get_db)
+):
+    allowed = {"assigned", "in_progress", "ready_for_review", "blocked", "completed"}
+    if payload.status not in allowed:
+        raise HTTPException(422, "Unsupported research assignment status")
+    assignment = db.query(ResearchAssignment).filter(
+        ResearchAssignment.id == assignment_id
+    ).first()
+    if not assignment:
+        raise HTTPException(404, "Research assignment not found")
+    assignment.status = payload.status
+    db.commit()
+    return {"updated": True, "id": assignment.id, "status": assignment.status}
+
+
+@app.get("/api/dossiers/{story_id}")
+def get_dossier(story_id: str, db: Session = Depends(get_db)):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+    evidence = db.query(Evidence).filter(Evidence.story_id == story_id).all()
+    corrections = db.query(StoryCorrection).filter(
+        StoryCorrection.story_id == story_id
+    ).order_by(StoryCorrection.created_at).all()
+    return {
+        "story": {
+            "id": story.id, "headline": story.headline, "summary": story.summary,
+            "category": story.category, "location": story.location,
+            "verification_status": story.verification_status,
+            "editorial_status": story.editorial_status,
+            "requires_editorial_review": story.requires_editorial_review,
+        },
+        "evidence": [{
+            "id": row.id, "claim_text": row.claim_text,
+            "evidence_excerpt": row.evidence_excerpt, "source_url": row.source_url,
+            "evidence_role": row.evidence_role,
+            "independent_source_key": row.independent_source_key,
+            "article_id": row.article_id,
+        } for row in evidence],
+        "correction_history": [{
+            "created_at": row.created_at.isoformat(), "previous_headline": row.previous_headline,
+            "revised_headline": row.revised_headline, "previous_summary": row.previous_summary,
+            "revised_summary": row.revised_summary, "reason": row.reason,
+            "corrected_by": row.corrected_by,
+        } for row in corrections],
+    }
+
+
+class StoryVerify(BaseModel):
+    status: str
+
+
+@app.post("/api/stories/{story_id}/verify", dependencies=[Depends(require_operator)])
+def verify_story(story_id: str, payload: StoryVerify, db: Session = Depends(get_db)):
+    allowed = {"unverified", "developing", "corroborated", "confirmed_by_primary_evidence", "disputed"}
+    if payload.status not in allowed:
+        raise HTTPException(422, "Use the correction endpoint to record a correction")
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+    evidence_rows = db.query(Evidence).filter(Evidence.story_id == story_id).all()
+    if payload.status == "corroborated":
+        independent_groups = set()
+        for item in evidence_rows:
+            if item.article_id:
+                article = db.query(Article).filter(Article.id == item.article_id).first()
+                if article:
+                    independent_groups.add(article.syndication_group or item.independent_source_key)
+            else:
+                independent_groups.add(item.independent_source_key)
+        if len(independent_groups) < 2:
+            raise HTTPException(409, "Corroboration requires at least two independent source groups.")
+    if payload.status == "confirmed_by_primary_evidence":
+        primary_found = False
+        for item in evidence_rows:
+            if item.evidence_role != "primary" or not item.article_id:
+                continue
+            article = db.query(Article).filter(Article.id == item.article_id).first()
+            source = db.query(Source).filter(Source.id == article.source_id).first() if article else None
+            if source and source.authority_level == "primary":
+                primary_found = True
+                break
+        if not primary_found:
+            raise HTTPException(409, "Primary confirmation requires evidence from a registered primary source.")
+    story.verification_status = payload.status
+    story.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"updated": True, "verification_status": story.verification_status,
+            "evidence_records": len(evidence_rows)}
+
+
+class StoryCorrectionCreate(BaseModel):
+    revised_headline: str = Field(min_length=8, max_length=1000)
+    revised_summary: str = ""
+    reason: str = Field(min_length=8, max_length=4000)
+    corrected_by: str = "editorial"
+
+
+@app.post("/api/stories/{story_id}/corrections", dependencies=[Depends(require_operator)])
+def correct_story(story_id: str, payload: StoryCorrectionCreate, db: Session = Depends(get_db)):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+    correction = StoryCorrection(
+        story_id=story.id,
+        previous_headline=story.headline,
+        revised_headline=payload.revised_headline,
+        previous_summary=story.summary,
+        revised_summary=payload.revised_summary,
+        reason=payload.reason,
+        corrected_by=payload.corrected_by,
+    )
+    db.add(correction)
+    story.headline = payload.revised_headline
+    story.summary = payload.revised_summary
+    story.verification_status = "corrected"
+    story.editorial_status = "needs_review"
+    story.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"correction_recorded": True, "correction_id": correction.id,
+            "verification_status": story.verification_status}
+
+
+class VisualAssetCreate(BaseModel):
+    story_id: str | None = None
+    media_type: str = "image"
+    source_url: str = Field(min_length=8, max_length=1500)
+    creator: str | None = None
+    location: str | None = None
+    description: str = ""
+    relevance: str = ""
+    licence_status: str = "unknown"
+    attribution_requirements: str = ""
+    reuse_approved: bool = False
+    illustrative_only: bool = False
+
+
+@app.post("/api/visual-assets", dependencies=[Depends(require_operator)])
+def create_visual_asset(payload: VisualAssetCreate, db: Session = Depends(get_db)):
+    approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
+    if payload.reuse_approved and payload.licence_status not in approved_licences:
+        raise HTTPException(409, "An unknown or unverified licence cannot be cleared for broadcast")
+    if payload.story_id and not db.query(Story).filter(Story.id == payload.story_id).first():
+        raise HTTPException(404, "Story not found")
+    asset = VisualAsset(**payload.model_dump())
+    db.add(asset)
+    db.commit()
+    return {"id": asset.id, "reuse_approved": asset.reuse_approved,
+            "licence_status": asset.licence_status}
 
 
 @app.get("/api/source-health")

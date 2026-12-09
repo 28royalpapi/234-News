@@ -11,6 +11,7 @@ from app.config import NEWSROOM_TZ, REDIS_URL, SCHEDULER_INTERVAL_SECONDS
 from app.db import SessionLocal
 from app.models import ProgrammeOccurrence, ProgrammeSlot, ResearchTask
 from app.services.ingestion import run_ingestion
+from app.services.director import assign_occurrence_desks
 from app.services.rundown import generate_draft_rundown
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,7 @@ def sync_upcoming_occurrences(db, horizon_days: int = 8) -> int:
                     scheduled_at=end_utc,
                     status="queued",
                 ))
+            assign_occurrence_desks(db, occurrence)
     db.commit()
     return created
 
