@@ -1,0 +1,266 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import (
+    Boolean, DateTime, ForeignKey, Integer, JSON, SmallInteger,
+    String, Text, Time, UniqueConstraint, Index
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+def new_id() -> str:
+    return str(uuid4())
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Programme(Base):
+    __tablename__ = "programmes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    slug: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text, default="")
+    default_duration_minutes: Mapped[int] = mapped_column(Integer)
+    theme_aware: Mapped[bool] = mapped_column(Boolean, default=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    slots: Mapped[list["ProgrammeSlot"]] = relationship(
+        back_populates="programme", cascade="all, delete-orphan"
+    )
+
+
+class ProgrammeSlot(Base):
+    __tablename__ = "programme_slots"
+    __table_args__ = (UniqueConstraint("programme_id", "weekday", "start_time"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    programme_id: Mapped[str] = mapped_column(ForeignKey("programmes.id", ondelete="CASCADE"))
+    weekday: Mapped[int] = mapped_column(SmallInteger, index=True)
+    start_time: Mapped[Time] = mapped_column(Time)
+    duration_minutes: Mapped[int] = mapped_column(Integer)
+    presenter: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    format_notes: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    programme: Mapped[Programme] = relationship(back_populates="slots")
+
+
+class EditorialTheme(Base):
+    __tablename__ = "editorial_themes"
+
+    weekday: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(80), unique=True)
+    name: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text)
+    topics: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class ResearchDesk(Base):
+    __tablename__ = "research_desks"
+
+    slug: Mapped[str] = mapped_column(String(100), primary_key=True)
+    name: Mapped[str] = mapped_column(String(180))
+    remit: Mapped[str] = mapped_column(Text)
+    keywords: Mapped[list] = mapped_column(JSON, default=list)
+    scope: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Source(Base):
+    __tablename__ = "sources"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(180))
+    url: Mapped[str] = mapped_column(String(1000), unique=True)
+    source_type: Mapped[str] = mapped_column(String(40))
+    category: Mapped[str] = mapped_column(String(80))
+    authority_level: Mapped[str] = mapped_column(String(40))
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    feed_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    crawl_interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str] = mapped_column(String(30), default="not_checked")
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Article(Base):
+    __tablename__ = "articles"
+    __table_args__ = (
+        Index("ix_articles_content_hash", "content_hash"),
+        Index("ix_articles_published_at", "published_at"),
+        Index("ix_articles_title_signature", "title_signature"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    source_id: Mapped[str] = mapped_column(ForeignKey("sources.id", ondelete="RESTRICT"))
+    title: Mapped[str] = mapped_column(Text)
+    canonical_url: Mapped[str] = mapped_column(String(1500), unique=True)
+    original_url: Mapped[str] = mapped_column(String(1500))
+    author: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    publisher: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    text: Mapped[str] = mapped_column(Text, default="")
+    feed_summary: Mapped[bool] = mapped_column(Boolean, default=False)
+    extraction_method: Mapped[str] = mapped_column(String(40), default="http_trafilatura")
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    title_signature: Mapped[str] = mapped_column(String(64), index=True)
+    syndication_group: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    original_publisher_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
+
+
+class Story(Base):
+    __tablename__ = "stories"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    headline: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(100))
+    location: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_status: Mapped[str] = mapped_column(String(40), default="unverified")
+    editorial_status: Mapped[str] = mapped_column(String(40), default="needs_review")
+    programme_id: Mapped[str | None] = mapped_column(ForeignKey("programmes.id"), nullable=True)
+    recommended_duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    requires_editorial_review: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Evidence(Base):
+    __tablename__ = "evidence"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    story_id: Mapped[str] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"))
+    article_id: Mapped[str | None] = mapped_column(ForeignKey("articles.id"), nullable=True)
+    claim_text: Mapped[str] = mapped_column(Text)
+    evidence_excerpt: Mapped[str] = mapped_column(Text, default="")
+    source_url: Mapped[str] = mapped_column(String(1500))
+    evidence_role: Mapped[str] = mapped_column(String(40), default="supporting")
+    independent_source_key: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StoryCorrection(Base):
+    __tablename__ = "story_corrections"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    story_id: Mapped[str] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"))
+    previous_headline: Mapped[str] = mapped_column(Text)
+    revised_headline: Mapped[str] = mapped_column(Text)
+    previous_summary: Mapped[str] = mapped_column(Text)
+    revised_summary: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    corrected_by: Mapped[str] = mapped_column(String(180), default="editorial")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProgrammeOccurrence(Base):
+    __tablename__ = "programme_occurrences"
+    __table_args__ = (UniqueConstraint("slot_id", "start_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    slot_id: Mapped[str] = mapped_column(ForeignKey("programme_slots.id", ondelete="CASCADE"))
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    timezone_name: Mapped[str] = mapped_column(String(80), default="Africa/Lagos")
+    status: Mapped[str] = mapped_column(String(40), default="scheduled")
+
+
+class ResearchTask(Base):
+    __tablename__ = "research_tasks"
+    __table_args__ = (
+        UniqueConstraint("occurrence_id", "stage"),
+        Index("ix_research_tasks_due", "status", "scheduled_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    occurrence_id: Mapped[str] = mapped_column(ForeignKey("programme_occurrences.id", ondelete="CASCADE"))
+    stage: Mapped[str] = mapped_column(String(40))
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ResearchAssignment(Base):
+    __tablename__ = "research_assignments"
+    __table_args__ = (UniqueConstraint("occurrence_id", "desk_slug"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    occurrence_id: Mapped[str] = mapped_column(ForeignKey("programme_occurrences.id", ondelete="CASCADE"))
+    desk_slug: Mapped[str] = mapped_column(ForeignKey("research_desks.slug", ondelete="RESTRICT"))
+    priority: Mapped[str] = mapped_column(String(20), default="normal")
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(30), default="assigned")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class VisualAsset(Base):
+    __tablename__ = "visual_assets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    story_id: Mapped[str | None] = mapped_column(ForeignKey("stories.id"), nullable=True)
+    media_type: Mapped[str] = mapped_column(String(30))
+    source_url: Mapped[str] = mapped_column(String(1500))
+    creator: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    relevance: Mapped[str] = mapped_column(Text, default="")
+    licence_status: Mapped[str] = mapped_column(String(40), default="unknown")
+    attribution_requirements: Mapped[str] = mapped_column(Text, default="")
+    reuse_approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    illustrative_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Rundown(Base):
+    __tablename__ = "rundowns"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    occurrence_id: Mapped[str] = mapped_column(ForeignKey("programme_occurrences.id", ondelete="CASCADE"), unique=True)
+    target_duration_minutes: Mapped[int] = mapped_column(Integer)
+    shortage_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(40), default="draft")
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RundownSegment(Base):
+    __tablename__ = "rundown_segments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    rundown_id: Mapped[str] = mapped_column(ForeignKey("rundowns.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(180))
+    duration_minutes: Mapped[int] = mapped_column(Integer)
+    narration: Mapped[str] = mapped_column(Text, default="")
+    facts: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_refs: Mapped[list] = mapped_column(JSON, default=list)
+    visual_cues: Mapped[list] = mapped_column(JSON, default=list)
+    editorial_status: Mapped[str] = mapped_column(String(40), default="needs_research")
+
+
+class CrawlEvent(Base):
+    __tablename__ = "crawl_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    source_id: Mapped[str] = mapped_column(ForeignKey("sources.id", ondelete="RESTRICT"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="running")
+    entries_found: Mapped[int] = mapped_column(Integer, default=0)
+    articles_saved: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)

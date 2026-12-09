@@ -1,0 +1,423 @@
+from __future__ import annotations
+
+import secrets
+from contextlib import asynccontextmanager
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import func, text
+from sqlalchemy.orm import Session
+
+from app.config import APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ
+from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
+from app.db import Base, SessionLocal, engine, get_db
+from app.models import (
+    Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
+    ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
+    VisualAsset,
+)
+from app.services.editorial import resolve_theme
+from app.services.ingestion import crawl_source, run_ingestion
+from app.services.rundown import generate_draft_rundown
+from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+def require_operator(x_newsroom_key: str | None = Header(default=None)) -> None:
+    if APP_ENV == "production" and not NEWSROOM_API_KEY:
+        raise HTTPException(503, "Operator access key is not configured")
+    if NEWSROOM_API_KEY and not secrets.compare_digest(x_newsroom_key or "", NEWSROOM_API_KEY):
+        raise HTTPException(401, "Valid X-Newsroom-Key header required")
+
+
+def seed_database(db: Session) -> None:
+    for slug, name, minutes, start_time, theme_aware, description in PROGRAMMES:
+        programme = db.query(Programme).filter(Programme.slug == slug).first()
+        if programme is None:
+            programme = Programme(
+                slug=slug, name=name, description=description,
+                default_duration_minutes=minutes, theme_aware=theme_aware, active=True,
+            )
+            db.add(programme)
+            db.flush()
+        hh, mm = (int(part) for part in start_time.split(":"))
+        for weekday in range(7):
+            notes = ""
+            if slug == "markets-money" and weekday >= 5:
+                notes = "Weekend format: weekly market wrap, explainers and economic context; do not imply live trading."
+            slot = db.query(ProgrammeSlot).filter(
+                ProgrammeSlot.programme_id == programme.id,
+                ProgrammeSlot.weekday == weekday,
+                ProgrammeSlot.start_time == time(hh, mm),
+            ).first()
+            if slot is None:
+                db.add(ProgrammeSlot(
+                    programme_id=programme.id, weekday=weekday, start_time=time(hh, mm),
+                    duration_minutes=minutes, format_notes=notes, active=True,
+                ))
+
+    for weekday, slug, name, description, topics in WEEKLY_THEMES:
+        if not db.query(EditorialTheme).filter(EditorialTheme.weekday == weekday).first():
+            db.add(EditorialTheme(
+                weekday=weekday, slug=slug, name=name, description=description, topics=topics
+            ))
+
+    for slug, name, remit, keywords, scope in DESKS:
+        if not db.query(ResearchDesk).filter(ResearchDesk.slug == slug).first():
+            db.add(ResearchDesk(
+                slug=slug, name=name, remit=remit, keywords=keywords, scope=scope, active=True
+            ))
+
+    for name, url, source_type, category, authority, description in SOURCES:
+        if not db.query(Source).filter(Source.url == url).first():
+            db.add(Source(
+                name=name, url=url, source_type=source_type, category=category,
+                authority_level=authority, description=description, active=True,
+                crawl_interval_minutes=30 if authority == "primary" else 60,
+                last_status="not_checked",
+            ))
+    db.commit()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        seed_database(db)
+        sync_upcoming_occurrences(db)
+    if ENABLE_SCHEDULER:
+        start_scheduler()
+    yield
+    if ENABLE_SCHEDULER:
+        stop_scheduler()
+
+
+app = FastAPI(
+    title="234 Newsroom API",
+    version="0.1.0",
+    description="Evidence-backed newsroom scheduling, research and media provenance.",
+    lifespan=lifespan,
+)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/")
+def dashboard():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {
+        "status": "ok",
+        "database": "connected",
+        "timezone": "Africa/Lagos",
+        "local_time": datetime.now(NEWSROOM_TZ).isoformat(),
+        "scheduler_enabled": ENABLE_SCHEDULER,
+    }
+
+
+@app.get("/api/dashboard")
+def dashboard_data(db: Session = Depends(get_db)):
+    now = datetime.now(NEWSROOM_TZ)
+    today = now.date()
+    slots = (
+        db.query(ProgrammeSlot, Programme)
+        .join(Programme, Programme.id == ProgrammeSlot.programme_id)
+        .filter(ProgrammeSlot.weekday == today.weekday(), ProgrammeSlot.active.is_(True))
+        .order_by(ProgrammeSlot.start_time)
+        .all()
+    )
+    schedule = []
+    for slot, programme in slots:
+        start_local = datetime.combine(today, slot.start_time, NEWSROOM_TZ)
+        end_local = start_local + timedelta(minutes=slot.duration_minutes)
+        schedule.append({
+            "slot_id": slot.id, "programme_id": programme.id, "name": programme.name,
+            "slug": programme.slug, "start": start_local.isoformat(), "end": end_local.isoformat(),
+            "duration_minutes": slot.duration_minutes, "format_notes": slot.format_notes,
+            "status": "upcoming" if end_local > now else "past",
+            "theme": resolve_theme(today.weekday()) if programme.theme_aware else None,
+        })
+    counts = {
+        "desks": db.query(ResearchDesk).filter(ResearchDesk.active.is_(True)).count(),
+        "sources": db.query(Source).filter(Source.active.is_(True)).count(),
+        "articles": db.query(Article).count(),
+        "stories": db.query(Story).count(),
+        "queued_tasks": db.query(ResearchTask).filter(ResearchTask.status == "queued").count(),
+        "failed_sources": db.query(Source).filter(Source.last_status == "failed").count(),
+    }
+    recent = db.query(Article).order_by(Article.retrieved_at.desc()).limit(8).all()
+    return {
+        "local_date": today.isoformat(),
+        "local_time": now.isoformat(),
+        "timezone": "Africa/Lagos",
+        "theme": resolve_theme(today.weekday()),
+        "counts": counts,
+        "today_schedule": schedule,
+        "recent_articles": [
+            {"id": a.id, "title": a.title, "publisher": a.publisher, "url": a.original_url,
+             "published_at": a.published_at.isoformat() if a.published_at else None,
+             "retrieved_at": a.retrieved_at.isoformat(), "feed_summary": a.feed_summary}
+            for a in recent
+        ],
+    }
+
+
+@app.get("/api/programmes")
+def list_programmes(db: Session = Depends(get_db)):
+    rows = db.query(ProgrammeSlot, Programme).join(
+        Programme, Programme.id == ProgrammeSlot.programme_id
+    ).filter(ProgrammeSlot.active.is_(True)).order_by(
+        ProgrammeSlot.weekday, ProgrammeSlot.start_time
+    ).all()
+    return [{
+        "slot_id": slot.id, "programme_id": programme.id, "programme": programme.name,
+        "slug": programme.slug, "weekday": slot.weekday,
+        "day": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][slot.weekday],
+        "start_time": slot.start_time.strftime("%H:%M"),
+        "duration_minutes": slot.duration_minutes,
+        "presenter": slot.presenter, "format_notes": slot.format_notes,
+        "theme": resolve_theme(slot.weekday) if programme.theme_aware else None,
+    } for slot, programme in rows]
+
+
+class SlotUpdate(BaseModel):
+    start_time: time | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=240)
+    presenter: str | None = None
+    format_notes: str | None = None
+    active: bool | None = None
+
+
+@app.patch("/api/slots/{slot_id}", dependencies=[Depends(require_operator)])
+def update_slot(slot_id: str, payload: SlotUpdate, db: Session = Depends(get_db)):
+    slot = db.query(ProgrammeSlot).filter(ProgrammeSlot.id == slot_id).first()
+    if not slot:
+        raise HTTPException(404, "Programme slot not found")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(slot, key, value)
+    db.commit()
+    return {"updated": True, "slot_id": slot.id}
+
+
+@app.get("/api/themes")
+def list_themes(db: Session = Depends(get_db)):
+    rows = db.query(EditorialTheme).order_by(EditorialTheme.weekday).all()
+    return [{"weekday": r.weekday, "name": r.name, "description": r.description, "topics": r.topics}
+            for r in rows]
+
+
+@app.get("/api/desks")
+def list_desks(db: Session = Depends(get_db)):
+    rows = db.query(ResearchDesk).order_by(ResearchDesk.name).all()
+    return [{"slug": r.slug, "name": r.name, "remit": r.remit, "keywords": r.keywords,
+             "scope": r.scope, "active": r.active} for r in rows]
+
+
+@app.get("/api/sources")
+def list_sources(db: Session = Depends(get_db)):
+    rows = db.query(Source).order_by(Source.authority_level, Source.name).all()
+    return [{
+        "id": r.id, "name": r.name, "url": r.url, "source_type": r.source_type,
+        "category": r.category, "authority_level": r.authority_level, "active": r.active,
+        "last_status": r.last_status,
+        "last_checked_at": r.last_checked_at.isoformat() if r.last_checked_at else None,
+        "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
+        "last_error": r.last_error,
+    } for r in rows]
+
+
+@app.post("/api/ingestion/run", dependencies=[Depends(require_operator)])
+async def manual_ingestion(
+    limit_sources: int = Query(default=6, ge=1, le=24),
+    db: Session = Depends(get_db),
+):
+    return await run_ingestion(db, limit_sources=limit_sources)
+
+
+@app.post("/api/sources/{source_id}/crawl", dependencies=[Depends(require_operator)])
+async def crawl_one_source(source_id: str, db: Session = Depends(get_db)):
+    source = db.query(Source).filter(Source.id == source_id).first()
+    if not source:
+        raise HTTPException(404, "Source not found")
+    return await crawl_source(db, source)
+
+
+@app.get("/api/articles")
+def list_articles(limit: int = Query(default=30, ge=1, le=100), db: Session = Depends(get_db)):
+    rows = db.query(Article).order_by(Article.retrieved_at.desc()).limit(limit).all()
+    return [{
+        "id": r.id, "title": r.title, "publisher": r.publisher, "url": r.original_url,
+        "published_at": r.published_at.isoformat() if r.published_at else None,
+        "retrieved_at": r.retrieved_at.isoformat(), "extraction_method": r.extraction_method,
+        "feed_summary": r.feed_summary, "syndication_group": r.syndication_group,
+    } for r in rows]
+
+
+@app.get("/api/tasks")
+def list_tasks(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    rows = db.query(ResearchTask).order_by(ResearchTask.scheduled_at.desc()).limit(limit).all()
+    return [{
+        "id": r.id, "occurrence_id": r.occurrence_id, "stage": r.stage,
+        "scheduled_at": r.scheduled_at.isoformat(), "status": r.status,
+        "attempts": r.attempts, "last_error": r.last_error,
+    } for r in rows]
+
+
+@app.get("/api/occurrences")
+def list_occurrences(
+    from_date: date | None = None, days: int = Query(default=7, ge=1, le=14),
+    db: Session = Depends(get_db),
+):
+    start_day = from_date or datetime.now(NEWSROOM_TZ).date()
+    start = datetime.combine(start_day, time.min, NEWSROOM_TZ).astimezone(timezone.utc)
+    end = start + timedelta(days=days)
+    rows = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.start_at >= start,
+        ProgrammeOccurrence.start_at < end,
+    ).order_by(ProgrammeOccurrence.start_at).all()
+    output = []
+    for row in rows:
+        slot = db.query(ProgrammeSlot).filter(ProgrammeSlot.id == row.slot_id).first()
+        programme = db.query(Programme).filter(Programme.id == slot.programme_id).first() if slot else None
+        output.append({
+            "id": row.id, "programme": programme.name if programme else "Unknown",
+            "start_at": row.start_at.isoformat(), "end_at": row.end_at.isoformat(),
+            "status": row.status, "duration_minutes": slot.duration_minutes if slot else 0,
+        })
+    return output
+
+
+class StoryCreate(BaseModel):
+    headline: str = Field(min_length=8, max_length=1000)
+    summary: str = ""
+    category: str = "general"
+    location: str | None = None
+    programme_id: str | None = None
+    requires_editorial_review: bool = True
+
+
+class EvidenceCreate(BaseModel):
+    claim_text: str = Field(min_length=5, max_length=4000)
+    evidence_excerpt: str = Field(min_length=5, max_length=8000)
+    source_url: str = Field(min_length=8, max_length=1500)
+    independent_source_key: str = Field(min_length=2, max_length=300)
+    evidence_role: str = "supporting"
+    article_id: str | None = None
+
+
+@app.get("/api/stories")
+def list_stories(db: Session = Depends(get_db)):
+    rows = db.query(Story).order_by(Story.updated_at.desc()).limit(100).all()
+    return [{
+        "id": s.id, "headline": s.headline, "summary": s.summary, "category": s.category,
+        "verification_status": s.verification_status, "editorial_status": s.editorial_status,
+        "requires_editorial_review": s.requires_editorial_review,
+        "evidence_count": db.query(Evidence).filter(Evidence.story_id == s.id).count(),
+    } for s in rows]
+
+
+@app.post("/api/stories", dependencies=[Depends(require_operator)])
+def create_story(payload: StoryCreate, db: Session = Depends(get_db)):
+    story = Story(**payload.model_dump())
+    db.add(story)
+    db.commit()
+    db.refresh(story)
+    return {"id": story.id, "headline": story.headline, "verification_status": story.verification_status}
+
+
+@app.post("/api/stories/{story_id}/evidence", dependencies=[Depends(require_operator)])
+def add_evidence(story_id: str, payload: EvidenceCreate, db: Session = Depends(get_db)):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+    if payload.article_id and not db.query(Article).filter(Article.id == payload.article_id).first():
+        raise HTTPException(404, "Article not found")
+    evidence = Evidence(story_id=story_id, **payload.model_dump())
+    db.add(evidence)
+    story.verification_status = "developing"
+    story.editorial_status = "needs_review"
+    db.commit()
+    return {"id": evidence.id, "evidence_linked": True}
+
+
+@app.get("/api/visual-assets")
+def list_visual_assets(db: Session = Depends(get_db)):
+    rows = db.query(VisualAsset).order_by(VisualAsset.created_at.desc()).limit(100).all()
+    return [{
+        "id": a.id, "media_type": a.media_type, "source_url": a.source_url,
+        "creator": a.creator, "description": a.description, "licence_status": a.licence_status,
+        "reuse_approved": a.reuse_approved, "illustrative_only": a.illustrative_only,
+    } for a in rows]
+
+
+@app.get("/api/rundowns")
+def list_rundowns(db: Session = Depends(get_db)):
+    rows = db.query(Rundown).order_by(Rundown.generated_at.desc()).limit(50).all()
+    return [{
+        "id": r.id, "occurrence_id": r.occurrence_id, "target_duration_minutes": r.target_duration_minutes,
+        "shortage_minutes": r.shortage_minutes, "status": r.status,
+        "generated_at": r.generated_at.isoformat(),
+        "segments": [{
+            "position": s.position, "title": s.title, "duration_minutes": s.duration_minutes,
+            "editorial_status": s.editorial_status,
+        } for s in db.query(RundownSegment).filter(RundownSegment.rundown_id == r.id).order_by(RundownSegment.position)],
+    } for r in rows]
+
+
+@app.post("/api/rundowns/{occurrence_id}/generate", dependencies=[Depends(require_operator)])
+def generate_rundown(occurrence_id: str, db: Session = Depends(get_db)):
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == occurrence_id
+    ).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    rundown = generate_draft_rundown(db, occurrence)
+    segments = db.query(RundownSegment).filter(
+        RundownSegment.rundown_id == rundown.id
+    ).order_by(RundownSegment.position).all()
+    return {
+        "id": rundown.id, "status": rundown.status,
+        "target_duration_minutes": rundown.target_duration_minutes,
+        "shortage_minutes": rundown.shortage_minutes,
+        "segment_total_minutes": sum(s.duration_minutes for s in segments),
+        "segments": [{"title": s.title, "duration_minutes": s.duration_minutes} for s in segments],
+    }
+
+
+@app.get("/api/source-health")
+def source_health(db: Session = Depends(get_db)):
+    rows = db.query(Source).all()
+    return {
+        "total": len(rows),
+        "not_checked": sum(1 for r in rows if r.last_status == "not_checked"),
+        "success": sum(1 for r in rows if r.last_status in {"success", "no_items"}),
+        "failed": sum(1 for r in rows if r.last_status == "failed"),
+        "sources": [{"name": r.name, "url": r.url, "status": r.last_status,
+                     "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
+                     "error": r.last_error} for r in rows],
+    }
+
+
+@app.get("/api/research-readiness")
+def research_readiness(db: Session = Depends(get_db)):
+    return {
+        "scheduler_enabled": ENABLE_SCHEDULER,
+        "llm": {
+            "status": "not_configured",
+            "detail": "Research ingestion and evidence storage work without a model. Configure local Ollama before enabling AI-generated research synthesis."
+        },
+        "crawler": {
+            "primary": "RSS/Atom + HTTP/Trafilatura",
+            "browser_fallback": "Crawl4AI, then Playwright",
+            "paid_crawling_api_required": False,
+        },
+        "editorial_rule": "No story is treated as verified merely because multiple publishers repeat it.",
+    }
