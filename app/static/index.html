@@ -19,7 +19,8 @@
         <a class="nav-link active" href="#overview"><span>◫</span> Overview</a>
         <a class="nav-link" href="#schedule"><span>▦</span> Programme calendar</a>
         <a class="nav-link" href="#research"><span>⌘</span> Research department</a>
-        <a class="nav-link" href="#stories"><span>▤</span> Story dossiers</a>
+        <a class="nav-link" href="#assignments"><span>▥</span> Research queue</a>
+        <a class="nav-link" href="#dossiers"><span>▤</span> Story dossiers</a>
         <a class="nav-link" href="#visuals"><span>▧</span> Visual research</a>
         <a class="nav-link" href="#sources"><span>◎</span> Source health</a>
       </nav>
@@ -66,9 +67,24 @@
           <div class="panel-heading"><div><div class="eyebrow">SPECIALISED DESKS</div><h3>AI research department</h3></div><span class="subtle-tag" id="desk-count">12 desks</span></div>
           <div class="desk-grid" id="desk-list"><div class="skeleton"></div></div>
         </div>
-        <div class="panel" id="stories">
+        <div class="panel" id="articles">
           <div class="panel-heading"><div><div class="eyebrow">LATEST RETRIEVALS</div><h3>Recent source material</h3></div><a class="text-link" href="#sources">Source health →</a></div>
           <div id="recent-articles" class="article-list"><div class="empty-state">No articles have been ingested yet. Start a source ingestion run to retrieve public material.</div></div>
+        </div>
+      </section>
+      <section class="content-grid">
+        <div class="panel" id="assignments">
+          <div class="panel-heading"><div><div class="eyebrow">CENTRAL NEWSROOM DIRECTOR</div><h3>Specialist desk research queue</h3></div><span class="subtle-tag">Evidence candidates</span></div>
+          <p class="notice">Assignments are scheduled against programme windows. Retrieved matches are research candidates, not verified facts.</p>
+          <div id="assignment-list" class="article-list"><div class="empty-state">Loading desk assignments…</div></div>
+          <div class="panel-heading"><div><div class="eyebrow">SELECTED DESK</div><h3>Source-linked candidates</h3></div></div>
+          <div id="assignment-findings" class="article-list"><div class="empty-state compact">Choose an assignment to inspect its candidates.</div></div>
+        </div>
+        <div class="panel" id="dossiers">
+          <div class="panel-heading"><div><div class="eyebrow">EDITORIAL CONTROL</div><h3>Story dossiers</h3></div><span class="subtle-tag">Claim-level evidence</span></div>
+          <div id="story-list" class="article-list"><div class="empty-state">Loading story dossiers…</div></div>
+          <div class="panel-heading"><div><div class="eyebrow">SELECTED STORY</div><h3>Dossier and verification history</h3></div></div>
+          <div id="story-dossier" class="article-list"><div class="empty-state compact">Choose a story to inspect its evidence and correction history.</div></div>
         </div>
       </section>
       <section class="content-grid">
