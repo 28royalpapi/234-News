@@ -82,7 +82,11 @@ function renderBriefs(rows) {
     const points = (row.key_points || []).slice(0,5).map(point =>
       '<li>'+esc(point.text)+' <span class="article-meta">[sources: '+esc((point.source_ids || []).join(", "))+']</span></li>'
     ).join("");
-    const sourceIds = (row.source_article_ids || []).map(esc).join(" · ");
+    const sources = (row.sources || []).map(source => {
+      const url = /^https?:\\/\\//i.test(source.url || "") ? source.url : "#";
+      return '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+
+        esc(source.title)+' · '+esc(source.publisher)+'</a>';
+    }).join(" · ");
     const questions = (row.open_questions || []).slice(0,4).map(esc).join(" · ");
     const conflicts = (row.conflicts || []).slice(0,3).map(item => esc(item.issue)).join(" · ");
     return '<article class="article-item">'+
@@ -91,7 +95,7 @@ function renderBriefs(rows) {
       (points ? '<ul>'+points+'</ul>' : '')+
       (questions ? '<div class="article-meta">Open questions: '+questions+'</div>' : '')+
       (conflicts ? '<div class="article-meta">Reported conflicts: '+conflicts+'</div>' : '')+
-      '<div class="article-meta">Source article IDs: '+sourceIds+' · editorial review required</div></article>';
+      '<div class="article-meta">Evidence sources: '+(sources || "No source records found")+' · editorial review required</div></article>';
   }).join("");
 }
 function renderSources(data) {
