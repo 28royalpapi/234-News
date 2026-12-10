@@ -100,6 +100,9 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
         assert rows[0].facts[0]["editorial_status"] == "unverified_candidate"
         assert rows[0].editorial_status == "needs_verification"
         assert rows[0].narration == ""
+        assert rows[0].target_narration_words == 189
+        assert rows[0].speaking_rate_wpm == 135
+        assert rows[0].transition_instructions.startswith("Open on presenter")
     finally:
         db.close()
         engine.dispose()
