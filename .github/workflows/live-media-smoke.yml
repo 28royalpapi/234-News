@@ -1,0 +1,40 @@
+name: Live visual media provenance test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/services/media_research.py"
+      - "scripts/live_media_smoke.py"
+      - ".github/workflows/live-media-smoke.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "41 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  live-media-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install application dependencies
+        run: python -m pip install .
+      - name: Search Wikimedia Commons for contextual media
+        run: python scripts/live_media_smoke.py
+      - name: Upload licence and provenance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-media-provenance
+          path: live-media-results.json
+          if-no-files-found: warn
+          retention-days: 14
