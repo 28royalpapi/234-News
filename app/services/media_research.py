@@ -70,7 +70,7 @@ async def search_commons(query: str, limit: int = 8) -> list[dict]:
         "format": "json",
         "formatversion": "2",
         "generator": "search",
-        "gsrsearch": query,
+        "gsrsearch": f"{query} filetype:bitmap",
         "gsrnamespace": "6",
         "gsrlimit": str(limit),
         "prop": "imageinfo",
