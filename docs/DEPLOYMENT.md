@@ -49,7 +49,37 @@ No paid crawling/search API is required. The first source scan is deliberately l
 
 ## Local AI provider
 
-AI synthesis is not automatically switched on. To use a local Ollama instance, set OLLAMA_BASE_URL and OLLAMA_MODEL in the server environment. If not configured, the system continues to ingest and preserve evidence but does not invent scripts, claims or verification statuses.
+Evidence-cited research briefs use an optional self-hosted Ollama service. No paid LLM API is required.
+
+1. Start the optional Ollama container:
+
+   ~~~bash
+   docker compose --profile local-ai up -d ollama
+   ~~~
+
+2. Pull a model appropriate for the host's memory and compute. Replace the placeholder with a model available in the Ollama library:
+
+   ~~~bash
+   docker compose exec ollama ollama pull <model-name>
+   ~~~
+
+3. Set these values in the server-side .env file:
+
+   ~~~dotenv
+   OLLAMA_BASE_URL=http://ollama:11434
+   OLLAMA_MODEL=<model-name>
+   OLLAMA_TIMEOUT_SECONDS=120
+   ~~~
+
+4. Restart the newsroom service:
+
+   ~~~bash
+   docker compose up -d --build newsroom
+   ~~~
+
+Leave OLLAMA_MODEL blank to disable AI synthesis. Crawling, candidate triage, evidence storage, scheduling and editorial controls continue to work without a model.
+
+The brief generator supplies only retrieved article text and source metadata to the model. It removes syndicated duplicates from the input set and rejects summaries or key points that cite article IDs not supplied to the model. Output is stored as a draft requiring human editorial review. Citation validation is not independent fact verification: editors must inspect original sources before broadcast and must not treat model confidence labels as verification statuses.
 
 ## Security boundary
 
