@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from app.config import APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ
+from app.config import (
+    APP_ENV, ENABLE_SCHEDULER, INGESTION_CONCURRENCY, NEWSROOM_API_KEY, NEWSROOM_TZ,
+)
 from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
 from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
@@ -799,6 +801,14 @@ def research_readiness(db: Session = Depends(get_db)):
             "primary": "RSS/Atom + HTTP/Trafilatura",
             "browser_fallback": "Crawl4AI, then Playwright",
             "paid_crawling_api_required": False,
+            "bounded_source_concurrency": INGESTION_CONCURRENCY,
+        },
+        "desk_research": {
+            "mode": "rules_based_candidate_triage",
+            "findings_endpoint": "/api/assignments/{assignment_id}/findings",
+            "source_traceability": True,
+            "editorial_review_required": True,
+            "automatically_verified": False,
         },
         "editorial_rule": "No story is treated as verified merely because multiple publishers repeat it.",
     }
