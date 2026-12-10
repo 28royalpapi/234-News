@@ -44,8 +44,21 @@ For a Supabase deployment, use the project's connection-pooler URL in transactio
 - Crawl4AI is attempted for pages with insufficient static extraction; Playwright is the secondary browser fallback.
 - A feed summary is stored as a feed summary, not misrepresented as a complete article.
 - Crawl errors and last successful retrievals are recorded per source.
+- Different source websites are retrieved concurrently with a bounded limit (INGESTION_CONCURRENCY, default 3, maximum 8); database writes are applied serially after retrieval to avoid sharing a SQLAlchemy session across concurrent tasks.
 
 No paid crawling/search API is required. The first source scan is deliberately limited; run ingestion again or use the API with a chosen source to expand coverage.
+
+## Desk research workflow
+
+The programme scheduler creates a research assignment for each relevant specialist desk. At the scheduled research stages, the newsroom ingests the configured public sources and runs deterministic keyword triage against the retrieved articles. Candidate findings are stored with the desk, article, publisher/source URL, extraction method, publication/retrieval timestamps, matched terms, relevance score and syndication group.
+
+- GET /api/assignments lists scheduled desk assignments and candidate counts.
+- GET /api/assignments/{assignment_id}/findings returns source-linked article candidates for an assignment.
+- POST /api/assignments/{assignment_id}/refresh refreshes candidate triage using already retrieved material.
+- A candidate is not a verified claim. An editor must inspect the original source and attach claim-level evidence to a story dossier before verification or publication.
+- Assignments can be marked completed by an operator; later refreshes do not reopen completed assignments.
+
+This is a deterministic research triage layer, not an LLM-powered reporter. It does not independently confirm facts, create quotations, or write broadcast scripts.
 
 ## Local AI provider
 
