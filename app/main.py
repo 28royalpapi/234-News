@@ -354,6 +354,101 @@ def list_occurrences(
     return output
 
 
+@app.get("/api/occurrences/{occurrence_id}/research-status", dependencies=[Depends(require_operator)])
+def occurrence_research_status(occurrence_id: str, db: Session = Depends(get_db)):
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == occurrence_id
+    ).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+
+    tasks = db.query(ResearchTask).filter(
+        ResearchTask.occurrence_id == occurrence_id
+    ).order_by(ResearchTask.scheduled_at).all()
+    assignments = db.query(ResearchAssignment).filter(
+        ResearchAssignment.occurrence_id == occurrence_id
+    ).all()
+    assignment_ids = [row.id for row in assignments]
+    findings_count = db.query(ResearchFinding).filter(
+        ResearchFinding.assignment_id.in_(assignment_ids)
+    ).count() if assignment_ids else 0
+    briefs = db.query(ResearchBrief).filter(
+        ResearchBrief.occurrence_id == occurrence_id
+    ).all()
+    rundown = db.query(Rundown).filter(Rundown.occurrence_id == occurrence_id).first()
+    programme_id = db.query(ProgrammeSlot.programme_id).filter(
+        ProgrammeSlot.id == occurrence.slot_id
+    ).scalar()
+    stories_count = db.query(Story).filter(Story.programme_id == programme_id).count() if programme_id else 0
+
+    running = next((task for task in tasks if task.status == "running"), None)
+    if occurrence.status == "completed":
+        research_status = "completed"
+    elif occurrence.status == "ready_for_editorial_review":
+        research_status = "ready_for_editorial_review"
+    elif occurrence.status == "monitoring":
+        research_status = "monitoring_breaking_developments"
+    elif running:
+        research_status = {
+            "T_MINUS_24H": "discovering_stories",
+            "T_MINUS_6H": "discovering_stories",
+            "T_MINUS_2H": "gathering_evidence",
+            "T_MINUS_30M": "verification_in_progress",
+        }.get(running.stage, "monitoring_breaking_developments")
+    elif briefs:
+        research_status = "script_preparation"
+    elif findings_count:
+        research_status = "gathering_evidence"
+    elif any(task.status == "completed" for task in tasks):
+        research_status = "discovering_stories"
+    elif tasks:
+        research_status = "research_scheduled"
+    else:
+        research_status = "not_started"
+
+    due_tasks = [task for task in tasks if task.status in {"queued", "retry"}]
+    return {
+        "occurrence_id": occurrence.id,
+        "programme_status": occurrence.status,
+        "research_status": research_status,
+        "scheduled_start": occurrence.start_at.isoformat(),
+        "scheduled_end": occurrence.end_at.isoformat(),
+        "tasks": {
+            "total": len(tasks),
+            "queued": sum(task.status == "queued" for task in tasks),
+            "running": sum(task.status == "running" for task in tasks),
+            "completed": sum(task.status == "completed" for task in tasks),
+            "retry": sum(task.status == "retry" for task in tasks),
+            "failed": sum(task.status == "failed" for task in tasks),
+            "next_due_at": min((task.scheduled_at for task in due_tasks), default=None).isoformat() if due_tasks else None,
+        },
+        "assignments": {
+            "total": len(assignments),
+            "assigned": sum(row.status == "assigned" for row in assignments),
+            "in_progress": sum(row.status == "in_progress" for row in assignments),
+            "ready_for_review": sum(row.status == "ready_for_review" for row in assignments),
+            "no_candidates": sum(row.status == "no_candidates" for row in assignments),
+            "blocked": sum(row.status == "blocked" for row in assignments),
+        },
+        "findings": findings_count,
+        "briefs": {
+            "total": len(briefs),
+            "requiring_editorial_review": sum(row.requires_editorial_review for row in briefs),
+            "failed": sum(row.status == "failed" for row in briefs),
+        },
+        "rundown": {
+            "exists": rundown is not None,
+            "status": rundown.status if rundown else None,
+            "target_minutes": rundown.target_duration_minutes if rundown else None,
+            "shortage_minutes": rundown.shortage_minutes if rundown else None,
+        },
+        "stories_linked": stories_count,
+        "approved": False,
+        "broadcast_ready": False,
+        "note": "Approval and broadcast readiness are never inferred from automated research activity.",
+    }
+
+
 class StoryCreate(BaseModel):
     headline: str = Field(min_length=8, max_length=1000)
     summary: str = ""
