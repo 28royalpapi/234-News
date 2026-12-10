@@ -63,6 +63,9 @@ def refresh_occurrence_research(
     candidates_added = 0
     assignments_with_candidates = 0
     for assignment in assignments:
+        # A human-completed assignment must not be reopened by a later scheduled refresh.
+        if assignment.status == "completed":
+            continue
         desk = db.query(ResearchDesk).filter(
             ResearchDesk.slug == assignment.desk_slug
         ).first()
