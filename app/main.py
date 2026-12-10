@@ -449,6 +449,82 @@ def occurrence_research_status(occurrence_id: str, db: Session = Depends(get_db)
     }
 
 
+@app.get("/api/research-pipeline", dependencies=[Depends(require_operator)])
+def research_pipeline(
+    limit: int = Query(default=16, ge=1, le=40),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    end = now + timedelta(days=7)
+    rows = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.end_at >= now,
+        ProgrammeOccurrence.start_at < end,
+    ).order_by(ProgrammeOccurrence.start_at).limit(limit).all()
+    output = []
+    for occurrence in rows:
+        slot = db.query(ProgrammeSlot).filter(
+            ProgrammeSlot.id == occurrence.slot_id
+        ).first()
+        programme = db.query(Programme).filter(
+            Programme.id == slot.programme_id
+        ).first() if slot else None
+        tasks = db.query(ResearchTask).filter(
+            ResearchTask.occurrence_id == occurrence.id
+        ).all()
+        assignments = db.query(ResearchAssignment).filter(
+            ResearchAssignment.occurrence_id == occurrence.id
+        ).all()
+        assignment_ids = [item.id for item in assignments]
+        findings = db.query(ResearchFinding).filter(
+            ResearchFinding.assignment_id.in_(assignment_ids)
+        ).count() if assignment_ids else 0
+        briefs = db.query(ResearchBrief).filter(
+            ResearchBrief.occurrence_id == occurrence.id
+        ).count()
+        running = next((task for task in tasks if task.status == "running"), None)
+        if occurrence.status == "completed":
+            status = "completed"
+        elif occurrence.status == "ready_for_editorial_review":
+            status = "ready_for_editorial_review"
+        elif occurrence.status == "monitoring":
+            status = "monitoring_breaking_developments"
+        elif running:
+            status = {
+                "T_MINUS_24H": "discovering_stories",
+                "T_MINUS_6H": "discovering_stories",
+                "T_MINUS_2H": "gathering_evidence",
+                "T_MINUS_30M": "verification_in_progress",
+            }.get(running.stage, "monitoring_breaking_developments")
+        elif briefs:
+            status = "script_preparation"
+        elif findings:
+            status = "gathering_evidence"
+        elif any(task.status == "completed" for task in tasks):
+            status = "discovering_stories"
+        else:
+            status = "research_scheduled" if tasks else "not_started"
+        pending = [task.scheduled_at for task in tasks if task.status in {"queued", "retry"}]
+        output.append({
+            "occurrence_id": occurrence.id,
+            "programme": programme.name if programme else "Unknown programme",
+            "weekday": slot.weekday if slot else None,
+            "start_at": occurrence.start_at.isoformat(),
+            "end_at": occurrence.end_at.isoformat(),
+            "programme_status": occurrence.status,
+            "research_status": status,
+            "assignments_total": len(assignments),
+            "assignments_ready": sum(item.status == "ready_for_review" for item in assignments),
+            "assignments_no_candidates": sum(item.status == "no_candidates" for item in assignments),
+            "findings": findings,
+            "briefs": briefs,
+            "tasks_failed": sum(task.status == "failed" for task in tasks),
+            "next_due_at": min(pending).isoformat() if pending else None,
+            "approved": False,
+            "broadcast_ready": False,
+        })
+    return output
+
+
 class StoryCreate(BaseModel):
     headline: str = Field(min_length=8, max_length=1000)
     summary: str = ""
