@@ -107,3 +107,61 @@ def test_scheduler_retry_policy_uses_bounded_exponential_backoff():
     assert scheduler.apply_retry_policy(third, now) == "failed"
     assert third.status == "failed"
     assert third.completed_at == now
+
+
+
+def test_scheduler_prepares_the_next_programme_independently_while_first_is_on_air(monkeypatch):
+    monkeypatch.setattr(scheduler, "datetime", FrozenDateTime)
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        programme = Programme(
+            slug="parallel-test", name="Parallel Test",
+            default_duration_minutes=30, theme_aware=False,
+        )
+        desk = ResearchDesk(
+            slug="general-test", name="General Desk", remit="General news",
+            keywords=["Nigeria"], scope=["Nigeria"], active=True,
+        )
+        db.add_all([programme, desk])
+        db.flush()
+        first = ProgrammeSlot(
+            programme_id=programme.id, weekday=0, start_time=time(8, 0),
+            duration_minutes=30, active=True,
+        )
+        second = ProgrammeSlot(
+            programme_id=programme.id, weekday=0, start_time=time(9, 0),
+            duration_minutes=30, active=True,
+        )
+        db.add_all([first, second])
+        db.commit()
+
+        assert scheduler.sync_upcoming_occurrences(db, horizon_days=2) == 2
+        occurrences = db.query(ProgrammeOccurrence).order_by(
+            ProgrammeOccurrence.start_at
+        ).all()
+        assert len(occurrences) == 2
+        first_task = db.query(ResearchTask).filter(
+            ResearchTask.occurrence_id == occurrences[0].id,
+            ResearchTask.stage == "T_MINUS_24H",
+        ).one()
+        next_task = db.query(ResearchTask).filter(
+            ResearchTask.occurrence_id == occurrences[1].id,
+            ResearchTask.stage == "T_MINUS_24H",
+        ).one()
+        assert first_task.id != next_task.id
+        assert as_utc(first_task.scheduled_at) == datetime(
+            2026, 12, 13, 7, 0, tzinfo=timezone.utc
+        )
+        assert as_utc(next_task.scheduled_at) == datetime(
+            2026, 12, 13, 8, 0, tzinfo=timezone.utc
+        )
+        assert first_task.status == next_task.status == "queued"
+        assert db.query(ResearchAssignment).filter(
+            ResearchAssignment.occurrence_id == occurrences[1].id
+        ).count() == 1
+    finally:
+        db.close()
+        engine.dispose()
