@@ -24,3 +24,16 @@ def test_missing_license_stays_unknown():
 
 def test_html_metadata_is_cleaned():
     assert clean_metadata({"Artist": {"value": "<b>Jane Doe</b>"}}, "Artist") == "Jane Doe"
+
+
+
+def test_visual_media_type_excludes_documents_audio_and_unknown_items():
+    from app.services.media_research import normalise_visual_media_type
+
+    assert normalise_visual_media_type("BITMAP", "https://upload.wikimedia.org/photo.jpg") == "bitmap"
+    assert normalise_visual_media_type("DRAWING", "https://upload.wikimedia.org/map.svg") == "drawing"
+    assert normalise_visual_media_type("VIDEO", "https://upload.wikimedia.org/clip.webm") == "video"
+    assert normalise_visual_media_type("UNKNOWN", "https://upload.wikimedia.org/file.pdf") is None
+    assert normalise_visual_media_type("OFFICE", "https://upload.wikimedia.org/file.pdf") is None
+    assert normalise_visual_media_type("BITMAP", "https://upload.wikimedia.org/report.pdf") is None
+    assert normalise_visual_media_type("AUDIO", "https://upload.wikimedia.org/audio.ogg") is None
