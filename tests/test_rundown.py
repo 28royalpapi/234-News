@@ -26,7 +26,7 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
     from app.db import Base
     from app.models import (
         Article, Programme, ProgrammeOccurrence, ProgrammeSlot,
-        ResearchAssignment, ResearchDesk, ResearchFinding, Source,
+        ResearchAssignment, ResearchDesk, ResearchFinding, RundownSegment, Source,
     )
     from app.services.rundown import generate_draft_rundown
 
