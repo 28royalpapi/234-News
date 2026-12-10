@@ -83,7 +83,7 @@ function renderBriefs(rows) {
       '<li>'+esc(point.text)+' <span class="article-meta">[sources: '+esc((point.source_ids || []).join(", "))+']</span></li>'
     ).join("");
     const sources = (row.sources || []).map(source => {
-    const url = /^https?:\/\//i.test(source.url || "") ? row.url : "#";
+    const url = /^https?:\/\//i.test(source.url || "") ? source.url : "#";
       return '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+
         esc(source.title)+' · '+esc(source.publisher)+'</a>';
     }).join(" · ");
