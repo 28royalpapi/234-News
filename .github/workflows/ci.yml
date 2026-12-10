@@ -27,13 +27,28 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
-      - name: Check import and OpenAPI startup
+      - name: Check application startup, database seeding and OpenAPI
         run: |
           python - <<'PY'
+          from fastapi.testclient import TestClient
           from app.main import app
+
           assert app.title == "234 Newsroom API"
           paths = app.openapi()["paths"]
           assert "/api/dashboard" in paths
           assert "/api/ingestion/run" in paths
-          print(f"OpenAPI routes validated: {len(paths)}")
+          assert "/api/findings" in paths
+          assert "/api/briefs" in paths
+          assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
+
+          with TestClient(app) as client:
+              health = client.get("/api/health")
+              assert health.status_code == 200, health.text
+              assert health.json()["database"] == "connected"
+              assert client.get("/").status_code == 200
+              assert len(client.get("/api/programmes").json()) == 13
+              assert len(client.get("/api/themes").json()) == 7
+              assert len(client.get("/api/desks").json()) == 12
+              assert client.get("/api/briefs").status_code == 200
+              print(f"Application smoke test passed; {len(paths)} API paths validated.")
           PY
