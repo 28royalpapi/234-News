@@ -38,6 +38,11 @@ jobs:
           assert app.title == "234 Newsroom API"
           paths = app.openapi()["paths"]
           assert "/api/dashboard" in paths
+          assert "/api/programme-catalog" in paths
+          assert "/api/slots" in paths
+          assert "/api/themes/{weekday}" in paths
+          assert "/api/desks/{desk_slug}" in paths
+          assert "/api/sources/{source_id}" in paths
           assert "/api/ingestion/run" in paths
           assert "/api/findings" in paths
           assert "/api/articles/{article_id}/dossier" in paths
@@ -55,8 +60,32 @@ jobs:
               programmes = client.get("/api/programmes").json()
               assert len(programmes) == 91
               assert len({row["slug"] for row in programmes}) == 13
-              assert len(client.get("/api/themes").json()) == 7
-              assert len(client.get("/api/desks").json()) == 12
+              catalogue = client.get("/api/programme-catalog").json()
+              assert len(catalogue) == 13
+              assert len(client.get("/api/sources").json()) >= 25
+              themes = client.get("/api/themes").json()
+              assert len(themes) == 7
+              monday = next(row for row in themes if row["weekday"] == 0)
+              theme_update = client.patch("/api/themes/0", json={
+                  "name": monday["name"], "description": monday["description"],
+                  "topics": monday["topics"],
+              })
+              assert theme_update.status_code == 200
+              desks = client.get("/api/desks").json()
+              assert len(desks) == 12
+              desk = desks[0]
+              desk_update = client.patch(f"/api/desks/{desk['slug']}", json={
+                  "remit": desk["remit"], "keywords": desk["keywords"],
+                  "scope": desk["scope"], "active": desk["active"],
+              })
+              assert desk_update.status_code == 200
+              source = client.get("/api/sources").json()[0]
+              source_update = client.patch(f"/api/sources/{source['id']}", json={
+                  "active": source["active"],
+                  "crawl_interval_minutes": source["crawl_interval_minutes"],
+                  "feed_url": source["feed_url"],
+              })
+              assert source_update.status_code == 200
               assert len(client.get("/api/occurrences?days=8").json()) > 80
               assert len(client.get("/api/tasks?limit=500").json()) > 400
               assert len(client.get("/api/assignments?limit=500").json()) > 300
@@ -75,6 +104,25 @@ jobs:
                   json={"presenter": "CI schedule editor test"}
               )
               assert edited.status_code == 200
+              programme_id = catalogue[0]["id"]
+              created_slot = client.post("/api/slots", json={
+                  "programme_id": programme_id, "weekday": 0,
+                  "start_time": "05:00:00", "duration_minutes": 15,
+                  "presenter": "CI-created slot", "active": True,
+              })
+              assert created_slot.status_code == 200, created_slot.text
+              new_slot_id = created_slot.json()["slot_id"]
+              duplicate_slot = client.post("/api/slots", json={
+                  "programme_id": programme_id, "weekday": 0,
+                  "start_time": "05:00:00", "duration_minutes": 15,
+              })
+              assert duplicate_slot.status_code == 409
+              moved_slot = client.patch(f"/api/slots/{new_slot_id}", json={
+                  "weekday": 1, "start_time": "05:15:00",
+                  "presenter": "CI moved slot",
+              })
+              assert moved_slot.status_code == 200
+              assert moved_slot.json()["weekday"] == 1
               visual = client.post("/api/visual-assets", json={
                   "media_type": "image",
                   "source_url": "https://upload.wikimedia.org/example.jpg",
