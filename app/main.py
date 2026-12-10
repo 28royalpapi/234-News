@@ -18,7 +18,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, StoryCorrection, SourceObservation,
+    VisualAsset, ResearchAssignment, ResearchFinding, StoryCorrection, SourceObservation,
 )
 from app.services.editorial import resolve_theme
 from app.services.freshness import classify_freshness
@@ -138,7 +138,7 @@ def health(db: Session = Depends(get_db)):
     }
 
 
-@app.get("/api/dashboard")
+@app.get("/api/dashboard", dependencies=[Depends(require_operator)])
 def dashboard_data(db: Session = Depends(get_db)):
     now = datetime.now(NEWSROOM_TZ)
     today = now.date()
@@ -167,6 +167,8 @@ def dashboard_data(db: Session = Depends(get_db)):
         "stories": db.query(Story).count(),
         "queued_tasks": db.query(ResearchTask).filter(ResearchTask.status == "queued").count(),
         "desk_assignments": db.query(ResearchAssignment).count(),
+        "research_findings": db.query(ResearchFinding).count(),
+        "assignments_ready": db.query(ResearchAssignment).filter(ResearchAssignment.status == "ready_for_review").count(),
         "failed_sources": db.query(Source).filter(Source.last_status == "failed").count(),
     }
     recent = db.query(Article).order_by(Article.retrieved_at.desc()).limit(8).all()
@@ -186,7 +188,7 @@ def dashboard_data(db: Session = Depends(get_db)):
     }
 
 
-@app.get("/api/programmes")
+@app.get("/api/programmes", dependencies=[Depends(require_operator)])
 def list_programmes(db: Session = Depends(get_db)):
     rows = db.query(ProgrammeSlot, Programme).join(
         Programme, Programme.id == ProgrammeSlot.programme_id
@@ -223,21 +225,21 @@ def update_slot(slot_id: str, payload: SlotUpdate, db: Session = Depends(get_db)
     return {"updated": True, "slot_id": slot.id}
 
 
-@app.get("/api/themes")
+@app.get("/api/themes", dependencies=[Depends(require_operator)])
 def list_themes(db: Session = Depends(get_db)):
     rows = db.query(EditorialTheme).order_by(EditorialTheme.weekday).all()
     return [{"weekday": r.weekday, "name": r.name, "description": r.description, "topics": r.topics}
             for r in rows]
 
 
-@app.get("/api/desks")
+@app.get("/api/desks", dependencies=[Depends(require_operator)])
 def list_desks(db: Session = Depends(get_db)):
     rows = db.query(ResearchDesk).order_by(ResearchDesk.name).all()
     return [{"slug": r.slug, "name": r.name, "remit": r.remit, "keywords": r.keywords,
              "scope": r.scope, "active": r.active} for r in rows]
 
 
-@app.get("/api/sources")
+@app.get("/api/sources", dependencies=[Depends(require_operator)])
 def list_sources(db: Session = Depends(get_db)):
     rows = db.query(Source).order_by(Source.authority_level, Source.name).all()
     return [{
@@ -266,7 +268,7 @@ async def crawl_one_source(source_id: str, db: Session = Depends(get_db)):
     return await crawl_source(db, source)
 
 
-@app.get("/api/articles")
+@app.get("/api/articles", dependencies=[Depends(require_operator)])
 def list_articles(limit: int = Query(default=30, ge=1, le=100), db: Session = Depends(get_db)):
     rows = db.query(Article).order_by(Article.retrieved_at.desc()).limit(limit).all()
     return [{
@@ -277,7 +279,7 @@ def list_articles(limit: int = Query(default=30, ge=1, le=100), db: Session = De
     } for r in rows]
 
 
-@app.get("/api/tasks")
+@app.get("/api/tasks", dependencies=[Depends(require_operator)])
 def list_tasks(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
     rows = db.query(ResearchTask).order_by(ResearchTask.scheduled_at.desc()).limit(limit).all()
     return [{
@@ -287,7 +289,7 @@ def list_tasks(limit: int = Query(default=100, ge=1, le=500), db: Session = Depe
     } for r in rows]
 
 
-@app.get("/api/occurrences")
+@app.get("/api/occurrences", dependencies=[Depends(require_operator)])
 def list_occurrences(
     from_date: date | None = None, days: int = Query(default=7, ge=1, le=14),
     db: Session = Depends(get_db),
@@ -329,7 +331,7 @@ class EvidenceCreate(BaseModel):
     article_id: str | None = None
 
 
-@app.get("/api/stories")
+@app.get("/api/stories", dependencies=[Depends(require_operator)])
 def list_stories(db: Session = Depends(get_db)):
     rows = db.query(Story).order_by(Story.updated_at.desc()).limit(100).all()
     return [{
@@ -364,7 +366,7 @@ def add_evidence(story_id: str, payload: EvidenceCreate, db: Session = Depends(g
     return {"id": evidence.id, "evidence_linked": True}
 
 
-@app.get("/api/visual-assets")
+@app.get("/api/visual-assets", dependencies=[Depends(require_operator)])
 def list_visual_assets(db: Session = Depends(get_db)):
     rows = db.query(VisualAsset).order_by(VisualAsset.created_at.desc()).limit(100).all()
     return [{
@@ -376,7 +378,7 @@ def list_visual_assets(db: Session = Depends(get_db)):
     } for a in rows]
 
 
-@app.get("/api/rundowns")
+@app.get("/api/rundowns", dependencies=[Depends(require_operator)])
 def list_rundowns(db: Session = Depends(get_db)):
     rows = db.query(Rundown).order_by(Rundown.generated_at.desc()).limit(50).all()
     return [{
@@ -411,7 +413,7 @@ def generate_rundown(occurrence_id: str, db: Session = Depends(get_db)):
 
 
 
-@app.get("/api/assignments")
+@app.get("/api/assignments", dependencies=[Depends(require_operator)])
 def list_assignments(
     status: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
@@ -444,6 +446,45 @@ def list_assignments(
     return output
 
 
+@app.get("/api/findings", dependencies=[Depends(require_operator)])
+def list_findings(
+    desk_slug: str | None = None,
+    assignment_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = (
+        db.query(ResearchFinding, Article, ResearchDesk)
+        .join(Article, Article.id == ResearchFinding.article_id)
+        .join(ResearchDesk, ResearchDesk.slug == ResearchFinding.desk_slug)
+    )
+    if desk_slug:
+        query = query.filter(ResearchFinding.desk_slug == desk_slug)
+    if assignment_id:
+        query = query.filter(ResearchFinding.assignment_id == assignment_id)
+    rows = query.order_by(
+        ResearchFinding.relevance_score.desc(), ResearchFinding.created_at.desc()
+    ).limit(limit).all()
+    return [{
+        "id": finding.id,
+        "assignment_id": finding.assignment_id,
+        "desk_slug": desk.slug,
+        "desk": desk.name,
+        "relevance_score": finding.relevance_score,
+        "matched_terms": finding.matched_terms,
+        "disposition": finding.disposition,
+        "article_id": article.id,
+        "title": article.title,
+        "publisher": article.publisher,
+        "url": article.original_url,
+        "published_at": article.published_at.isoformat() if article.published_at else None,
+        "retrieved_at": article.retrieved_at.isoformat(),
+        "feed_summary": article.feed_summary,
+        "excerpt": (article.text or "")[:420],
+        "syndication_group": article.syndication_group,
+    } for finding, article, desk in rows]
+
+
 class AssignmentUpdate(BaseModel):
     status: str
 
@@ -452,7 +493,7 @@ class AssignmentUpdate(BaseModel):
 def update_assignment(
     assignment_id: str, payload: AssignmentUpdate, db: Session = Depends(get_db)
 ):
-    allowed = {"assigned", "in_progress", "ready_for_review", "blocked", "completed"}
+    allowed = {"assigned", "in_progress", "ready_for_review", "no_candidates", "blocked", "completed"}
     if payload.status not in allowed:
         raise HTTPException(422, "Unsupported research assignment status")
     assignment = db.query(ResearchAssignment).filter(
@@ -465,7 +506,7 @@ def update_assignment(
     return {"updated": True, "id": assignment.id, "status": assignment.status}
 
 
-@app.get("/api/dossiers/{story_id}")
+@app.get("/api/dossiers/{story_id}", dependencies=[Depends(require_operator)])
 def get_dossier(story_id: str, db: Session = Depends(get_db)):
     story = db.query(Story).filter(Story.id == story_id).first()
     if not story:
@@ -615,7 +656,7 @@ class ObservationCreate(BaseModel):
     reported_delay_minutes: int = Field(default=0, ge=0, le=525600)
 
 
-@app.get("/api/observations")
+@app.get("/api/observations", dependencies=[Depends(require_operator)])
 def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
     rows = db.query(SourceObservation).order_by(SourceObservation.retrieved_at.desc()).limit(limit).all()
     output = []
@@ -714,7 +755,7 @@ async def visual_research_search(
     }
 
 
-@app.get("/api/source-health")
+@app.get("/api/source-health", dependencies=[Depends(require_operator)])
 def source_health(db: Session = Depends(get_db)):
     rows = db.query(Source).all()
     return {
@@ -728,7 +769,7 @@ def source_health(db: Session = Depends(get_db)):
     }
 
 
-@app.get("/api/research-readiness")
+@app.get("/api/research-readiness", dependencies=[Depends(require_operator)])
 def research_readiness(db: Session = Depends(get_db)):
     return {
         "scheduler_enabled": ENABLE_SCHEDULER,
