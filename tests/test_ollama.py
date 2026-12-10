@@ -49,3 +49,14 @@ def test_brief_requires_citations_for_summary():
         assert "must cite" in str(exc)
     else:
         raise AssertionError("Uncited summaries must be rejected")
+
+
+
+async def test_local_brief_generation_is_disabled_without_model_configuration(monkeypatch):
+    import app.services.ollama as ollama
+
+    monkeypatch.setattr(ollama, "OLLAMA_MODEL", "")
+    result = await ollama.generate_occurrence_briefs(None, "occurrence-not-used")
+    assert result["enabled"] is False
+    assert result["status"] == "not_configured"
+    assert result["briefs_processed"] == 0
