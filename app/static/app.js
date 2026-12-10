@@ -46,6 +46,72 @@ function renderDesks(rows) {
     '<div class="desk-item"><strong>'+esc(row.name)+'</strong><p>'+esc(row.remit)+'</p></div>'
   ).join("");
 }
+function renderAssignments(rows) {
+  if (!rows.length) {
+    $("assignment-list").innerHTML = '<div class="empty-state">No upcoming research assignments are queued yet.</div>';
+    return;
+  }
+  $("assignment-list").innerHTML = rows.slice(0,30).map(row =>
+    '<div class="article-item"><div class="panel-heading"><strong>'+esc(row.desk)+'</strong>'+
+    '<span class="status-pill '+(row.status === "ready_for_review" ? "status-good" : "status-neutral")+'">'+
+    esc(row.status.replaceAll("_"," "))+'</span></div>'+
+    '<div class="article-meta">'+esc(row.programme)+' · due '+timeLabel(row.due_at)+' WAT · '+
+    row.finding_count+' candidates</div>'+
+    '<div class="search-line"><button class="button button-secondary" data-view-assignment="'+esc(row.id)+'">View candidates</button>'+
+    '<button class="button button-primary" data-refresh-assignment="'+esc(row.id)+'">Refresh triage</button></div></div>'
+  ).join("");
+}
+function renderAssignmentFindings(data) {
+  if (!data.candidates.length) {
+    $("assignment-findings").innerHTML = '<div class="empty-state compact">No keyword-matched articles yet. Run source ingestion, then refresh this assignment.</div>';
+    return;
+  }
+  $("assignment-findings").innerHTML = data.candidates.map(row =>
+    '<div class="article-item"><a href="'+esc(row.url)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
+    '<div class="article-meta">'+esc(row.source_name)+' · '+esc(row.publisher || "publisher unknown")+
+    ' · relevance '+row.relevance_score+'/100'+(row.feed_summary ? ' · feed summary only' : '')+
+    '</div><div class="article-meta">Matched: '+esc((row.matched_terms || []).join(", "))+
+    ' · '+esc(row.extraction_method)+' · candidate only</div></div>'
+  ).join("");
+}
+function renderStories(rows) {
+  if (!rows.length) {
+    $("story-list").innerHTML = '<div class="empty-state">No story dossiers have been created. Retrieved articles remain source material until an editor creates a dossier.</div>';
+    return;
+  }
+  $("story-list").innerHTML = rows.map(row =>
+    '<div class="article-item"><button class="button button-secondary" data-view-story="'+esc(row.id)+'">'+
+    esc(row.headline)+'</button><div class="article-meta">'+esc(row.category)+' · '+
+    esc(row.verification_status.replaceAll("_"," "))+' · '+row.evidence_count+' evidence records</div>'+
+    '<div class="article-meta">'+esc(row.editorial_status.replaceAll("_"," "))+'</div></div>'
+  ).join("");
+}
+function renderDossier(data) {
+  const story = data.story;
+  const evidence = data.evidence.length ? data.evidence.map(row =>
+    '<div class="article-item"><strong>'+esc(row.claim_text)+'</strong><p>'+esc(row.evidence_excerpt)+'</p>'+
+    '<div class="article-meta"><a href="'+esc(row.source_url)+'" target="_blank" rel="noopener noreferrer">Open source ↗</a>'+
+    ' · '+esc(row.evidence_role)+' · independent group '+esc(row.independent_source_key)+'</div></div>'
+  ).join("") : '<div class="empty-state compact">No claim-level evidence attached yet.</div>';
+  const corrections = data.correction_history.length ? data.correction_history.map(row =>
+    '<div class="article-item"><strong>Correction: '+esc(row.revised_headline)+'</strong>'+
+    '<p>'+esc(row.reason)+'</p><div class="article-meta">'+esc(row.created_at)+' · '+esc(row.corrected_by)+'</div></div>'
+  ).join("") : '<div class="article-meta">No corrections recorded.</div>';
+  $("story-dossier").innerHTML = '<div class="article-item"><strong>'+esc(story.headline)+'</strong>'+
+    '<p>'+esc(story.summary || "No summary supplied.")+'</p><div class="article-meta">'+
+    esc(story.category)+' · '+esc(story.verification_status.replaceAll("_"," "))+' · '+
+    esc(story.editorial_status.replaceAll("_"," "))+'</div></div><div class="eyebrow">EVIDENCE RECORDS</div>'+
+    evidence+'<div class="eyebrow">CORRECTION HISTORY</div>'+corrections;
+}
+async function loadAssignmentFindings(id) {
+  const data = await api("/api/assignments/"+encodeURIComponent(id)+"/findings");
+  renderAssignmentFindings(data);
+}
+async function loadStoryDossier(id) {
+  const data = await api("/api/dossiers/"+encodeURIComponent(id));
+  renderDossier(data);
+}
+
 function renderArticles(rows) {
   if (!rows.length) {
     $("recent-articles").innerHTML = '<div class="empty-state">No articles retrieved yet. Run source ingestion to begin collecting public material.</div>';
@@ -69,9 +135,11 @@ async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
-      api("/api/source-health"),api("/api/research-readiness")
+      api("/api/source-health"),api("/api/research-readiness"),
+      api("/api/assignments?limit=30"),api("/api/stories")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3],
+      sources=results[4], readiness=results[5], assignments=results[6], stories=results[7];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -84,6 +152,8 @@ async function refresh() {
     renderDesks(desks);
     renderArticles(articles);
     renderSources(sources);
+    renderAssignments(assignments);
+    renderStories(stories);
     $("engine-state").textContent = "API and database reachable";
     $("readiness-pill").textContent = "Operational foundation";
     $("readiness-pill").className = "status-pill status-good";
@@ -153,6 +223,33 @@ $("visual-search-form").addEventListener("submit", async (event) => {
   } finally {
     button.disabled = false;
     button.textContent = "Search media";
+  }
+});
+
+$("assignment-list").addEventListener("click", async (event) => {
+  const view = event.target.closest("[data-view-assignment]");
+  const refreshButton = event.target.closest("[data-refresh-assignment]");
+  try {
+    if (view) {
+      await loadAssignmentFindings(view.dataset.viewAssignment);
+    } else if (refreshButton) {
+      refreshButton.disabled = true;
+      const result = await api("/api/assignments/"+encodeURIComponent(refreshButton.dataset.refreshAssignment)+"/refresh",{method:"POST"});
+      showToast("Desk triage refreshed: "+result.candidates_added+" new candidate(s) from "+result.articles_considered+" articles.");
+      await refresh();
+      await loadAssignmentFindings(refreshButton.dataset.refreshAssignment);
+    }
+  } catch (error) {
+    showToast("Research queue action failed: "+error.message);
+  }
+});
+$("story-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-view-story]");
+  if (!button) return;
+  try {
+    await loadStoryDossier(button.dataset.viewStory);
+  } catch (error) {
+    showToast("Could not load story dossier: "+error.message);
   }
 });
 
