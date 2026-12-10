@@ -66,7 +66,10 @@ def sync_upcoming_occurrences(db, horizon_days: int = 8) -> int:
                     db.rollback()
                     continue
 
-            for stage, offset_delta in STAGES:
+            stage_schedule = list(STAGES)
+            for minute in range(10, slot.duration_minutes, 10):
+                stage_schedule.append((f"ON_AIR_UPDATE_{minute:03d}", timedelta(minutes=-minute)))
+            for stage, offset_delta in stage_schedule:
                 scheduled_at = start_utc - offset_delta
                 task = (
                     db.query(ResearchTask)
@@ -136,6 +139,11 @@ async def _run_task(db, task: ResearchTask) -> None:
         await run_ingestion(db, limit_sources=4)
         process_occurrence_assignments(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
+    elif task.stage.startswith("ON_AIR_UPDATE_"):
+        occurrence.status = "monitoring"
+        await run_ingestion(db, limit_sources=4)
+        process_occurrence_assignments(db, occurrence.id)
+        await generate_occurrence_briefs(db, occurrence.id)
     elif task.stage == "AFTER_BROADCAST":
         # A scheduled end is not proof that a programme actually aired.
         occurrence.status = "awaiting_archive_confirmation"
@@ -154,8 +162,8 @@ async def scheduler_tick() -> None:
                 "234-newsroom:scheduler-lock", "1", nx=True, ex=55
             ))
         except Exception as exc:
-            logger.warning("Redis lock unavailable; using single-process scheduler: %s", exc)
-            lock_acquired = True
+            logger.error("Redis lock unavailable; skipping scheduler tick to prevent concurrent workers: %s", exc)
+            return
         if not lock_acquired:
             return
 
