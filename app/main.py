@@ -1126,7 +1126,7 @@ async def visual_research_search(
             )
             db.add(asset)
             db.flush()
-        saved.append({"asset_id": asset.id, **item})
+        saved.append({"asset_id": asset.id, **item, "reuse_approved": asset.reuse_approved, "licence_status": asset.licence_status, "illustrative_only": asset.illustrative_only})
     db.commit()
     return {
         "provider": "Wikimedia Commons",
