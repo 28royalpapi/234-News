@@ -221,7 +221,7 @@ async def _crawl_article(
     )
 
 
-async def discover_and_crawl(source_url: str, source_name: str, limit: int = 8) -> list[CrawledArticle]:
+async def discover_and_crawl(source_url: str, source_name: str, limit: int = 8, feed_url: str | None = None) -> list[CrawledArticle]:
     headers = {"User-Agent": CRAWL_USER_AGENT, "Accept": "text/html,application/rss+xml,application/atom+xml,*/*"}
     timeout = httpx.Timeout(CRAWL_TIMEOUT_SECONDS)
     async with httpx.AsyncClient(headers=headers, timeout=timeout, max_redirects=5) as client:
@@ -231,10 +231,19 @@ async def discover_and_crawl(source_url: str, source_name: str, limit: int = 8) 
 
         homepage = await _get(client, source_url)
         feed_urls = _autodiscovered_feeds(homepage.text, str(homepage.url))
+        if feed_url:
+            parsed_feed = urlsplit(feed_url)
+            if parsed_feed.scheme.lower() not in {"http", "https"} or not parsed_feed.netloc:
+                raise ValueError("Configured feed URL must be an absolute HTTP(S) URL")
+            feed_urls = list(dict.fromkeys([feed_url] + feed_urls))
         entries: list[tuple[str, Any]] = []
         seen = set()
+        source_host = urlsplit(source_url).netloc.lower()
         for feed_url in feed_urls:
-            if not robots.can_fetch(CRAWL_USER_AGENT, feed_url):
+            feed_robots = robots
+            if urlsplit(feed_url).netloc.lower() != source_host:
+                feed_robots = await _robots(client, feed_url)
+            if not feed_robots.can_fetch(CRAWL_USER_AGENT, feed_url):
                 continue
             try:
                 response = await client.get(feed_url, follow_redirects=True)
@@ -277,7 +286,10 @@ async def discover_and_crawl(source_url: str, source_name: str, limit: int = 8) 
         results = []
         for url, entry in entries[:limit]:
             try:
-                article = await _crawl_article(client, robots, url, entry, source_name)
+                article_robots = robots
+                if urlsplit(url).netloc.lower() != source_host:
+                    article_robots = await _robots(client, url)
+                article = await _crawl_article(client, article_robots, url, entry, source_name)
                 if article:
                     results.append(article)
             except Exception as exc:
