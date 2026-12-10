@@ -291,7 +291,7 @@ async def manual_ingestion(
     limit_sources: int = Query(default=6, ge=1, le=24),
     db: Session = Depends(get_db),
 ):
-    return await run_ingestion(db, limit_sources=limit_sources)
+    return await run_ingestion(db, limit_sources=limit_sources, force=True)
 
 
 @app.post("/api/sources/{source_id}/crawl", dependencies=[Depends(require_operator)])
