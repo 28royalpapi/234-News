@@ -175,6 +175,8 @@ def dashboard_data(db: Session = Depends(get_db)):
         "queued_tasks": db.query(ResearchTask).filter(ResearchTask.status == "queued").count(),
         "desk_assignments": db.query(ResearchAssignment).count(),
         "research_findings": db.query(ResearchFinding).count(),
+        "research_briefs": db.query(ResearchBrief).count(),
+        "briefs_for_editorial_review": db.query(ResearchBrief).filter(ResearchBrief.status == "needs_editorial_review").count(),
         "assignments_ready": db.query(ResearchAssignment).filter(ResearchAssignment.status == "ready_for_review").count(),
         "failed_sources": db.query(Source).filter(Source.last_status == "failed").count(),
     }
