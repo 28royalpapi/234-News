@@ -33,3 +33,14 @@
 .week-slot input{width:100%;min-width:0;padding:7px 8px;border:1px solid var(--line,#dbe1e6);border-radius:6px;background:var(--surface,#fff);color:var(--ink,#1d2935);font:inherit;font-size:12px}
 .week-slot .button{white-space:nowrap;padding:8px 10px;font-size:10px}
 @media(max-width:850px){.week-slot{grid-template-columns:1fr 1fr}.week-slot-heading{grid-column:1/-1}.week-slot .save-slot{grid-column:1/-1}}
+
+
+/* Upcoming research countdown pipeline */
+.pipeline-list{display:grid;gap:8px}
+.pipeline-item{display:grid;grid-template-columns:minmax(170px,1.3fr) minmax(240px,2fr) auto;gap:12px;align-items:center;border:1px solid var(--line,#e5e9ed);border-radius:9px;padding:11px 13px}
+.pipeline-main{display:flex;flex-direction:column;gap:4px}
+.pipeline-main strong{font-size:12px;color:var(--ink,#1d2935)}
+.pipeline-main span,.pipeline-meta span{font-size:10px;color:var(--muted,#74808c)}
+.pipeline-main small{font-size:11px;color:var(--accent,#416a84);font-weight:700}
+.pipeline-meta{display:flex;flex-direction:column;gap:3px}
+@media(max-width:760px){.pipeline-item{grid-template-columns:1fr}.pipeline-item .status-pill{justify-self:start}}
