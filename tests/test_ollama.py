@@ -60,3 +60,48 @@ async def test_local_brief_generation_is_disabled_without_model_configuration(mo
     assert result["enabled"] is False
     assert result["status"] == "not_configured"
     assert result["briefs_processed"] == 0
+
+
+
+def test_rundown_script_rejects_unknown_source_ids_and_oversized_narration():
+    from app.services.ollama import validate_rundown_script
+
+    payload = {
+        "narration": "One short sourced line.",
+        "source_article_ids": ["article-not-in-evidence"],
+        "open_questions": [],
+    }
+    try:
+        validate_rundown_script(payload, {"article-1"}, 20)
+    except ValueError as exc:
+        assert "outside the segment evidence set" in str(exc)
+    else:
+        raise AssertionError("Unseen source IDs must not be accepted")
+
+    long_payload = {
+        "narration": "word " * 60,
+        "source_article_ids": ["article-1"],
+        "open_questions": [],
+    }
+    try:
+        validate_rundown_script(long_payload, {"article-1"}, 20)
+    except ValueError as exc:
+        assert "exceeds" in str(exc)
+    else:
+        raise AssertionError("Overlength narration must be rejected")
+
+
+def test_rundown_script_accepts_only_supplied_full_text_sources():
+    from app.services.ollama import validate_rundown_script
+
+    result = validate_rundown_script(
+        {
+            "narration": "The regulator published its latest order, according to the retrieved article.",
+            "source_article_ids": ["article-1"],
+            "open_questions": ["What is the effective date?"],
+        },
+        {"article-1"},
+        135,
+    )
+    assert result["source_article_ids"] == ["article-1"]
+    assert result["word_count"] == 12
