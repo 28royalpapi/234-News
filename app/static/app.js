@@ -119,6 +119,8 @@ async function refresh() {
     $("stat-sources").textContent = data.counts.sources;
     $("stat-articles").textContent = data.counts.articles;
     $("stat-tasks").textContent = data.counts.queued_tasks;
+    $("stat-findings").textContent = data.counts.research_findings;
+    $("stat-briefs").textContent = data.counts.briefs_for_editorial_review;
     renderSchedule(data.today_schedule);
     const d = new Date(data.local_time);
     renderThemes(themes,(d.getDay()+6)%7);
