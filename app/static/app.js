@@ -34,6 +34,25 @@ function renderSchedule(rows) {
     '<span class="schedule-status '+row.status+'">'+(row.status === "upcoming" ? "UPCOMING" : "PAST")+'</span></div>'
   ).join("");
 }
+function renderWeeklyTimetable(rows) {
+  const todayIndex = (new Date().getDay()+6)%7;
+  const groups = dayNames.map((day, weekday) => ({
+    day, weekday, slots: rows.filter(row => row.weekday === weekday)
+  }));
+  $("weekly-calendar").innerHTML = groups.map(group =>
+    '<details class="week-day" '+(group.weekday === todayIndex ? "open" : "")+'>'+
+      '<summary><strong>'+group.day+'</strong><span>'+group.slots.length+' programme windows</span></summary>'+
+      '<div class="week-slots">'+group.slots.map(row =>
+        '<div class="week-slot" data-slot-id="'+esc(row.slot_id)+'">'+
+          '<div class="week-slot-heading"><strong>'+esc(row.programme)+'</strong><small>'+esc(row.theme || row.format_notes || "")+'</small></div>'+
+          '<label>Start<input class="slot-start" type="time" value="'+esc(row.start_time)+'"></label>'+
+          '<label>Minutes<input class="slot-duration" type="number" min="1" max="240" value="'+Number(row.duration_minutes)+'"></label>'+
+          '<label>Presenter<input class="slot-presenter" type="text" maxlength="120" value="'+esc(row.presenter || "")+'" placeholder="Unassigned"></label>'+
+          '<button class="button button-secondary save-slot" type="button">Save slot</button>'+
+        '</div>'
+      ).join("")+'</div></details>'
+  ).join("");
+}
 function renderThemes(rows,today) {
   $("theme-grid").innerHTML = rows.map(row =>
     '<div class="theme-card '+(row.weekday === today ? "today" : "")+'"><div class="theme-day">'+dayNames[row.weekday]+
@@ -110,9 +129,9 @@ async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
-      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8")
+      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -122,6 +141,7 @@ async function refresh() {
     $("stat-findings").textContent = data.counts.research_findings;
     $("stat-briefs").textContent = data.counts.briefs_for_editorial_review;
     renderSchedule(data.today_schedule);
+    renderWeeklyTimetable(programmes);
     const d = new Date(data.local_time);
     renderThemes(themes,(d.getDay()+6)%7);
     renderDesks(desks);
@@ -198,6 +218,36 @@ $("visual-search-form").addEventListener("submit", async (event) => {
   } finally {
     button.disabled = false;
     button.textContent = "Search media";
+  }
+});
+
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".save-slot");
+  if (!button) return;
+  const row = button.closest(".week-slot");
+  if (!row) return;
+  const slotId = row.dataset.slotId;
+  const start = row.querySelector(".slot-start").value;
+  const duration = Number(row.querySelector(".slot-duration").value);
+  const presenter = row.querySelector(".slot-presenter").value.trim();
+  if (!start || !Number.isInteger(duration) || duration < 1 || duration > 240) {
+    showToast("Enter a valid start time and duration (1–240 minutes).");
+    return;
+  }
+  button.disabled = true;
+  try {
+    await api("/api/slots/"+encodeURIComponent(slotId), {
+      method: "PATCH",
+      body: JSON.stringify({start_time:start,duration_minutes:duration,presenter:presenter || null})
+    });
+    showToast("Programme slot saved.");
+    renderWeeklyTimetable(await api("/api/programmes"));
+    await loadDashboard();
+  } catch (error) {
+    showToast("Unable to save slot: "+error.message);
+  } finally {
+    button.disabled = false;
   }
 });
 
