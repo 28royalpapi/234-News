@@ -312,11 +312,15 @@ async def crawl_one_source(source_id: str, db: Session = Depends(get_db)):
 @app.get("/api/articles", dependencies=[Depends(require_operator)])
 def list_articles(limit: int = Query(default=30, ge=1, le=100), db: Session = Depends(get_db)):
     rows = db.query(Article).order_by(Article.retrieved_at.desc()).limit(limit).all()
+    article_ids = [row.id for row in rows]
+    evidence_rows = db.query(Evidence).filter(Evidence.article_id.in_(article_ids)).all() if article_ids else []
+    story_by_article = {row.article_id: row.story_id for row in evidence_rows}
     return [{
         "id": r.id, "title": r.title, "publisher": r.publisher, "url": r.original_url,
         "published_at": r.published_at.isoformat() if r.published_at else None,
         "retrieved_at": r.retrieved_at.isoformat(), "extraction_method": r.extraction_method,
         "feed_summary": r.feed_summary, "syndication_group": r.syndication_group,
+        "story_id": story_by_article.get(r.id),
     } for r in rows]
 
 
@@ -534,6 +538,12 @@ class StoryCreate(BaseModel):
     requires_editorial_review: bool = True
 
 
+class DossierFromArticle(BaseModel):
+    programme_id: str | None = None
+    location: str | None = Field(default=None, max_length=180)
+    recommended_duration_minutes: int = Field(default=2, ge=1, le=60)
+
+
 class EvidenceCreate(BaseModel):
     claim_text: str = Field(min_length=5, max_length=4000)
     evidence_excerpt: str = Field(min_length=5, max_length=8000)
@@ -550,8 +560,99 @@ def list_stories(db: Session = Depends(get_db)):
         "id": s.id, "headline": s.headline, "summary": s.summary, "category": s.category,
         "verification_status": s.verification_status, "editorial_status": s.editorial_status,
         "requires_editorial_review": s.requires_editorial_review,
+        "programme_id": s.programme_id,
+        "recommended_duration_minutes": s.recommended_duration_minutes,
+        "created_at": s.created_at.isoformat(),
         "evidence_count": db.query(Evidence).filter(Evidence.story_id == s.id).count(),
     } for s in rows]
+
+
+
+@app.post("/api/articles/{article_id}/dossier", dependencies=[Depends(require_operator)])
+def create_dossier_from_article(
+    article_id: str, payload: DossierFromArticle, db: Session = Depends(get_db)
+):
+    article = db.query(Article).filter(Article.id == article_id).first()
+    if not article:
+        raise HTTPException(404, "Article not found")
+
+    existing_evidence = db.query(Evidence).filter(Evidence.article_id == article.id).first()
+    if existing_evidence:
+        existing_story = db.query(Story).filter(Story.id == existing_evidence.story_id).first()
+        if existing_story:
+            return {
+                "id": existing_story.id,
+                "headline": existing_story.headline,
+                "verification_status": existing_story.verification_status,
+                "existing": True,
+            }
+
+    programme_id = payload.programme_id
+    best_finding = db.query(ResearchFinding).filter(
+        ResearchFinding.article_id == article.id
+    ).order_by(ResearchFinding.relevance_score.desc()).first()
+    category = "general"
+    if best_finding:
+        category = best_finding.desk_slug
+        assignment = db.query(ResearchAssignment).filter(
+            ResearchAssignment.id == best_finding.assignment_id
+        ).first()
+        occurrence = db.query(ProgrammeOccurrence).filter(
+            ProgrammeOccurrence.id == assignment.occurrence_id
+        ).first() if assignment else None
+        slot = db.query(ProgrammeSlot).filter(
+            ProgrammeSlot.id == occurrence.slot_id
+        ).first() if occurrence else None
+        if programme_id is None and slot:
+            programme_id = slot.programme_id
+
+    if programme_id and not db.query(Programme).filter(Programme.id == programme_id).first():
+        raise HTTPException(404, "Programme not found")
+
+    body = (article.text or "").strip()
+    if not body:
+        raise HTTPException(409, "This article has no stored text to attach as dossier evidence")
+    excerpt = body.split("\n\n", 1)[0].strip()
+    if len(excerpt) < 10:
+        excerpt = body[:1000].strip()
+    excerpt = excerpt[:4000]
+
+    story = Story(
+        headline=article.title,
+        summary=(
+            "Unverified source-derived candidate. Write an editorial summary and confirm "
+            "the event date and material claims against the original source before use."
+        ),
+        category=category,
+        location=payload.location,
+        event_at=None,
+        verification_status="unverified",
+        editorial_status="needs_review",
+        programme_id=programme_id,
+        recommended_duration_minutes=payload.recommended_duration_minutes,
+        requires_editorial_review=True,
+    )
+    db.add(story)
+    db.flush()
+    evidence = Evidence(
+        story_id=story.id,
+        article_id=article.id,
+        claim_text=f"Publisher headline recorded: {article.title}",
+        evidence_excerpt=excerpt,
+        source_url=article.original_url,
+        evidence_role="supporting",
+        independent_source_key=article.syndication_group or article.content_hash,
+    )
+    db.add(evidence)
+    db.commit()
+    return {
+        "id": story.id,
+        "headline": story.headline,
+        "verification_status": story.verification_status,
+        "editorial_status": story.editorial_status,
+        "evidence_count": 1,
+        "existing": False,
+    }
 
 
 @app.post("/api/stories", dependencies=[Depends(require_operator)])
