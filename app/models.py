@@ -227,6 +227,30 @@ class ResearchAssignment(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class ResearchFinding(Base):
+    __tablename__ = "research_findings"
+    __table_args__ = (
+        UniqueConstraint("assignment_id", "article_id"),
+        Index("ix_research_findings_article", "article_id"),
+        Index("ix_research_findings_desk", "desk_slug", "relevance_score"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    assignment_id: Mapped[str] = mapped_column(
+        ForeignKey("research_assignments.id", ondelete="CASCADE")
+    )
+    article_id: Mapped[str] = mapped_column(
+        ForeignKey("articles.id", ondelete="CASCADE")
+    )
+    desk_slug: Mapped[str] = mapped_column(
+        ForeignKey("research_desks.slug", ondelete="RESTRICT")
+    )
+    relevance_score: Mapped[int] = mapped_column(Integer, default=0)
+    matched_terms: Mapped[list] = mapped_column(JSON, default=list)
+    disposition: Mapped[str] = mapped_column(String(40), default="candidate")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VisualAsset(Base):
     __tablename__ = "visual_assets"
 
