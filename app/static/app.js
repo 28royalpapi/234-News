@@ -243,7 +243,7 @@ document.addEventListener("click", async (event) => {
     });
     showToast("Programme slot saved.");
     renderWeeklyTimetable(await api("/api/programmes"));
-    await loadDashboard();
+    await refresh();
   } catch (error) {
     showToast("Unable to save slot: "+error.message);
   } finally {
