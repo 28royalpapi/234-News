@@ -30,6 +30,7 @@ from app.services.freshness import classify_freshness
 from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs
+from app.services.verification import independent_article_groups, has_primary_source_evidence
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
 
@@ -697,27 +698,27 @@ def verify_story(story_id: str, payload: StoryVerify, db: Session = Depends(get_
     if not story:
         raise HTTPException(404, "Story not found")
     evidence_rows = db.query(Evidence).filter(Evidence.story_id == story_id).all()
+    article_ids = {item.article_id for item in evidence_rows if item.article_id}
+    articles = db.query(Article).filter(Article.id.in_(article_ids)).all() if article_ids else []
+    articles_by_id = {article.id: article for article in articles}
+    source_ids = {article.source_id for article in articles if article.source_id}
+    sources = db.query(Source).filter(Source.id.in_(source_ids)).all() if source_ids else []
+    sources_by_id = {source.id: source for source in sources}
+
     if payload.status == "corroborated":
-        independent_groups = set()
-        for item in evidence_rows:
-            if item.article_id:
-                article = db.query(Article).filter(Article.id == item.article_id).first()
-                if article:
-                    independent_groups.add(article.syndication_group or article.content_hash)
+        independent_groups = independent_article_groups(evidence_rows, articles_by_id)
         if len(independent_groups) < 2:
-            raise HTTPException(409, "Corroboration requires at least two independent source groups.")
+            raise HTTPException(
+                409,
+                "Corroboration requires at least two independent full-article source groups. "
+                "Syndicated copies and feed-summary-only records do not count.",
+            )
     if payload.status == "confirmed_by_primary_evidence":
-        primary_found = False
-        for item in evidence_rows:
-            if item.evidence_role != "primary" or not item.article_id:
-                continue
-            article = db.query(Article).filter(Article.id == item.article_id).first()
-            source = db.query(Source).filter(Source.id == article.source_id).first() if article else None
-            if source and source.authority_level == "primary":
-                primary_found = True
-                break
-        if not primary_found:
-            raise HTTPException(409, "Primary confirmation requires evidence from a registered primary source.")
+        if not has_primary_source_evidence(evidence_rows, articles_by_id, sources_by_id):
+            raise HTTPException(
+                409,
+                "Primary confirmation requires full-article evidence from a registered primary source.",
+            )
     story.verification_status = payload.status
     story.updated_at = datetime.now(timezone.utc)
     db.commit()
