@@ -56,7 +56,8 @@ def test_scheduler_creates_monday_advance_jobs_and_theme_desk_assignments(monkey
         by_stage = {task.stage: task for task in tasks}
         assert set(by_stage) == {
             "T_MINUS_24H", "T_MINUS_6H", "T_MINUS_2H",
-            "T_MINUS_30M", "ON_AIR", "AFTER_BROADCAST",
+            "T_MINUS_30M", "ON_AIR", "ON_AIR_UPDATE_010",
+            "ON_AIR_UPDATE_020", "AFTER_BROADCAST",
         }
         assert as_utc(by_stage["T_MINUS_24H"].scheduled_at) == datetime(
             2026, 12, 13, 7, 0, tzinfo=timezone.utc
@@ -73,7 +74,13 @@ def test_scheduler_creates_monday_advance_jobs_and_theme_desk_assignments(monkey
 
         assert scheduler.sync_upcoming_occurrences(db, horizon_days=2) == 0
         assert db.query(ProgrammeOccurrence).count() == 1
-        assert db.query(ResearchTask).count() == 6
+        assert db.query(ResearchTask).count() == 8
+        assert as_utc(by_stage["ON_AIR_UPDATE_010"].scheduled_at) == datetime(
+            2026, 12, 14, 7, 10, tzinfo=timezone.utc
+        )
+        assert as_utc(by_stage["ON_AIR_UPDATE_020"].scheduled_at) == datetime(
+            2026, 12, 14, 7, 20, tzinfo=timezone.utc
+        )
         assert db.query(ResearchAssignment).count() == 3
     finally:
         db.close()
