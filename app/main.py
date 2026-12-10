@@ -13,19 +13,23 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from app.config import APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ
+from app.config import (
+    APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ,
+    OLLAMA_BASE_URL, OLLAMA_MODEL,
+)
 from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
 from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, ResearchFinding, StoryCorrection, SourceObservation,
+    VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, SourceObservation,
 )
 from app.services.editorial import resolve_theme
 from app.services.evidence import article_evidence_matches
 from app.services.freshness import classify_freshness
 from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
+from app.services.ollama import generate_occurrence_briefs
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
 
@@ -569,6 +573,57 @@ def update_assignment(
     return {"updated": True, "id": assignment.id, "status": assignment.status}
 
 
+@app.get("/api/briefs", dependencies=[Depends(require_operator)])
+def list_research_briefs(
+    occurrence_id: str | None = None,
+    desk_slug: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = db.query(ResearchBrief, ResearchDesk).join(
+        ResearchDesk, ResearchDesk.slug == ResearchBrief.desk_slug
+    )
+    if occurrence_id:
+        query = query.filter(ResearchBrief.occurrence_id == occurrence_id)
+    if desk_slug:
+        query = query.filter(ResearchBrief.desk_slug == desk_slug)
+    rows = query.order_by(
+        ResearchBrief.generated_at.desc().nullslast(), ResearchBrief.created_at.desc()
+    ).limit(limit).all()
+    return [{
+        "id": brief.id,
+        "occurrence_id": brief.occurrence_id,
+        "desk_slug": desk.slug,
+        "desk": desk.name,
+        "status": brief.status,
+        "model_name": brief.model_name,
+        "summary": brief.summary,
+        "key_points": brief.key_points,
+        "open_questions": brief.open_questions,
+        "conflicts": brief.conflicts,
+        "source_article_ids": brief.source_article_ids,
+        "requires_editorial_review": brief.requires_editorial_review,
+        "error": brief.error,
+        "generated_at": brief.generated_at.isoformat() if brief.generated_at else None,
+    } for brief, desk in rows]
+
+
+@app.post("/api/occurrences/{occurrence_id}/briefs/generate", dependencies=[Depends(require_operator)])
+async def generate_research_briefs(occurrence_id: str, db: Session = Depends(get_db)):
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == occurrence_id
+    ).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    result = await generate_occurrence_briefs(db, occurrence_id)
+    if result.get("status") == "not_configured":
+        raise HTTPException(
+            409,
+            "Local AI is not configured. Set OLLAMA_MODEL and make the self-hosted Ollama endpoint available.",
+        )
+    return result
+
+
 @app.get("/api/dossiers/{story_id}", dependencies=[Depends(require_operator)])
 def get_dossier(story_id: str, db: Session = Depends(get_db)):
     story = db.query(Story).filter(Story.id == story_id).first()
@@ -837,8 +892,15 @@ def research_readiness(db: Session = Depends(get_db)):
     return {
         "scheduler_enabled": ENABLE_SCHEDULER,
         "llm": {
-            "status": "not_configured",
-            "detail": "Research ingestion and evidence storage work without a model. Configure local Ollama before enabling AI-generated research synthesis."
+            "status": "configured" if OLLAMA_MODEL else "not_configured",
+            "provider": "self-hosted Ollama",
+            "model": OLLAMA_MODEL or None,
+            "base_url": OLLAMA_BASE_URL if OLLAMA_MODEL else None,
+            "detail": (
+                f"Local Ollama model '{OLLAMA_MODEL}' is configured. Research briefs remain drafts and require editorial approval."
+                if OLLAMA_MODEL else
+                "Research ingestion and evidence storage work without a model. Set OLLAMA_MODEL and connect a self-hosted Ollama endpoint to enable evidence-cited draft briefs."
+            ),
         },
         "crawler": {
             "primary": "RSS/Atom + HTTP/Trafilatura",
