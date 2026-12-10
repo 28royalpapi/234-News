@@ -43,6 +43,7 @@ jobs:
           assert "/api/briefs" in paths
           assert "/api/research-pipeline" in paths
           assert "/api/occurrences/{occurrence_id}/research-status" in paths
+          assert "/api/visual-assets/{asset_id}" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
 
           with TestClient(app) as client:
@@ -73,6 +74,31 @@ jobs:
                   json={"presenter": "CI schedule editor test"}
               )
               assert edited.status_code == 200
+              visual = client.post("/api/visual-assets", json={
+                  "media_type": "image",
+                  "source_url": "https://upload.wikimedia.org/example.jpg",
+                  "source_page_url": "https://commons.wikimedia.org/wiki/File:Example",
+                  "licence_status": "unknown",
+                  "attribution_requirements": "",
+              })
+              assert visual.status_code == 200
+              asset_id = visual.json()["id"]
+              denied = client.patch(
+                  f"/api/visual-assets/{asset_id}",
+                  json={"reuse_approved": True}
+              )
+              assert denied.status_code == 409
+              cleared = client.patch(
+                  f"/api/visual-assets/{asset_id}",
+                  json={
+                      "licence_status": "cc_by",
+                      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+                      "attribution_requirements": "Credit the creator; retain CC BY 4.0 attribution.",
+                      "reuse_approved": True,
+                  },
+              )
+              assert cleared.status_code == 200
+              assert cleared.json()["reuse_approved"] is True
               assert client.get("/api/briefs").status_code == 200
               print(f"Application smoke test passed; {len(paths)} API paths validated.")
           PY
