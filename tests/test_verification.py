@@ -1,0 +1,47 @@
+from types import SimpleNamespace
+
+from app.services.verification import (
+    has_primary_source_evidence,
+    independent_article_groups,
+)
+
+
+def test_corroboration_counts_two_full_independent_groups_only():
+    evidence = [
+        SimpleNamespace(article_id="a1"),
+        SimpleNamespace(article_id="a2"),
+        SimpleNamespace(article_id="a3"),
+        SimpleNamespace(article_id="feed"),
+    ]
+    articles = {
+        "a1": SimpleNamespace(syndication_group="wire-1", content_hash="h1", feed_summary=False),
+        "a2": SimpleNamespace(syndication_group="wire-1", content_hash="h2", feed_summary=False),
+        "a3": SimpleNamespace(syndication_group="publisher-2", content_hash="h3", feed_summary=False),
+        "feed": SimpleNamespace(syndication_group="feed-3", content_hash="h4", feed_summary=True),
+    }
+    assert independent_article_groups(evidence, articles) == {"wire-1", "publisher-2"}
+
+
+def test_primary_confirmation_rejects_feed_summary_only():
+    evidence = [SimpleNamespace(article_id="feed", evidence_role="primary")]
+    articles = {"feed": SimpleNamespace(source_id="official", feed_summary=True)}
+    sources = {"official": SimpleNamespace(authority_level="primary")}
+    assert not has_primary_source_evidence(evidence, articles, sources)
+
+
+def test_primary_confirmation_requires_primary_role_and_registered_primary_source():
+    article = SimpleNamespace(source_id="agency", feed_summary=False)
+    sources = {
+        "agency": SimpleNamespace(authority_level="primary"),
+        "publisher": SimpleNamespace(authority_level="secondary"),
+    }
+    assert has_primary_source_evidence(
+        [SimpleNamespace(article_id="article-1", evidence_role="primary")],
+        {"article-1": article},
+        sources,
+    )
+    assert not has_primary_source_evidence(
+        [SimpleNamespace(article_id="article-1", evidence_role="supporting")],
+        {"article-1": article},
+        sources,
+    )
