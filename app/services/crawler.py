@@ -100,6 +100,15 @@ def _autodiscovered_feeds(html: str, base_url: str) -> list[str]:
         values.append(urljoin(base_url, path))
     return list(dict.fromkeys(values))
 
+def _merge_feed_urls(homepage_html: str, base_url: str, configured_feed_url: str | None) -> list[str]:
+    discovered = _autodiscovered_feeds(homepage_html, base_url)
+    if not configured_feed_url:
+        return discovered
+    parsed = urlsplit(configured_feed_url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("Configured feed URL must be an absolute HTTP(S) URL")
+    return list(dict.fromkeys([configured_feed_url] + discovered))
+
 
 async def _browser_extract(url: str) -> tuple[str, str] | None:
     if not ENABLE_BROWSER_CRAWLER:
@@ -230,12 +239,7 @@ async def discover_and_crawl(source_url: str, source_name: str, limit: int = 8, 
             raise PermissionError(f"robots.txt disallows crawling {source_url}")
 
         homepage = await _get(client, source_url)
-        feed_urls = _autodiscovered_feeds(homepage.text, str(homepage.url))
-        if feed_url:
-            parsed_feed = urlsplit(feed_url)
-            if parsed_feed.scheme.lower() not in {"http", "https"} or not parsed_feed.netloc:
-                raise ValueError("Configured feed URL must be an absolute HTTP(S) URL")
-            feed_urls = list(dict.fromkeys([feed_url] + feed_urls))
+        feed_urls = _merge_feed_urls(homepage.text, str(homepage.url), feed_url)
         entries: list[tuple[str, Any]] = []
         seen = set()
         source_host = urlsplit(source_url).netloc.lower()
