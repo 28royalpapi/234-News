@@ -85,3 +85,25 @@ def test_scheduler_creates_monday_advance_jobs_and_theme_desk_assignments(monkey
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_scheduler_retry_policy_uses_bounded_exponential_backoff():
+    from types import SimpleNamespace
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    first = SimpleNamespace(attempts=1, status="running", scheduled_at=None, completed_at=None)
+    second = SimpleNamespace(attempts=2, status="running", scheduled_at=None, completed_at=None)
+    third = SimpleNamespace(attempts=3, status="running", scheduled_at=None, completed_at=None)
+
+    assert scheduler.apply_retry_policy(first, now) == "retry"
+    assert first.status == "retry"
+    assert first.scheduled_at == now + timedelta(minutes=2)
+
+    assert scheduler.apply_retry_policy(second, now) == "retry"
+    assert second.scheduled_at == now + timedelta(minutes=4)
+
+    assert scheduler.apply_retry_policy(third, now) == "failed"
+    assert third.status == "failed"
+    assert third.completed_at == now
