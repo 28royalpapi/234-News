@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -87,18 +87,40 @@ async def crawl_source(db: Session, source: Source, limit: int | None = None) ->
         return {"source": source.name if source else "unknown", "status": "failed", "error": str(exc)}
 
 
-async def run_ingestion(db: Session, limit_sources: int = 6, source_ids: list[str] | None = None) -> dict:
+async def run_ingestion(
+    db: Session,
+    limit_sources: int = 6,
+    source_ids: list[str] | None = None,
+    force: bool = False,
+) -> dict:
     query = db.query(Source).filter(Source.active.is_(True)).order_by(
         Source.last_checked_at.asc().nullsfirst(), Source.authority_level.asc(), Source.name.asc()
     )
     if source_ids:
         query = query.filter(Source.id.in_(source_ids))
-    sources = query.limit(max(1, min(limit_sources, 24))).all()
+    candidates = query.all()
+    now = datetime.now(timezone.utc)
+    sources = []
+    skipped_not_due = 0
+    for source in candidates:
+        checked_at = source.last_checked_at
+        if checked_at is not None and checked_at.tzinfo is None:
+            checked_at = checked_at.replace(tzinfo=timezone.utc)
+        interval = max(5, min(int(source.crawl_interval_minutes or 60), 10080))
+        due_at = checked_at + timedelta(minutes=interval) if checked_at else None
+        if not (force or source_ids or due_at is None or due_at <= now):
+            skipped_not_due += 1
+            continue
+        sources.append(source)
+        if len(sources) >= max(1, min(limit_sources, 24)):
+            break
+
     results = []
     for source in sources:
         results.append(await crawl_source(db, source))
     return {
         "sources_attempted": len(results),
+        "sources_skipped_not_due": skipped_not_due,
         "articles_saved": sum(int(row.get("saved", 0)) for row in results),
         "results": results,
     }
