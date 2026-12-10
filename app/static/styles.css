@@ -64,3 +64,16 @@
 .new-slot-fields label{display:flex;flex-direction:column;gap:4px;font-size:10px;color:var(--muted,#74808c)}
 .new-slot-fields input,.new-slot-fields select{min-width:0;width:100%;padding:8px;border:1px solid var(--line,#dbe1e6);border-radius:6px;background:var(--surface,#fff);color:var(--ink,#1d2935);font:inherit;font-size:12px}
 @media(max-width:850px){.new-slot-fields{grid-template-columns:1fr 1fr}.new-slot-fields button{grid-column:1/-1}}
+
+
+/* Inline editor controls for themes and specialist desks */
+.theme-card summary,.desk-item summary{cursor:pointer;list-style:none}
+.theme-card summary::-webkit-details-marker,.desk-item summary::-webkit-details-marker{display:none}
+.theme-card summary{display:flex;flex-direction:column;gap:5px}
+.desk-item summary{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.desk-item summary span{font-size:10px;color:var(--muted,#74808c);white-space:nowrap}
+.theme-editor,.desk-editor{display:grid;gap:9px;margin-top:12px}
+.theme-editor label,.desk-editor label{display:flex;flex-direction:column;gap:4px;font-size:10px;color:var(--muted,#74808c)}
+.theme-editor input,.theme-editor textarea,.desk-editor textarea{width:100%;min-width:0;box-sizing:border-box;padding:8px;border:1px solid var(--line,#dbe1e6);border-radius:6px;background:var(--surface,#fff);color:var(--ink,#1d2935);font:inherit;font-size:12px}
+.desk-active-label{flex-direction:row!important;align-items:center}
+.desk-active-label input{width:auto}
