@@ -92,6 +92,38 @@ function renderFindings(rows) {
       (row.feed_summary ? ' · feed summary only' : '')+'</div></article>';
   }).join("");
 }
+function renderResearchPipeline(rows) {
+  if (!rows.length) {
+    $("research-pipeline").innerHTML = '<div class="empty-state">No upcoming programme occurrences are scheduled.</div>';
+    return;
+  }
+  const labels = {
+    not_started:"Not started",
+    research_scheduled:"Research scheduled",
+    discovering_stories:"Discovering stories",
+    gathering_evidence:"Gathering evidence",
+    verification_in_progress:"Verification in progress",
+    visual_research_in_progress:"Visual research in progress",
+    script_preparation:"Script preparation",
+    ready_for_editorial_review:"Ready for editorial review",
+    monitoring_breaking_developments:"Monitoring during broadcast",
+    approved:"Approved",
+    broadcast_ready:"Broadcast ready",
+    completed:"Completed"
+  };
+  $("research-pipeline").innerHTML = rows.map(row => {
+    const when = dateLabel(row.start_at)+" · "+timeLabel(row.start_at);
+    const status = labels[row.research_status] || row.research_status;
+    const due = row.next_due_at ? "Next checkpoint "+dateLabel(row.next_due_at)+" · "+timeLabel(row.next_due_at) : "No pending checkpoint";
+    return '<article class="pipeline-item">'+
+      '<div class="pipeline-main"><strong>'+esc(row.programme)+'</strong><span>'+esc(when)+'</span>'+
+      '<small>'+esc(status)+'</small></div>'+
+      '<div class="pipeline-meta"><span>'+Number(row.assignments_ready)+'/'+Number(row.assignments_total)+' desk assignments ready</span>'+
+      '<span>'+Number(row.findings)+' findings · '+Number(row.briefs)+' briefs</span>'+
+      '<span>'+esc(due)+'</span></div>'+
+      '<span class="status-pill status-neutral">Not approved</span></article>';
+  }).join("");
+}
 function renderBriefs(rows) {
   if (!rows.length) {
     $("research-briefs").innerHTML = '<div class="empty-state">No generated briefs yet. Evidence-cited drafts appear after the local model processes source-linked findings.</div>';
@@ -129,9 +161,9 @@ async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
-      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes")
+      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -142,6 +174,7 @@ async function refresh() {
     $("stat-briefs").textContent = data.counts.briefs_for_editorial_review;
     renderSchedule(data.today_schedule);
     renderWeeklyTimetable(programmes);
+    renderResearchPipeline(pipeline);
     const d = new Date(data.local_time);
     renderThemes(themes,(d.getDay()+6)%7);
     renderDesks(desks);
