@@ -44,3 +44,15 @@
 .pipeline-main small{font-size:11px;color:var(--accent,#416a84);font-weight:700}
 .pipeline-meta{display:flex;flex-direction:column;gap:3px}
 @media(max-width:760px){.pipeline-item{grid-template-columns:1fr}.pipeline-item .status-pill{justify-self:start}}
+
+
+/* Structured story dossier inspection */
+.selected-dossier{margin-top:12px}
+.selected-dossier-card{border:1px solid var(--line,#e5e9ed);border-radius:10px;padding:14px;background:var(--surface,#fff)}
+.selected-dossier-card h3{font-size:16px;line-height:1.4;margin:7px 0}
+.selected-dossier-card h4{font-size:12px;margin:15px 0 8px;color:var(--ink,#1d2935)}
+.selected-dossier-card p{font-size:12px;line-height:1.55;color:var(--muted,#74808c)}
+.evidence-item{border-top:1px solid var(--line,#e5e9ed);padding:9px 0}
+.evidence-item strong{font-size:12px}
+.evidence-item p{margin:6px 0}
+.evidence-item a{font-size:11px;color:var(--accent,#416a84)}
