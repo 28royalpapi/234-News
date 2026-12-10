@@ -14,7 +14,7 @@ from app.services.ingestion import run_ingestion
 from app.services.director import assign_occurrence_desks
 from app.services.rundown import generate_draft_rundown
 from app.services.research import process_occurrence_assignments
-from app.services.ollama import generate_occurrence_briefs
+from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
 
 logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=NEWSROOM_TZ)
@@ -129,10 +129,12 @@ async def _run_task(db, task: ResearchTask) -> None:
         process_occurrence_assignments(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
         generate_draft_rundown(db, occurrence)
+        await generate_rundown_narration(db, occurrence.id)
     elif task.stage == "T_MINUS_30M":
         process_occurrence_assignments(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
         generate_draft_rundown(db, occurrence)
+        await generate_rundown_narration(db, occurrence.id)
         occurrence.status = "ready_for_editorial_review"
     elif task.stage == "ON_AIR":
         occurrence.status = "monitoring"
