@@ -224,6 +224,21 @@ create table if not exists public.research_assignments (
   unique(occurrence_id, desk_slug)
 );
 
+create table if not exists public.research_findings (
+  id varchar(36) primary key,
+  assignment_id varchar(36) not null references public.research_assignments(id) on delete cascade,
+  article_id varchar(36) not null references public.articles(id) on delete cascade,
+  desk_slug varchar(100) not null references public.research_desks(slug) on delete restrict,
+  relevance_score integer not null default 0 check (relevance_score between 0 and 100),
+  matched_terms jsonb not null default '[]'::jsonb,
+  disposition varchar(30) not null default 'candidate',
+  created_at timestamptz not null default now(),
+  unique(assignment_id, article_id)
+);
+
+create index if not exists ix_research_findings_article on public.research_findings(article_id);
+create index if not exists ix_research_findings_desk on public.research_findings(desk_slug, relevance_score desc);
+
 create index if not exists ix_source_observations_published_at on public.source_observations(published_at);
 create index if not exists ix_research_assignments_due on public.research_assignments(status, due_at);
 create index if not exists ix_story_corrections_story on public.story_corrections(story_id, created_at);
@@ -253,16 +268,17 @@ alter table public.rundown_segments enable row level security;
 alter table public.crawl_events enable row level security;
 alter table public.story_corrections enable row level security;
 alter table public.research_assignments enable row level security;
+alter table public.research_findings enable row level security;
 alter table public.source_observations enable row level security;
 
 revoke all on table public.programmes, public.programme_slots, public.editorial_themes,
   public.research_desks, public.sources, public.articles, public.stories, public.evidence,
   public.programme_occurrences, public.research_tasks, public.visual_assets, public.rundowns,
   public.rundown_segments, public.crawl_events, public.story_corrections,
-  public.research_assignments, public.source_observations from anon, authenticated;
+  public.research_assignments, public.source_observations, public.research_findings from anon, authenticated;
 
 grant all on table public.programmes, public.programme_slots, public.editorial_themes,
   public.research_desks, public.sources, public.articles, public.stories, public.evidence,
   public.programme_occurrences, public.research_tasks, public.visual_assets, public.rundowns,
   public.rundown_segments, public.crawl_events, public.story_corrections,
-  public.research_assignments, public.source_observations to service_role;
+  public.research_assignments, public.source_observations, public.research_findings to service_role;
