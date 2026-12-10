@@ -590,22 +590,48 @@ def list_research_briefs(
     rows = query.order_by(
         ResearchBrief.generated_at.desc().nullslast(), ResearchBrief.created_at.desc()
     ).limit(limit).all()
-    return [{
-        "id": brief.id,
-        "occurrence_id": brief.occurrence_id,
-        "desk_slug": desk.slug,
-        "desk": desk.name,
-        "status": brief.status,
-        "model_name": brief.model_name,
-        "summary": brief.summary,
-        "key_points": brief.key_points,
-        "open_questions": brief.open_questions,
-        "conflicts": brief.conflicts,
-        "source_article_ids": brief.source_article_ids,
-        "requires_editorial_review": brief.requires_editorial_review,
-        "error": brief.error,
-        "generated_at": brief.generated_at.isoformat() if brief.generated_at else None,
-    } for brief, desk in rows]
+    article_ids = {
+        article_id
+        for brief, _desk in rows
+        for article_id in (brief.source_article_ids or [])
+    }
+    articles = db.query(Article).filter(Article.id.in_(article_ids)).all() if article_ids else []
+    article_map = {article.id: article for article in articles}
+    output = []
+    for brief, desk in rows:
+        source_refs = []
+        for article_id in brief.source_article_ids or []:
+            article = article_map.get(article_id)
+            if article is None:
+                continue
+            source_refs.append({
+                "id": article.id,
+                "title": article.title,
+                "publisher": article.publisher or "Unknown publisher",
+                "url": article.original_url,
+                "published_at": article.published_at.isoformat() if article.published_at else None,
+                "retrieved_at": article.retrieved_at.isoformat(),
+                "feed_summary": article.feed_summary,
+                "syndication_group": article.syndication_group,
+            })
+        output.append({
+            "id": brief.id,
+            "occurrence_id": brief.occurrence_id,
+            "desk_slug": desk.slug,
+            "desk": desk.name,
+            "status": brief.status,
+            "model_name": brief.model_name,
+            "summary": brief.summary,
+            "key_points": brief.key_points,
+            "open_questions": brief.open_questions,
+            "conflicts": brief.conflicts,
+            "source_article_ids": brief.source_article_ids,
+            "sources": source_refs,
+            "requires_editorial_review": brief.requires_editorial_review,
+            "error": brief.error,
+            "generated_at": brief.generated_at.isoformat() if brief.generated_at else None,
+        })
+    return output
 
 
 @app.post("/api/occurrences/{occurrence_id}/briefs/generate", dependencies=[Depends(require_operator)])
