@@ -73,6 +73,27 @@ function renderFindings(rows) {
       (row.feed_summary ? ' · feed summary only' : '')+'</div></article>';
   }).join("");
 }
+function renderBriefs(rows) {
+  if (!rows.length) {
+    $("research-briefs").innerHTML = '<div class="empty-state">No generated briefs yet. Evidence-cited drafts appear after the local model processes source-linked findings.</div>';
+    return;
+  }
+  $("research-briefs").innerHTML = rows.map(row => {
+    const points = (row.key_points || []).slice(0,5).map(point =>
+      '<li>'+esc(point.text)+' <span class="article-meta">[sources: '+esc((point.source_ids || []).join(", "))+']</span></li>'
+    ).join("");
+    const sourceIds = (row.source_article_ids || []).map(esc).join(" · ");
+    const questions = (row.open_questions || []).slice(0,4).map(esc).join(" · ");
+    const conflicts = (row.conflicts || []).slice(0,3).map(item => esc(item.issue)).join(" · ");
+    return '<article class="article-item">'+
+      '<div class="article-meta">'+esc(row.desk)+' · '+esc(row.status.replaceAll("_"," "))+' · '+esc(row.model_name || "Local model")+'</div>'+
+      '<p>'+esc(row.summary || row.error || "No summary returned for this desk.")+'</p>'+
+      (points ? '<ul>'+points+'</ul>' : '')+
+      (questions ? '<div class="article-meta">Open questions: '+questions+'</div>' : '')+
+      (conflicts ? '<div class="article-meta">Reported conflicts: '+conflicts+'</div>' : '')+
+      '<div class="article-meta">Source article IDs: '+sourceIds+' · editorial review required</div></article>';
+  }).join("");
+}
 function renderSources(data) {
   $("source-health-summary").textContent = data.success+" successful · "+data.failed+" failed";
   $("source-health").innerHTML = data.sources.slice(0,9).map(row =>
@@ -85,9 +106,9 @@ async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
-      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12")
+      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -100,6 +121,7 @@ async function refresh() {
     renderDesks(desks);
     renderArticles(articles);
     renderFindings(findings);
+    renderBriefs(briefs);
     renderSources(sources);
     $("engine-state").textContent = "API and database reachable";
     $("readiness-pill").textContent = "Operational foundation";
