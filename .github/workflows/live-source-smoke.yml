@@ -35,3 +35,11 @@ jobs:
           CRAWL_MAX_ARTICLES_PER_SOURCE: "3"
           CRAWL_USER_AGENT: "234NewsResearchBot/0.1 (+https://github.com/28royalpapi/234-News)"
         run: python scripts/live_source_smoke.py
+      - name: Upload live ingestion evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-source-ingestion-${{ github.run_id }}
+          path: live-source-results.json
+          if-no-files-found: warn
+          retention-days: 14
