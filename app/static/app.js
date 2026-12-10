@@ -228,10 +228,36 @@ function renderVisualCandidates(rows) {
       (safeThumb ? '<img loading="lazy" src="'+esc(safeThumb)+'" alt="'+esc(row.title)+'">' : '')+
       '<div class="media-candidate-body"><a href="'+esc(safePage)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
       '<p>'+esc(row.creator || "Creator not supplied")+' · '+esc(row.media_type)+'</p>'+
-      '<div class="media-meta">'+esc(row.licence_name || "Licence unknown")+' · NOT CLEARED</div>'+
-      '<p><a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p></div></article>';
+      '<div class="media-meta">'+esc(row.licence_name || "Licence unknown")+' · '+(row.reuse_approved ? "RIGHTS CLEARED" : "NOT CLEARED")+(row.illustrative_only ? " · ILLUSTRATIVE" : "")+'</div>'+
+      '<p><a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p>'+
+      (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
+        (row.source_page_url && row.attribution_requirements && (row.license_url || row.licence_status === "permission_granted") && ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status) ?
+          '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.asset_id)+'">I reviewed these rights — clear</button>' :
+          '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
+      '</div></article>';
   }).join("");
 }
+
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".approve-visual");
+  if (!button) return;
+  const assetId = button.dataset.assetId;
+  button.disabled = true;
+  button.textContent = "Saving review…";
+  try {
+    const result = await api("/api/visual-assets/"+encodeURIComponent(assetId), {
+      method: "PATCH",
+      body: JSON.stringify({reuse_approved:true})
+    });
+    button.textContent = result.reuse_approved ? "Rights cleared" : "Not cleared";
+    showToast("Rights review saved. Event authenticity still requires separate editorial confirmation.");
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "I reviewed these rights — clear";
+    showToast("Rights could not be cleared: "+error.message);
+  }
+});
 
 $("visual-search-form").addEventListener("submit", async (event) => {
   event.preventDefault();
