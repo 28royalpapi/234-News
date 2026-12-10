@@ -31,7 +31,7 @@ def test_brief_keeps_only_cited_points_and_records_source_provenance():
         ],
     }
     result = validate_brief_payload(payload, {"article-1", "article-2"})
-    assert result["summary_source_ids"] if "summary_source_ids" in result else "article-1" in result["source_article_ids"]
+    assert "article-1" in result["source_article_ids"]
     assert len(result["key_points"]) == 1
     assert result["source_article_ids"] == ["article-1"]
     assert result["open_questions"] == ["Has implementation funding been approved?"]
