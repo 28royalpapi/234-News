@@ -1409,9 +1409,13 @@ def source_health(db: Session = Depends(get_db)):
         "not_checked": sum(1 for r in rows if r.last_status == "not_checked"),
         "success": sum(1 for r in rows if r.last_status in {"success", "no_items"}),
         "failed": sum(1 for r in rows if r.last_status == "failed"),
-        "sources": [{"name": r.name, "url": r.url, "status": r.last_status,
-                     "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
-                     "error": r.last_error} for r in rows],
+        "sources": [{
+            "id": r.id, "name": r.name, "url": r.url,
+            "status": r.last_status, "active": r.active,
+            "last_checked_at": r.last_checked_at.isoformat() if r.last_checked_at else None,
+            "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
+            "error": r.last_error,
+        } for r in rows],
     }
 
 
