@@ -47,6 +47,12 @@ For a Supabase deployment, use the project's connection-pooler URL in transactio
 
 No paid crawling/search API is required. The first source scan is deliberately limited; run ingestion again or use the API with a chosen source to expand coverage.
 
+## Scheduling and live-broadcast monitoring
+
+The FastAPI lifespan seeds missing programme occurrences and their research tasks for an eight-day horizon. Each occurrence receives the T-24h, T-6h, T-2h, T-30m, ON_AIR and AFTER_BROADCAST tasks. Additional ON_AIR_UPDATE tasks are created at ten-minute intervals while the programme is scheduled to be on air.
+
+The scheduler uses Redis as a distributed lock. When Redis is unavailable, it skips that tick and leaves due work persisted rather than allowing multiple application instances to process the same queue concurrently. Keep Redis available in production and set REDIS_URL to the correct Redis service. Failed tasks are retried twice with bounded 2-minute and 4-minute delays; a third failed attempt is marked failed for operator review.
+
 ## Local AI provider
 
 Evidence-cited research briefs use an optional self-hosted Ollama service. No paid LLM API is required.
