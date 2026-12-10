@@ -39,6 +39,7 @@ def refresh_occurrence_research(
     occurrence: ProgrammeOccurrence,
     lookback_days: int = 7,
     article_limit: int = 500,
+    assignment_id: str | None = None,
 ) -> dict:
     """Turn retrieved articles into desk-specific, source-linked research candidates.
 
@@ -48,9 +49,16 @@ def refresh_occurrence_research(
     if lookback_days < 1 or article_limit < 1:
         raise ValueError("lookback_days and article_limit must be positive")
 
-    assignments = db.query(ResearchAssignment).filter(
+    assignment_query = db.query(ResearchAssignment).filter(
         ResearchAssignment.occurrence_id == occurrence.id
-    ).all()
+    )
+    if assignment_id:
+        assignment_query = assignment_query.filter(
+            ResearchAssignment.id == assignment_id
+        )
+    assignments = assignment_query.all()
+    if assignment_id and not assignments:
+        raise ValueError("Research assignment does not belong to this programme occurrence")
     cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
     articles = (
         db.query(Article)
