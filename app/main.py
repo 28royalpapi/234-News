@@ -22,6 +22,7 @@ from app.models import (
     VisualAsset, ResearchAssignment, ResearchFinding, StoryCorrection, SourceObservation,
 )
 from app.services.editorial import resolve_theme
+from app.services.evidence import article_evidence_matches
 from app.services.freshness import classify_freshness
 from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
@@ -359,7 +360,7 @@ class EvidenceCreate(BaseModel):
     claim_text: str = Field(min_length=5, max_length=4000)
     evidence_excerpt: str = Field(min_length=5, max_length=8000)
     source_url: str = Field(min_length=8, max_length=1500)
-    independent_source_key: str = Field(min_length=2, max_length=300)
+    independent_source_key: str | None = None
     evidence_role: str = "supporting"
     article_id: str | None = None
 
@@ -377,6 +378,10 @@ def list_stories(db: Session = Depends(get_db)):
 
 @app.post("/api/stories", dependencies=[Depends(require_operator)])
 def create_story(payload: StoryCreate, db: Session = Depends(get_db)):
+    if payload.programme_id and not db.query(Programme).filter(
+        Programme.id == payload.programme_id
+    ).first():
+        raise HTTPException(404, "Programme not found")
     story = Story(**payload.model_dump())
     db.add(story)
     db.commit()
@@ -389,9 +394,34 @@ def add_evidence(story_id: str, payload: EvidenceCreate, db: Session = Depends(g
     story = db.query(Story).filter(Story.id == story_id).first()
     if not story:
         raise HTTPException(404, "Story not found")
-    if payload.article_id and not db.query(Article).filter(Article.id == payload.article_id).first():
-        raise HTTPException(404, "Article not found")
-    evidence = Evidence(story_id=story_id, **payload.model_dump())
+    allowed_roles = {"primary", "supporting", "context", "contradictory"}
+    if payload.evidence_role not in allowed_roles:
+        raise HTTPException(422, "Unsupported evidence role")
+    article = None
+    if payload.article_id:
+        article = db.query(Article).filter(Article.id == payload.article_id).first()
+        if not article:
+            raise HTTPException(404, "Article not found")
+        if not article_evidence_matches(article, payload.source_url, payload.evidence_excerpt):
+            raise HTTPException(
+                409,
+                "Evidence URL or quoted excerpt does not match the retrieved article. "
+                "Use the exact source URL and a passage present in the stored article text.",
+            )
+        independence_key = article.syndication_group or article.content_hash
+    else:
+        from app.services.dedup import canonicalize_url
+        try:
+            canonical_source_url = canonicalize_url(payload.source_url)
+        except ValueError as exc:
+            raise HTTPException(422, "Evidence source URL must be absolute HTTP(S)") from exc
+        independence_key = f"external:{urlsplit(canonical_source_url).netloc.lower()}"
+    evidence_data = payload.model_dump(exclude={"independent_source_key"})
+    evidence = Evidence(
+        story_id=story_id,
+        **evidence_data,
+        independent_source_key=independence_key,
+    )
     db.add(evidence)
     story.verification_status = "developing"
     story.editorial_status = "needs_review"
