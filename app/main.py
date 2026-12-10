@@ -18,13 +18,14 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, StoryCorrection, SourceObservation,
+    VisualAsset, ResearchAssignment, ResearchFinding, StoryCorrection, SourceObservation,
 )
 from app.services.editorial import resolve_theme
 from app.services.freshness import classify_freshness
 from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.rundown import generate_draft_rundown
+from app.services.research import refresh_occurrence_research
 from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -440,8 +441,66 @@ def list_assignments(
             "priority": assignment.priority,
             "instructions": assignment.instructions,
             "status": assignment.status,
+            "finding_count": db.query(ResearchFinding).filter(
+                ResearchFinding.assignment_id == assignment.id
+            ).count(),
         })
     return output
+
+
+@app.get("/api/assignments/{assignment_id}/findings")
+def list_assignment_findings(assignment_id: str, db: Session = Depends(get_db)):
+    assignment = db.query(ResearchAssignment).filter(
+        ResearchAssignment.id == assignment_id
+    ).first()
+    if not assignment:
+        raise HTTPException(404, "Research assignment not found")
+    rows = db.query(ResearchFinding, Article).join(
+        Article, Article.id == ResearchFinding.article_id
+    ).filter(
+        ResearchFinding.assignment_id == assignment_id
+    ).order_by(
+        ResearchFinding.relevance_score.desc(), Article.published_at.desc().nullslast(),
+        Article.retrieved_at.desc(),
+    ).limit(200).all()
+    output = []
+    for finding, article in rows:
+        source = db.query(Source).filter(Source.id == article.source_id).first()
+        output.append({
+            "finding_id": finding.id,
+            "article_id": article.id,
+            "desk_slug": finding.desk_slug,
+            "relevance_score": finding.relevance_score,
+            "matched_terms": finding.matched_terms,
+            "disposition": finding.disposition,
+            "title": article.title,
+            "publisher": article.publisher,
+            "source_name": source.name if source else "Unknown source",
+            "url": article.original_url,
+            "published_at": article.published_at.isoformat() if article.published_at else None,
+            "retrieved_at": article.retrieved_at.isoformat(),
+            "extraction_method": article.extraction_method,
+            "feed_summary": article.feed_summary,
+            "syndication_group": article.syndication_group,
+            "editorial_warning": "Candidate only; verify the original source and claim-level evidence.",
+        })
+    return {"assignment_id": assignment_id, "candidate_count": len(output), "candidates": output}
+
+
+@app.post("/api/assignments/{assignment_id}/refresh", dependencies=[Depends(require_operator)])
+def refresh_assignment(assignment_id: str, db: Session = Depends(get_db)):
+    assignment = db.query(ResearchAssignment).filter(
+        ResearchAssignment.id == assignment_id
+    ).first()
+    if not assignment:
+        raise HTTPException(404, "Research assignment not found")
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == assignment.occurrence_id
+    ).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    result = refresh_occurrence_research(db, occurrence)
+    return {"refreshed": True, **result}
 
 
 class AssignmentUpdate(BaseModel):
