@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 
 import pytest
 from fastapi import HTTPException
@@ -6,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
-from app.main import StoryVerify, VisualAssetCreate, correct_story, create_visual_asset, verify_story
+from app.main import StoryCorrectionCreate, StoryVerify, VisualAssetCreate, correct_story, create_visual_asset, verify_story
 from app.models import Article, Evidence, Source, Story, StoryCorrection, VisualAsset
 
 
@@ -42,8 +43,8 @@ def add_source_article(db, name, authority, group):
         publisher=name,
         retrieved_at=datetime.now(timezone.utc),
         text="Source text used for verification tests.",
-        content_hash=(group + "0") * 32,
-        title_signature=(group + "1") * 32,
+        content_hash=hashlib.sha256((group + "-content").encode()).hexdigest(),
+        title_signature=hashlib.sha256((group + "-title").encode()).hexdigest(),
         syndication_group=group,
         extraction_method="http_trafilatura",
     )
@@ -149,12 +150,12 @@ def test_primary_confirmation_accepts_primary_institutional_evidence(db_session)
 def test_correction_endpoint_preserves_previous_and_revised_versions(db_session):
     story = add_story(db_session)
     original_headline = story.headline
-    result = correct_story(story.id, {
-        "revised_headline": "Agency announces revised infrastructure policy",
-        "revised_summary": "Updated summary after checking the official document.",
-        "reason": "The original headline overstated the scope of the announcement.",
-        "corrected_by": "test-editor",
-    }, db_session)
+    result = correct_story(story.id, StoryCorrectionCreate(
+        revised_headline="Agency announces revised infrastructure policy",
+        revised_summary="Updated summary after checking the official document.",
+        reason="The original headline overstated the scope of the announcement.",
+        corrected_by="test-editor",
+    ), db_session)
     db_session.refresh(story)
     correction = db_session.query(StoryCorrection).one()
     assert result["correction_recorded"] is True
