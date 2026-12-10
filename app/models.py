@@ -286,3 +286,25 @@ class CrawlEvent(Base):
     entries_found: Mapped[int] = mapped_column(Integer, default=0)
     articles_saved: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ResearchFinding(Base):
+    __tablename__ = "research_findings"
+    __table_args__ = (UniqueConstraint("assignment_id", "article_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    assignment_id: Mapped[str] = mapped_column(
+        ForeignKey("research_assignments.id", ondelete="CASCADE")
+    )
+    article_id: Mapped[str] = mapped_column(
+        ForeignKey("articles.id", ondelete="CASCADE")
+    )
+    desk_slug: Mapped[str] = mapped_column(
+        ForeignKey("research_desks.slug", ondelete="RESTRICT")
+    )
+    relevance_score: Mapped[int] = mapped_column(Integer, default=0)
+    matched_terms: Mapped[list] = mapped_column(JSON, default=list)
+    disposition: Mapped[str] = mapped_column(String(30), default="candidate")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
