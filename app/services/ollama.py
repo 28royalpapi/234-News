@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_TIMEOUT_SECONDS
 from app.models import (
-    Article, ProgrammeOccurrence, ResearchAssignment, ResearchBrief,
-    ResearchDesk, ResearchFinding,
+    Article, Programme, ProgrammeOccurrence, ProgrammeSlot, ResearchAssignment,
+    ResearchBrief, ResearchDesk, ResearchFinding,
 )
 
 
@@ -216,11 +216,11 @@ async def generate_occurrence_briefs(db: Session, occurrence_id: str) -> dict:
         .filter(ResearchAssignment.occurrence_id == occurrence_id)
         .all()
     )
-    slot = db.query(__import__("app.models", fromlist=["ProgrammeSlot"]).ProgrammeSlot).filter(
-        __import__("app.models", fromlist=["ProgrammeSlot"]).ProgrammeSlot.id == occurrence.slot_id
+    slot = db.query(ProgrammeSlot).filter(
+        ProgrammeSlot.id == occurrence.slot_id
     ).first()
-    programme = db.query(__import__("app.models", fromlist=["Programme"]).Programme).filter(
-        __import__("app.models", fromlist=["Programme"]).Programme.id == slot.programme_id
+    programme = db.query(Programme).filter(
+        Programme.id == slot.programme_id
     ).first() if slot else None
     programme_name = programme.name if programme else "Scheduled programme"
 
