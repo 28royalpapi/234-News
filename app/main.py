@@ -308,11 +308,84 @@ def list_themes(db: Session = Depends(get_db)):
             for r in rows]
 
 
+class ThemeUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=180)
+    description: str | None = Field(default=None, max_length=3000)
+    topics: list[str] | None = None
+
+
+@app.patch("/api/themes/{weekday}", dependencies=[Depends(require_operator)])
+def update_theme(weekday: int, payload: ThemeUpdate, db: Session = Depends(get_db)):
+    if weekday < 0 or weekday > 6:
+        raise HTTPException(422, "Weekday must be between 0 and 6")
+    theme = db.query(EditorialTheme).filter(EditorialTheme.weekday == weekday).first()
+    if not theme:
+        raise HTTPException(404, "Editorial theme not found")
+    updates = payload.model_dump(exclude_unset=True)
+    if "topics" in updates:
+        if updates["topics"] is None or len(updates["topics"]) > 80:
+            raise HTTPException(422, "Provide between 0 and 80 editorial topics")
+        updates["topics"] = [str(value).strip()[:120] for value in updates["topics"] if str(value).strip()]
+    for key, value in updates.items():
+        setattr(theme, key, value)
+    db.commit()
+    return {"updated": True, "weekday": theme.weekday, "slug": theme.slug, "name": theme.name}
+
+
+class DeskUpdate(BaseModel):
+    remit: str | None = Field(default=None, min_length=5, max_length=4000)
+    keywords: list[str] | None = None
+    scope: list[str] | None = None
+    active: bool | None = None
+
+
+@app.patch("/api/desks/{desk_slug}", dependencies=[Depends(require_operator)])
+def update_research_desk(desk_slug: str, payload: DeskUpdate, db: Session = Depends(get_db)):
+    desk = db.query(ResearchDesk).filter(ResearchDesk.slug == desk_slug).first()
+    if not desk:
+        raise HTTPException(404, "Research desk not found")
+    updates = payload.model_dump(exclude_unset=True)
+    for key in ("keywords", "scope"):
+        if key in updates:
+            values = updates[key]
+            if values is None or len(values) > 120:
+                raise HTTPException(422, f"{key} must contain at most 120 entries")
+            updates[key] = list(dict.fromkeys(
+                str(value).strip()[:160] for value in values if str(value).strip()
+            ))
+    for key, value in updates.items():
+        setattr(desk, key, value)
+    db.commit()
+    return {
+        "updated": True,
+        "slug": desk.slug,
+        "name": desk.name,
+        "active": desk.active,
+        "keyword_count": len(desk.keywords or []),
+    }
+
+
 @app.get("/api/desks", dependencies=[Depends(require_operator)])
 def list_desks(db: Session = Depends(get_db)):
     rows = db.query(ResearchDesk).order_by(ResearchDesk.name).all()
-    return [{"slug": r.slug, "name": r.name, "remit": r.remit, "keywords": r.keywords,
-             "scope": r.scope, "active": r.active} for r in rows]
+    output = []
+    for row in rows:
+        assigned = db.query(ResearchAssignment).filter(
+            ResearchAssignment.desk_slug == row.slug
+        ).count()
+        ready = db.query(ResearchAssignment).filter(
+            ResearchAssignment.desk_slug == row.slug,
+            ResearchAssignment.status == "ready_for_review",
+        ).count()
+        findings = db.query(ResearchFinding).filter(
+            ResearchFinding.desk_slug == row.slug
+        ).count()
+        output.append({
+            "slug": row.slug, "name": row.name, "remit": row.remit,
+            "keywords": row.keywords, "scope": row.scope, "active": row.active,
+            "assignments": assigned, "assignments_ready": ready, "findings": findings,
+        })
+    return output
 
 
 @app.get("/api/sources", dependencies=[Depends(require_operator)])
