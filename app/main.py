@@ -614,7 +614,10 @@ def list_visual_assets(db: Session = Depends(get_db)):
         "id": a.id, "media_type": a.media_type, "source_url": a.source_url,
         "source_page_url": a.source_page_url, "license_url": a.license_url,
         "creator": a.creator, "uploaded_at": a.uploaded_at.isoformat() if a.uploaded_at else None,
-        "description": a.description, "licence_status": a.licence_status,
+        "description": a.description, "relevance": a.relevance,
+        "location": a.location, "published_at": a.published_at.isoformat() if a.published_at else None,
+        "attribution_requirements": a.attribution_requirements,
+        "licence_status": a.licence_status,
         "reuse_approved": a.reuse_approved, "illustrative_only": a.illustrative_only,
     } for a in rows]
 
@@ -940,19 +943,25 @@ class VisualAssetCreate(BaseModel):
     source_page_url: str | None = None
     license_url: str | None = None
     uploaded_at: datetime | None = None
+    published_at: datetime | None = None
     description: str = ""
     relevance: str = ""
     licence_status: str = "unknown"
     attribution_requirements: str = ""
     reuse_approved: bool = False
-    illustrative_only: bool = False
+    illustrative_only: bool = True
 
 
 @app.post("/api/visual-assets", dependencies=[Depends(require_operator)])
 def create_visual_asset(payload: VisualAssetCreate, db: Session = Depends(get_db)):
     approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
-    if payload.reuse_approved and payload.licence_status not in approved_licences:
-        raise HTTPException(409, "An unknown or unverified licence cannot be cleared for broadcast")
+    if payload.reuse_approved:
+        if payload.licence_status not in approved_licences:
+            raise HTTPException(409, "An unknown or restricted licence cannot be cleared for broadcast")
+        if not payload.source_page_url or not payload.attribution_requirements.strip():
+            raise HTTPException(409, "Rights clearance requires a reviewable source page and documented attribution terms")
+        if payload.licence_status != "permission_granted" and not payload.license_url:
+            raise HTTPException(409, "A reusable licence URL is required before rights clearance")
     if payload.story_id and not db.query(Story).filter(Story.id == payload.story_id).first():
         raise HTTPException(404, "Story not found")
     asset = VisualAsset(**payload.model_dump())
@@ -960,6 +969,61 @@ def create_visual_asset(payload: VisualAssetCreate, db: Session = Depends(get_db
     db.commit()
     return {"id": asset.id, "reuse_approved": asset.reuse_approved,
             "licence_status": asset.licence_status}
+
+
+class VisualAssetUpdate(BaseModel):
+    story_id: str | None = None
+    creator: str | None = None
+    location: str | None = None
+    published_at: datetime | None = None
+    description: str | None = None
+    relevance: str | None = None
+    source_page_url: str | None = None
+    license_url: str | None = None
+    licence_status: str | None = None
+    attribution_requirements: str | None = None
+    reuse_approved: bool | None = None
+    illustrative_only: bool | None = None
+
+
+@app.patch("/api/visual-assets/{asset_id}", dependencies=[Depends(require_operator)])
+def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session = Depends(get_db)):
+    asset = db.query(VisualAsset).filter(VisualAsset.id == asset_id).first()
+    if not asset:
+        raise HTTPException(404, "Visual asset not found")
+    updates = payload.model_dump(exclude_unset=True)
+    if updates.get("story_id") and not db.query(Story).filter(Story.id == updates["story_id"]).first():
+        raise HTTPException(404, "Story not found")
+    resulting = {
+        "licence_status": updates.get("licence_status", asset.licence_status),
+        "reuse_approved": updates.get("reuse_approved", asset.reuse_approved),
+        "source_page_url": updates.get("source_page_url", asset.source_page_url),
+        "license_url": updates.get("license_url", asset.license_url),
+        "attribution_requirements": updates.get("attribution_requirements", asset.attribution_requirements),
+    }
+    if resulting["reuse_approved"]:
+        approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
+        if resulting["licence_status"] not in approved_licences:
+            raise HTTPException(409, "An unknown or restricted licence cannot be cleared for broadcast")
+        if not resulting["source_page_url"] or not (resulting["attribution_requirements"] or "").strip():
+            raise HTTPException(409, "Rights clearance requires a reviewable source page and documented attribution terms")
+        if resulting["licence_status"] != "permission_granted" and not resulting["license_url"]:
+            raise HTTPException(409, "A reusable licence URL is required before rights clearance")
+    if updates.get("illustrative_only") is False:
+        creator = updates.get("creator", asset.creator)
+        location = updates.get("location", asset.location)
+        published_at = updates.get("published_at", asset.published_at)
+        if not (creator and location and published_at and resulting["source_page_url"]):
+            raise HTTPException(409, "Non-illustrative event media requires creator, location, event publication date and source-page provenance")
+    for key, value in updates.items():
+        setattr(asset, key, value)
+    db.commit()
+    return {
+        "updated": True, "id": asset.id,
+        "reuse_approved": asset.reuse_approved,
+        "illustrative_only": asset.illustrative_only,
+        "licence_status": asset.licence_status,
+    }
 
 
 
