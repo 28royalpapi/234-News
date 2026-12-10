@@ -87,7 +87,9 @@ async def crawl_source(db: Session, source: Source, limit: int | None = None) ->
 
 
 async def run_ingestion(db: Session, limit_sources: int = 6, source_ids: list[str] | None = None) -> dict:
-    query = db.query(Source).filter(Source.active.is_(True)).order_by(Source.authority_level.asc(), Source.name.asc())
+    query = db.query(Source).filter(Source.active.is_(True)).order_by(
+        Source.last_checked_at.asc().nullsfirst(), Source.authority_level.asc(), Source.name.asc()
+    )
     if source_ids:
         query = query.filter(Source.id.in_(source_ids))
     sources = query.limit(max(1, min(limit_sources, 24))).all()
