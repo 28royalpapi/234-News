@@ -14,8 +14,9 @@ ENABLE_SCHEDULER = os.getenv("ENABLE_SCHEDULER", "true").lower() == "true"
 ENABLE_BROWSER_CRAWLER = os.getenv("ENABLE_BROWSER_CRAWLER", "true").lower() == "true"
 CRAWL_USER_AGENT = os.getenv(
     "CRAWL_USER_AGENT",
-    "234NewsResearchBot/0.1 (+https://example.org/contact)",
+    "234NewsResearchBot/0.1 (+https://github.com/28royalpapi/234-News)",
 )
+INGESTION_CONCURRENCY = max(1, min(int(os.getenv("INGESTION_CONCURRENCY", "3")), 8))
 CRAWL_TIMEOUT_SECONDS = float(os.getenv("CRAWL_TIMEOUT_SECONDS", "20"))
 CRAWL_MAX_ARTICLES_PER_SOURCE = int(os.getenv("CRAWL_MAX_ARTICLES_PER_SOURCE", "8"))
 SCHEDULER_INTERVAL_SECONDS = int(os.getenv("SCHEDULER_INTERVAL_SECONDS", "30"))
