@@ -17,7 +17,8 @@
       <div class="workspace-label">WORKSPACE</div>
       <nav class="nav">
         <a class="nav-link active" href="#overview"><span>◫</span> Overview</a>
-        <a class="nav-link" href="#schedule"><span>▦</span> Programme calendar</a>
+        <a class="nav-link" href="#weekly-timetable"><span>▦</span> Weekly timetable</a>
+        <a class="nav-link" href="#schedule"><span>◷</span> Weekly themes</a>
         <a class="nav-link" href="#research"><span>⌘</span> Research department</a>
         <a class="nav-link" href="#briefs"><span>▤</span> Research briefs</a>
         <a class="nav-link" href="#findings"><span>⌕</span> Research findings</a>
@@ -60,6 +61,11 @@
           <div class="readiness-row"><div class="readiness-icon">✧</div><div><strong>Local AI synthesis</strong><small id="llm-readiness">Waiting for local model configuration</small></div><span class="status-pill status-neutral" id="llm-pill">Not configured</span></div>
           <p class="notice">AI-generated research is not claimed to be active until a local model is configured. Research retrieval and evidence storage do not require one.</p>
         </div>
+      </section>
+      <section class="panel" id="weekly-timetable">
+        <div class="panel-heading"><div><div class="eyebrow">MONDAY–SUNDAY · AFRICA/LAGOS</div><h3>Editable weekly programme timetable</h3></div><span class="subtle-tag">91 scheduled slots</span></div>
+        <p class="muted small">Change a time, duration or presenter, then save that slot. Changes are written to the newsroom database.</p>
+        <div id="weekly-calendar" class="weekly-calendar"><div class="skeleton"></div></div>
       </section>
       <section class="panel" id="schedule">
         <div class="panel-heading"><div><div class="eyebrow">EDITORIAL WEEK</div><h3>Weekly theme map</h3></div><span class="muted small">Daily Sector Watch · Deep Dive · Big Conversation</span></div>
