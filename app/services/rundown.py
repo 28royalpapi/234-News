@@ -8,7 +8,7 @@ from app.services.editorial import resolve_theme
 
 from app.models import (
     Article, Evidence, Programme, ProgrammeOccurrence, ProgrammeSlot,
-    Rundown, RundownSegment, Story,
+    ResearchAssignment, ResearchFinding, Rundown, RundownSegment, Story,
 )
 
 ENERGY_30_MIN = [
@@ -70,23 +70,65 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
         db.add(rundown)
         db.flush()
 
+    # Select source-linked desk candidates and collapse syndicated copies. Candidates
+    # make the rundown actionable but do not constitute verified facts or finished scripts.
+    assignment_ids = db.query(ResearchAssignment.id).filter(
+        ResearchAssignment.occurrence_id == occurrence.id
+    ).subquery()
+    candidate_rows = (
+        db.query(ResearchFinding, Article)
+        .join(Article, Article.id == ResearchFinding.article_id)
+        .filter(ResearchFinding.assignment_id.in_(assignment_ids))
+        .order_by(ResearchFinding.relevance_score.desc(), Article.retrieved_at.desc())
+        .limit(120)
+        .all()
+    )
+    candidates = []
+    seen_groups = set()
+    for finding, article in candidate_rows:
+        group = article.syndication_group or article.content_hash
+        if group in seen_groups:
+            continue
+        seen_groups.add(group)
+        candidates.append((finding, article))
+
     # A time-balanced outline is not proof that verified material fills airtime.
-    # Until approved, evidence-linked scripts have measured durations, report the full
-    # duration as a content gap rather than inventing copy or claiming readiness.
+    # Keep the entire duration marked as a content gap until editors approve scripts.
     rundown.shortage_minutes = slot.duration_minutes
     rundown.status = "draft_needs_editorial_content"
     for position, (title, minutes) in enumerate(segments, start=1):
-        refs = []
+        if position <= len(candidates):
+            finding, article = candidates[position - 1]
+            facts = [{
+                "kind": "candidate_source_lead",
+                "editorial_status": "unverified_candidate",
+                "article_id": article.id,
+                "title": article.title,
+                "publisher": article.publisher or "Unknown publisher",
+                "url": article.original_url,
+                "published_at": article.published_at.isoformat() if article.published_at else None,
+                "retrieved_at": article.retrieved_at.isoformat(),
+                "relevance_score": finding.relevance_score,
+                "feed_summary_only": bool(article.feed_summary),
+                "syndication_group": article.syndication_group,
+                "matched_terms": finding.matched_terms or [],
+            }]
+            refs = [article.id]
+            editorial_status = "needs_verification"
+        else:
+            facts = []
+            refs = []
+            editorial_status = "needs_research"
         db.add(RundownSegment(
             rundown_id=rundown.id,
             position=position,
             title=title,
             duration_minutes=minutes,
             narration="",
-            facts=[],
+            facts=facts,
             evidence_refs=refs,
             visual_cues=[],
-            editorial_status="needs_research" if not refs else "needs_script",
+            editorial_status=editorial_status,
         ))
     db.commit()
     db.refresh(rundown)
