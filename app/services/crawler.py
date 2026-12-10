@@ -66,9 +66,31 @@ def time_struct_type():
 
 
 async def _get(client: httpx.AsyncClient, url: str) -> httpx.Response:
-    response = await client.get(url, follow_redirects=True)
-    response.raise_for_status()
-    return response
+    """Retrieve a page with bounded retries for transient network/server failures."""
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            response = await client.get(url, follow_redirects=True)
+            if response.status_code == 429 or response.status_code in {500, 502, 503, 504}:
+                if attempt < 2:
+                    try:
+                        retry_after = float(response.headers.get("Retry-After", "0"))
+                    except (TypeError, ValueError):
+                        retry_after = 0.0
+                    delay = min(max(retry_after, 2 ** attempt), 8.0)
+                    await asyncio.sleep(delay)
+                    continue
+            response.raise_for_status()
+            return response
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+            last_error = exc
+            if attempt < 2:
+                await asyncio.sleep(min(2 ** attempt, 4))
+                continue
+            raise
+    if last_error:
+        raise last_error
+    raise httpx.HTTPError(f"Unable to retrieve {url}")
 
 
 async def _robots(client: httpx.AsyncClient, base_url: str) -> urllib.robotparser.RobotFileParser:
