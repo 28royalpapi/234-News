@@ -60,37 +60,57 @@ def parse_timestamp(value: str | None) -> datetime | None:
         return None
 
 
-async def search_commons(query: str, limit: int = 8) -> list[dict]:
-    query = " ".join(query.split()).strip()
-    if len(query) < 2:
-        raise ValueError("Search query must contain at least two characters")
-    limit = max(1, min(limit, 12))
-    params = {
+def commons_search_params(query: str, media_type: str, limit: int) -> dict:
+    if media_type not in {"bitmap", "video"}:
+        raise ValueError("Commons media type must be bitmap or video")
+    return {
         "action": "query",
         "format": "json",
         "formatversion": "2",
         "generator": "search",
-        "gsrsearch": f"{query} filetype:bitmap",
+        "gsrsearch": f"{query} filetype:{media_type}",
         "gsrnamespace": "6",
         "gsrlimit": str(limit),
         "prop": "imageinfo",
         "iiprop": "url|timestamp|extmetadata|mediatype",
         "iiurlwidth": "900",
     }
+
+
+async def _commons_search(client: httpx.AsyncClient, query: str, media_type: str, limit: int) -> list[dict]:
+    params = commons_search_params(query, media_type, limit)
+    response = await client.get(API_URL, params=params)
+    if response.status_code in {429, 503}:
+        try:
+            retry_after = min(int(response.headers.get("Retry-After", "2") or "2"), 10)
+        except (TypeError, ValueError):
+            retry_after = 2
+        await asyncio.sleep(max(1, retry_after))
+        response = await client.get(API_URL, params=params)
+    response.raise_for_status()
+    return response.json().get("query", {}).get("pages", [])
+
+
+async def search_commons(query: str, limit: int = 8) -> list[dict]:
+    query = " ".join(query.split()).strip()
+    if len(query) < 2:
+        raise ValueError("Search query must contain at least two characters")
+    limit = max(1, min(limit, 12))
     async with httpx.AsyncClient(
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
         timeout=httpx.Timeout(20.0),
     ) as client:
-        response = await client.get(API_URL, params=params)
-        if response.status_code in {429, 503}:
-            retry_after = min(int(response.headers.get("Retry-After", "2") or "2"), 10)
-            await asyncio.sleep(max(1, retry_after))
-            response = await client.get(API_URL, params=params)
-        response.raise_for_status()
-        payload = response.json()
+        image_pages, video_pages = await asyncio.gather(
+            _commons_search(client, query, "bitmap", limit),
+            _commons_search(client, query, "video", limit),
+        )
+    pages_by_title = {}
+    for page in image_pages + video_pages:
+        pages_by_title[page.get("title", "")] = page
+    pages = list(pages_by_title.values())
 
     results = []
-    for page in payload.get("query", {}).get("pages", []):
+    for page in pages:
         infos = page.get("imageinfo") or []
         if not infos:
             continue
