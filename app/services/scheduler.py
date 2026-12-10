@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -13,6 +14,7 @@ from app.models import ProgrammeOccurrence, ProgrammeSlot, ResearchTask
 from app.services.ingestion import run_ingestion
 from app.services.director import assign_occurrence_desks
 from app.services.rundown import generate_draft_rundown
+from app.services.research import refresh_occurrence_research
 
 logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=NEWSROOM_TZ)
@@ -114,16 +116,21 @@ async def _run_task(db, task: ResearchTask) -> None:
 
     if task.stage == "T_MINUS_24H":
         await run_ingestion(db, limit_sources=8)
+        refresh_occurrence_research(db, occurrence)
     elif task.stage == "T_MINUS_6H":
         await run_ingestion(db, limit_sources=6)
+        refresh_occurrence_research(db, occurrence)
     elif task.stage == "T_MINUS_2H":
+        refresh_occurrence_research(db, occurrence)
         generate_draft_rundown(db, occurrence)
     elif task.stage == "T_MINUS_30M":
+        refresh_occurrence_research(db, occurrence)
         generate_draft_rundown(db, occurrence)
         occurrence.status = "ready_for_editorial_review"
     elif task.stage == "ON_AIR":
         occurrence.status = "monitoring"
         await run_ingestion(db, limit_sources=4)
+        refresh_occurrence_research(db, occurrence)
     elif task.stage == "AFTER_BROADCAST":
         # A scheduled end is not proof that a programme actually aired.
         occurrence.status = "awaiting_archive_confirmation"
@@ -136,10 +143,15 @@ async def _run_task(db, task: ResearchTask) -> None:
 async def scheduler_tick() -> None:
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
     lock_acquired = False
+    lock_key = "234-newsroom:scheduler-lock"
+    lock_token = str(uuid4())
     try:
         try:
+            # Long ingestion windows can exceed one scheduler interval. A lease
+            # prevents competing replicas; token-checked release cannot delete a
+            # lease that has expired and been acquired by another worker.
             lock_acquired = bool(await redis.set(
-                "234-newsroom:scheduler-lock", "1", nx=True, ex=55
+                lock_key, lock_token, nx=True, ex=900
             ))
         except Exception as exc:
             logger.warning("Redis lock unavailable; using single-process scheduler: %s", exc)
@@ -183,9 +195,13 @@ async def scheduler_tick() -> None:
     finally:
         if lock_acquired:
             try:
-                await redis.delete("234-newsroom:scheduler-lock")
+                await redis.eval(
+                    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+                    "return redis.call('del', KEYS[1]) else return 0 end",
+                    1, lock_key, lock_token,
+                )
             except Exception:
-                pass
+                logger.warning("Could not release scheduler lock safely")
         await redis.aclose()
 
 
