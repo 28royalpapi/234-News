@@ -57,6 +57,22 @@ function renderArticles(rows) {
     ' WAT'+(row.feed_summary ? ' · feed summary only' : '')+'</div></div>'
   ).join("");
 }
+function renderFindings(rows) {
+  if (!rows.length) {
+    $("research-findings").innerHTML = '<div class="empty-state">No desk findings yet. Research findings appear after ingestion and a scheduled research checkpoint.</div>';
+    return;
+  }
+  $("research-findings").innerHTML = rows.map(row => {
+    const sourceUrl = /^https?:\/\//i.test(row.url || "") ? row.url : "#";
+    const matched = (row.matched_terms || []).map(esc).join(" · ");
+    return '<article class="article-item">'+
+      '<div class="article-meta">'+esc(row.desk)+' · relevance '+Number(row.relevance_score)+'/100 · '+esc((row.disposition || "").replaceAll("_"," "))+'</div>'+
+      '<a href="'+esc(sourceUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
+      '<p>'+esc(row.excerpt || "")+'</p>'+
+      '<div class="article-meta">'+esc(row.publisher || "Unknown publisher")+' · matched: '+matched+
+      (row.feed_summary ? ' · feed summary only' : '')+'</div></article>';
+  }).join("");
+}
 function renderSources(data) {
   $("source-health-summary").textContent = data.success+" successful · "+data.failed+" failed";
   $("source-health").innerHTML = data.sources.slice(0,9).map(row =>
@@ -69,9 +85,9 @@ async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
-      api("/api/source-health"),api("/api/research-readiness")
+      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -83,6 +99,7 @@ async function refresh() {
     renderThemes(themes,(d.getDay()+6)%7);
     renderDesks(desks);
     renderArticles(articles);
+    renderFindings(findings);
     renderSources(sources);
     $("engine-state").textContent = "API and database reachable";
     $("readiness-pill").textContent = "Operational foundation";
