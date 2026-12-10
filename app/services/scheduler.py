@@ -153,6 +153,18 @@ async def _run_task(db, task: ResearchTask) -> None:
     db.commit()
 
 
+def apply_retry_policy(task: ResearchTask, now: datetime | None = None) -> str:
+    """Apply bounded exponential retry delays to a failed persisted task."""
+    current = now or datetime.now(timezone.utc)
+    if task.attempts < 3:
+        task.status = "retry"
+        task.scheduled_at = current + timedelta(minutes=2 ** max(1, task.attempts))
+        return "retry"
+    task.status = "failed"
+    task.completed_at = current
+    return "failed"
+
+
 async def scheduler_tick() -> None:
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
     lock_acquired = False
@@ -190,14 +202,7 @@ async def scheduler_tick() -> None:
                     current = db.query(ResearchTask).filter(ResearchTask.id == task.id).first()
                     if current:
                         current.last_error = str(exc)[:3000]
-                        if current.attempts < 3:
-                            current.status = "retry"
-                            current.scheduled_at = datetime.now(timezone.utc) + timedelta(
-                                minutes=2 ** current.attempts
-                            )
-                        else:
-                            current.status = "failed"
-                            current.completed_at = datetime.now(timezone.utc)
+                        apply_retry_policy(current)
                         db.commit()
                     logger.exception("Research task %s failed", task.id)
     finally:
