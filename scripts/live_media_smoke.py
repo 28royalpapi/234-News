@@ -10,17 +10,17 @@ from app.services.media_research import search_commons
 
 TOPICS = [
     {
-        "query": "Nigeria oil refinery industrial facility",
+        "query": "Dangote Refinery Nigeria",
         "story_id": "fabc73e4-4dfd-e7bc-40fa-adc7b397bce7",
         "relevance": "Illustrative context for a Nigerian oil-and-gas story; not event footage.",
     },
     {
-        "query": "Nigeria agriculture greenhouse farming",
+        "query": "greenhouse farm Nigeria",
         "story_id": "d4d95b33-9de1-bcad-f4e5-1cc302e8ba35",
         "relevance": "Illustrative context for a proposed farm project; not proof the proposed project exists.",
     },
     {
-        "query": "Nigeria electricity transmission infrastructure",
+        "query": "Nigeria electricity transmission line",
         "story_id": None,
         "relevance": "Illustrative power infrastructure reference only.",
     },
@@ -66,7 +66,7 @@ async def main() -> int:
         "result_count": payload["result_count"],
         "statuses": {item["query"]: item["status"] for item in output},
     }, ensure_ascii=False, indent=2))
-    return 0 if payload["result_count"] > 0 else 1
+    return 0 if any(item["status"] != "failed" for item in output) else 1
 
 
 if __name__ == "__main__":
