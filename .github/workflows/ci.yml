@@ -46,7 +46,9 @@ jobs:
               assert health.status_code == 200, health.text
               assert health.json()["database"] == "connected"
               assert client.get("/").status_code == 200
-              assert len(client.get("/api/programmes").json()) == 13
+              programmes = client.get("/api/programmes").json()
+              assert len(programmes) == 91
+              assert len({row["slug"] for row in programmes}) == 13
               assert len(client.get("/api/themes").json()) == 7
               assert len(client.get("/api/desks").json()) == 12
               assert client.get("/api/briefs").status_code == 200
