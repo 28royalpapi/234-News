@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from datetime import timezone
 
@@ -72,9 +73,9 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
 
     # Select source-linked desk candidates and collapse syndicated copies. Candidates
     # make the rundown actionable but do not constitute verified facts or finished scripts.
-    assignment_ids = db.query(ResearchAssignment.id).filter(
+    assignment_ids = select(ResearchAssignment.id).where(
         ResearchAssignment.occurrence_id == occurrence.id
-    ).subquery()
+    )
     candidate_rows = (
         db.query(ResearchFinding, Article)
         .join(Article, Article.id == ResearchFinding.article_id)
