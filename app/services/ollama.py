@@ -184,7 +184,10 @@ async def _synthesise_one(
                 "brief": validated,
                 "error": None,
             }
-        except (httpx.HTTPError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        except (
+            httpx.HTTPError, json.JSONDecodeError, ValueError, TypeError,
+            AttributeError, KeyError,
+        ) as exc:
             return {
                 "assignment_id": assignment.id,
                 "status": "failed",
@@ -213,7 +216,11 @@ async def generate_occurrence_briefs(db: Session, occurrence_id: str) -> dict:
     assignments = (
         db.query(ResearchAssignment, ResearchDesk)
         .join(ResearchDesk, ResearchDesk.slug == ResearchAssignment.desk_slug)
-        .filter(ResearchAssignment.occurrence_id == occurrence_id)
+        .filter(
+            ResearchAssignment.occurrence_id == occurrence_id,
+            ResearchDesk.active.is_(True),
+            ResearchAssignment.status != "blocked",
+        )
         .all()
     )
     slot = db.query(ProgrammeSlot).filter(
