@@ -27,6 +27,20 @@ STAGES = [
 ]
 
 
+def _require_ingestion_progress(result: dict) -> None:
+    """Raise on total collection failure so the durable task enters retry handling.
+
+    Partial failures remain visible in CrawlEvent/Source status while successful
+    publishers are retained; a full outage is not silently marked as completed.
+    """
+    attempted = int(result.get("sources_attempted", 0))
+    rows = result.get("results", [])
+    if attempted == 0:
+        raise RuntimeError("Research collection found no active sources to process")
+    if not rows or all(row.get("status") == "failed" for row in rows):
+        raise RuntimeError("All attempted source collections failed; scheduled task must retry")
+
+
 def sync_upcoming_occurrences(db, horizon_days: int = 8) -> int:
     now_local = datetime.now(NEWSROOM_TZ)
     created = 0
@@ -115,10 +129,12 @@ async def _run_task(db, task: ResearchTask) -> None:
         return
 
     if task.stage == "T_MINUS_24H":
-        await run_ingestion(db, limit_sources=8)
+        result = await run_ingestion(db, limit_sources=8)
+        _require_ingestion_progress(result)
         refresh_occurrence_research(db, occurrence)
     elif task.stage == "T_MINUS_6H":
-        await run_ingestion(db, limit_sources=6)
+        result = await run_ingestion(db, limit_sources=6)
+        _require_ingestion_progress(result)
         refresh_occurrence_research(db, occurrence)
     elif task.stage == "T_MINUS_2H":
         refresh_occurrence_research(db, occurrence)
@@ -129,7 +145,8 @@ async def _run_task(db, task: ResearchTask) -> None:
         occurrence.status = "ready_for_editorial_review"
     elif task.stage == "ON_AIR":
         occurrence.status = "monitoring"
-        await run_ingestion(db, limit_sources=4)
+        result = await run_ingestion(db, limit_sources=4)
+        _require_ingestion_progress(result)
         refresh_occurrence_research(db, occurrence)
     elif task.stage == "AFTER_BROADCAST":
         # A scheduled end is not proof that a programme actually aired.
