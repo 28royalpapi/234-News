@@ -215,7 +215,51 @@ def list_programmes(db: Session = Depends(get_db)):
     } for slot, programme in rows]
 
 
+@app.get("/api/programme-catalog", dependencies=[Depends(require_operator)])
+def programme_catalog(db: Session = Depends(get_db)):
+    rows = db.query(Programme).filter(Programme.active.is_(True)).order_by(Programme.name).all()
+    return [{
+        "id": row.id,
+        "slug": row.slug,
+        "name": row.name,
+        "default_duration_minutes": row.default_duration_minutes,
+        "theme_aware": row.theme_aware,
+    } for row in rows]
+
+
+class SlotCreate(BaseModel):
+    programme_id: str
+    weekday: int = Field(ge=0, le=6)
+    start_time: time
+    duration_minutes: int = Field(ge=1, le=240)
+    presenter: str | None = None
+    format_notes: str = ""
+    active: bool = True
+
+
+@app.post("/api/slots", dependencies=[Depends(require_operator)])
+def create_slot(payload: SlotCreate, db: Session = Depends(get_db)):
+    programme = db.query(Programme).filter(
+        Programme.id == payload.programme_id, Programme.active.is_(True)
+    ).first()
+    if not programme:
+        raise HTTPException(404, "Active programme not found")
+    duplicate = db.query(ProgrammeSlot).filter(
+        ProgrammeSlot.programme_id == payload.programme_id,
+        ProgrammeSlot.weekday == payload.weekday,
+        ProgrammeSlot.start_time == payload.start_time,
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "That programme already has a slot at that weekday and time")
+    slot = ProgrammeSlot(**payload.model_dump())
+    db.add(slot)
+    db.commit()
+    return {"created": True, "slot_id": slot.id}
+
+
 class SlotUpdate(BaseModel):
+    programme_id: str | None = None
+    weekday: int | None = Field(default=None, ge=0, le=6)
     start_time: time | None = None
     duration_minutes: int | None = Field(default=None, ge=1, le=240)
     presenter: str | None = None
@@ -228,10 +272,33 @@ def update_slot(slot_id: str, payload: SlotUpdate, db: Session = Depends(get_db)
     slot = db.query(ProgrammeSlot).filter(ProgrammeSlot.id == slot_id).first()
     if not slot:
         raise HTTPException(404, "Programme slot not found")
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "programme_id" in updates:
+        if not updates["programme_id"]:
+            raise HTTPException(422, "A programme must be selected")
+        programme = db.query(Programme).filter(
+            Programme.id == updates["programme_id"], Programme.active.is_(True)
+        ).first()
+        if not programme:
+            raise HTTPException(404, "Active programme not found")
+    new_programme_id = updates.get("programme_id", slot.programme_id)
+    new_weekday = updates.get("weekday", slot.weekday)
+    new_start_time = updates.get("start_time", slot.start_time)
+    duplicate = db.query(ProgrammeSlot).filter(
+        ProgrammeSlot.id != slot.id,
+        ProgrammeSlot.programme_id == new_programme_id,
+        ProgrammeSlot.weekday == new_weekday,
+        ProgrammeSlot.start_time == new_start_time,
+        ProgrammeSlot.active.is_(True),
+    ).first()
+    if duplicate and updates.get("active", slot.active):
+        raise HTTPException(409, "Another active slot already uses that programme, weekday and start time")
+    for key, value in updates.items():
         setattr(slot, key, value)
     db.commit()
-    return {"updated": True, "slot_id": slot.id}
+    return {"updated": True, "slot_id": slot.id, "programme_id": slot.programme_id,
+            "weekday": slot.weekday, "start_time": slot.start_time.strftime("%H:%M"),
+            "duration_minutes": slot.duration_minutes, "presenter": slot.presenter}
 
 
 @app.get("/api/themes", dependencies=[Depends(require_operator)])
