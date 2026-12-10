@@ -251,6 +251,34 @@ class ResearchFinding(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ResearchBrief(Base):
+    __tablename__ = "research_briefs"
+    __table_args__ = (
+        UniqueConstraint("occurrence_id", "desk_slug"),
+        Index("ix_research_briefs_occurrence", "occurrence_id"),
+        Index("ix_research_briefs_status", "status", "generated_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    occurrence_id: Mapped[str] = mapped_column(
+        ForeignKey("programme_occurrences.id", ondelete="CASCADE")
+    )
+    desk_slug: Mapped[str] = mapped_column(
+        ForeignKey("research_desks.slug", ondelete="RESTRICT")
+    )
+    status: Mapped[str] = mapped_column(String(40), default="pending")
+    model_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    key_points: Mapped[list] = mapped_column(JSON, default=list)
+    open_questions: Mapped[list] = mapped_column(JSON, default=list)
+    conflicts: Mapped[list] = mapped_column(JSON, default=list)
+    source_article_ids: Mapped[list] = mapped_column(JSON, default=list)
+    requires_editorial_review: Mapped[bool] = mapped_column(Boolean, default=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VisualAsset(Base):
     __tablename__ = "visual_assets"
 
