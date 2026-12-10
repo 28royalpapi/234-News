@@ -21,6 +21,10 @@ jobs:
           pip install -e ".[test]"
       - name: Run unit tests
         run: pytest -q
+      - name: Validate dashboard JavaScript
+        run: node --check app/static/app.js
+      - name: Validate Docker Compose
+        run: docker compose config --quiet
       - name: Check import and OpenAPI startup
         run: |
           python - <<'PY'
