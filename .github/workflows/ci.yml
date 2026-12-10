@@ -40,6 +40,7 @@ jobs:
           assert "/api/dashboard" in paths
           assert "/api/ingestion/run" in paths
           assert "/api/findings" in paths
+          assert "/api/articles/{article_id}/dossier" in paths
           assert "/api/briefs" in paths
           assert "/api/research-pipeline" in paths
           assert "/api/occurrences/{occurrence_id}/research-status" in paths
@@ -100,5 +101,47 @@ jobs:
               assert cleared.status_code == 200
               assert cleared.json()["reuse_approved"] is True
               assert client.get("/api/briefs").status_code == 200
+
+              from datetime import datetime, timezone
+              from app.db import SessionLocal
+              from app.models import Article, Source
+              db = SessionLocal()
+              try:
+                  source = Source(
+                      name="Dossier CI Source", url="https://dossier-test.example/",
+                      source_type="news_publisher", category="general",
+                      authority_level="secondary",
+                  )
+                  db.add(source)
+                  db.flush()
+                  article = Article(
+                      source_id=source.id,
+                      title="Commission publishes a new public report",
+                      canonical_url="https://dossier-test.example/report",
+                      original_url="https://dossier-test.example/report",
+                      publisher="Dossier CI Source",
+                      retrieved_at=datetime.now(timezone.utc),
+                      text="The commission published a new public report on infrastructure funding.",
+                      content_hash="c" * 64,
+                      title_signature="d" * 64,
+                  )
+                  db.add(article)
+                  db.commit()
+                  article_id = article.id
+              finally:
+                  db.close()
+
+              created = client.post(f"/api/articles/{article_id}/dossier", json={})
+              assert created.status_code == 200, created.text
+              assert created.json()["verification_status"] == "unverified"
+              dossier_id = created.json()["id"]
+              dossier = client.get(f"/api/dossiers/{dossier_id}")
+              assert dossier.status_code == 200
+              assert len(dossier.json()["evidence"]) == 1
+              assert "commission published" in dossier.json()["evidence"][0]["evidence_excerpt"].lower()
+              repeated = client.post(f"/api/articles/{article_id}/dossier", json={})
+              assert repeated.status_code == 200
+              assert repeated.json()["existing"] is True
+
               print(f"Application smoke test passed; {len(paths)} API paths validated.")
           PY
