@@ -6,7 +6,12 @@ from zoneinfo import ZoneInfo
 APP_NAME = "234 Newsroom"
 TIMEZONE_NAME = os.getenv("TIMEZONE", "Africa/Lagos")
 NEWSROOM_TZ = ZoneInfo(TIMEZONE_NAME)
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./234_newsroom.db")
+_database_url = os.getenv("DATABASE_URL", "sqlite:///./234_newsroom.db")
+if _database_url.startswith("postgres://"):
+    _database_url = "postgresql+psycopg://" + _database_url[len("postgres://"):]
+elif _database_url.startswith("postgresql://"):
+    _database_url = "postgresql+psycopg://" + _database_url[len("postgresql://"):]
+DATABASE_URL = _database_url
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 APP_ENV = os.getenv("APP_ENV", "development")
 NEWSROOM_API_KEY = os.getenv("NEWSROOM_API_KEY", "")
@@ -14,7 +19,7 @@ ENABLE_SCHEDULER = os.getenv("ENABLE_SCHEDULER", "true").lower() == "true"
 ENABLE_BROWSER_CRAWLER = os.getenv("ENABLE_BROWSER_CRAWLER", "true").lower() == "true"
 CRAWL_USER_AGENT = os.getenv(
     "CRAWL_USER_AGENT",
-    "234NewsResearchBot/0.1 (+https://example.org/contact)",
+    "234NewsResearchBot/0.1 (+https://github.com/28royalpapi/234-News)",
 )
 CRAWL_TIMEOUT_SECONDS = float(os.getenv("CRAWL_TIMEOUT_SECONDS", "20"))
 CRAWL_MAX_ARTICLES_PER_SOURCE = int(os.getenv("CRAWL_MAX_ARTICLES_PER_SOURCE", "8"))
