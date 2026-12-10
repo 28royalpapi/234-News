@@ -22,7 +22,8 @@ def test_seed_creates_thirteen_daily_windows_seven_themes_twelve_desks_and_regis
             ).count() == 13
         assert db.query(EditorialTheme).count() == 7
         assert db.query(ResearchDesk).count() == 12
-        assert db.query(Source).filter(Source.active.is_(True)).count() == 23
+        assert db.query(Source).count() == 25
+        assert db.query(Source).filter(Source.active.is_(True)).count() == 24
         assert db.query(Source).filter(Source.name == "Wikimedia Commons").one().active is False
     finally:
         db.close()
