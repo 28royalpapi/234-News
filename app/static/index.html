@@ -66,8 +66,19 @@
       </section>
       <section class="panel" id="weekly-timetable">
         <div class="panel-heading"><div><div class="eyebrow">MONDAY–SUNDAY · AFRICA/LAGOS</div><h3>Editable weekly programme timetable</h3></div><span class="subtle-tag">91 scheduled slots</span></div>
-        <p class="muted small">Change a time, duration or presenter, then save that slot. Changes are written to the newsroom database.</p>
+        <p class="muted small">Change programme, day, time, duration or presenter, then save the slot. Changes are written to the newsroom database.</p>
         <div id="weekly-calendar" class="weekly-calendar"><div class="skeleton"></div></div>
+        <details class="new-slot-form">
+          <summary>Add a programme window</summary>
+          <div class="new-slot-fields">
+            <label>Programme<select id="new-slot-programme"></select></label>
+            <label>Day<select id="new-slot-weekday"></select></label>
+            <label>Start<input id="new-slot-start" type="time" value="08:00"></label>
+            <label>Minutes<input id="new-slot-duration" type="number" min="1" max="240" value="30"></label>
+            <label>Presenter<input id="new-slot-presenter" type="text" maxlength="120" placeholder="Unassigned"></label>
+            <button class="button button-primary" id="add-slot-button" type="button">Add slot</button>
+          </div>
+        </details>
       </section>
       <section class="panel" id="schedule">
         <div class="panel-heading"><div><div class="eyebrow">EDITORIAL WEEK</div><h3>Weekly theme map</h3></div><span class="muted small">Daily Sector Watch · Deep Dive · Big Conversation</span></div>
