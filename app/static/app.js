@@ -68,6 +68,38 @@ function renderWeeklyTimetable(rows, catalog) {
   });
 }
 
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".save-source");
+  if (!button) return;
+  const row = button.closest(".source-registry-item");
+  const sourceId = row.dataset.sourceId;
+  const feedUrl = row.querySelector(".source-feed-input").value.trim();
+  const interval = Number(row.querySelector(".source-interval-input").value);
+  const active = row.querySelector(".source-active-input").checked;
+  if (feedUrl && !/^https?:\/\//i.test(feedUrl)) {
+    showToast("Feed URL must begin with http:// or https://.");
+    return;
+  }
+  if (!Number.isInteger(interval) || interval < 5 || interval > 10080) {
+    showToast("Crawl interval must be between 5 minutes and 7 days.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    await api("/api/sources/"+encodeURIComponent(sourceId),{
+      method:"PATCH",
+      body:JSON.stringify({feed_url:feedUrl || null,crawl_interval_minutes:interval,active})
+    });
+    showToast("Source registry settings saved.");
+    await refresh();
+  } catch(error) {
+    showToast("Source settings could not be saved: "+error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 function populateNewSlotOptions(catalogue) {
   $("new-slot-programme").innerHTML = catalogue.map(item =>
     '<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>'
@@ -221,20 +253,41 @@ function renderBriefs(rows) {
   }).join("");
 }
 function renderSources(data) {
-  $("source-health-summary").textContent = data.success+" successful · "+data.failed+" failed";
+  $("source-health-summary").textContent = data.success+" successful · "+data.failed+" failed · "+data.not_checked+" not checked";
   $("source-health").innerHTML = data.sources.slice(0,9).map(row =>
     '<div class="source-row"><span class="source-name">'+esc(row.name)+'</span><span class="source-status"><i class="source-dot '+
-    (row.status === "success" || row.status === "no_items" ? "success" : row.status === "failed" ? "failed" : "")+
-    '"></i>'+esc(row.status.replaceAll("_"," "))+'</span></div>'
+    (row.status === "success" ? "success" : row.status === "no_items" ? "" : row.status === "failed" ? "failed" : "")+
+    '"></i>'+esc((row.status || "not_checked").replaceAll("_"," "))+'</span>'+
+    '<span class="source-time">'+(row.last_checked_at ? "Checked "+timeLabel(row.last_checked_at)+" WAT" : "Not checked yet")+'</span>'+
+    (row.error ? '<small class="source-error">'+esc(row.error)+'</small>' : '')+'</div>'
   ).join("");
 }
+function renderSourceRegistry(rows) {
+  if (!rows.length) {
+    $("source-registry").innerHTML = '<div class="empty-state">No sources are registered.</div>';
+    return;
+  }
+  $("source-registry").innerHTML = rows.map(row =>
+    '<details class="source-registry-item" data-source-id="'+esc(row.id)+'">'+
+      '<summary><strong>'+esc(row.name)+'</strong><span>'+esc(row.authority_level)+' · '+(row.active ? "active" : "paused")+'</span></summary>'+
+      '<div class="source-editor">'+
+      '<div class="source-description">'+esc(row.description || "")+'</div>'+
+      '<label>RSS / Atom feed URL<input class="source-feed-input" type="url" maxlength="1500" value="'+esc(row.feed_url || "")+'" placeholder="Autodiscovery if blank"></label>'+
+      '<label>Crawl interval (minutes)<input class="source-interval-input" type="number" min="5" max="10080" value="'+Number(row.crawl_interval_minutes || 60)+'"></label>'+
+      '<label class="source-active-label"><input class="source-active-input" type="checkbox" '+(row.active ? "checked" : "")+'> Source active</label>'+
+      '<div class="source-last-check">Last check: '+(row.last_checked_at ? esc(row.last_checked_at) : "Not checked")+' · Last success: '+(row.last_success_at ? esc(row.last_success_at) : "None")+'</div>'+
+      (row.last_error ? '<small class="source-error">'+esc(row.last_error)+'</small>' : '')+
+      '<button class="button button-secondary save-source" type="button">Save source settings</button></div></details>'
+  ).join("");
+}
+
 async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
-      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog")
+      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -255,6 +308,7 @@ async function refresh() {
     renderFindings(findings);
     renderBriefs(briefs);
     renderSources(sources);
+    renderSourceRegistry(registry);
     $("engine-state").textContent = "API and database reachable";
     $("readiness-pill").textContent = "Operational foundation";
     $("readiness-pill").className = "status-pill status-good";
