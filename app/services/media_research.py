@@ -39,6 +39,17 @@ def map_license(short_name: str, url: str, copyrighted: str) -> str:
     return "unknown"
 
 
+def normalise_visual_media_type(media_type: str | None, source_url: str | None = None) -> str | None:
+    """Accept actual still images, vector drawings and video; reject documents/audio."""
+    value = str(media_type or "").strip().lower()
+    if value not in {"bitmap", "drawing", "video"}:
+        return None
+    path = (source_url or "").split("?", 1)[0].lower()
+    if value in {"bitmap", "drawing"} and path.endswith((".pdf", ".djvu", ".epub", ".odt")):
+        return None
+    return value
+
+
 def parse_timestamp(value: str | None) -> datetime | None:
     if not value:
         return None
@@ -93,11 +104,9 @@ async def search_commons(query: str, limit: int = 8) -> list[dict]:
             or clean_metadata(meta, "ObjectName")
             or page.get("title", "").replace("File:", "")
         )
-        media_type = info.get("mediatype", "UNKNOWN").lower()
-        if media_type not in {"bitmap", "drawing", "audio", "video", "multimedia"}:
-            media_type = "unknown"
         original_url = info.get("url")
-        if not original_url:
+        media_type = normalise_visual_media_type(info.get("mediatype"), original_url)
+        if not original_url or media_type is None:
             continue
         file_title = page.get("title", "").replace(" ", "_")
         file_page = "https://commons.wikimedia.org/wiki/" + quote(file_title)
