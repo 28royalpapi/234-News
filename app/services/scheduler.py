@@ -14,6 +14,7 @@ from app.services.ingestion import run_ingestion
 from app.services.director import assign_occurrence_desks
 from app.services.rundown import generate_draft_rundown
 from app.services.research import process_occurrence_assignments
+from app.services.ollama import generate_occurrence_briefs
 
 logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=NEWSROOM_TZ)
@@ -116,20 +117,25 @@ async def _run_task(db, task: ResearchTask) -> None:
     if task.stage == "T_MINUS_24H":
         await run_ingestion(db, limit_sources=8)
         process_occurrence_assignments(db, occurrence.id)
+        await generate_occurrence_briefs(db, occurrence.id)
     elif task.stage == "T_MINUS_6H":
         await run_ingestion(db, limit_sources=6)
         process_occurrence_assignments(db, occurrence.id)
+        await generate_occurrence_briefs(db, occurrence.id)
     elif task.stage == "T_MINUS_2H":
         process_occurrence_assignments(db, occurrence.id)
+        await generate_occurrence_briefs(db, occurrence.id)
         generate_draft_rundown(db, occurrence)
     elif task.stage == "T_MINUS_30M":
         process_occurrence_assignments(db, occurrence.id)
+        await generate_occurrence_briefs(db, occurrence.id)
         generate_draft_rundown(db, occurrence)
         occurrence.status = "ready_for_editorial_review"
     elif task.stage == "ON_AIR":
         occurrence.status = "monitoring"
         await run_ingestion(db, limit_sources=4)
         process_occurrence_assignments(db, occurrence.id)
+        await generate_occurrence_briefs(db, occurrence.id)
     elif task.stage == "AFTER_BROADCAST":
         # A scheduled end is not proof that a programme actually aired.
         occurrence.status = "awaiting_archive_confirmation"
