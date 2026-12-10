@@ -18,7 +18,8 @@ async def crawl_source(db: Session, source: Source, limit: int | None = None) ->
     db.commit()
     try:
         articles = await discover_and_crawl(
-            source.url, source.name, limit or CRAWL_MAX_ARTICLES_PER_SOURCE
+            source.url, source.name, limit or CRAWL_MAX_ARTICLES_PER_SOURCE,
+            feed_url=source.feed_url,
         )
         saved = 0
         for item in articles:
