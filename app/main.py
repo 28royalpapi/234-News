@@ -732,7 +732,11 @@ def list_rundowns(db: Session = Depends(get_db)):
         "generated_at": r.generated_at.isoformat(),
         "segments": [{
             "position": s.position, "title": s.title, "duration_minutes": s.duration_minutes,
-            "narration": s.narration, "facts": s.facts, "evidence_refs": s.evidence_refs,
+            "narration": s.narration,
+            "target_narration_words": s.target_narration_words,
+            "speaking_rate_wpm": s.speaking_rate_wpm,
+            "transition_instructions": s.transition_instructions,
+            "facts": s.facts, "evidence_refs": s.evidence_refs,
             "visual_cues": s.visual_cues, "editorial_status": s.editorial_status,
         } for s in db.query(RundownSegment).filter(RundownSegment.rundown_id == r.id).order_by(RundownSegment.position)],
     } for r in rows]
