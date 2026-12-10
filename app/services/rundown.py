@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from datetime import timezone
 
-from app.config import NEWSROOM_TZ
+from app.config import NEWSROOM_TZ, SPEAKING_RATE_WPM
 from app.services.editorial import resolve_theme
 
 from app.models import (
@@ -120,12 +120,34 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
             facts = []
             refs = []
             editorial_status = "needs_research"
+
+        title_lower = title.lower()
+        if "opening" in title_lower:
+            narration_share = 0.70
+            transition = "Open on presenter; deliver headlines; transition to the lead report."
+        elif "closing" in title_lower:
+            narration_share = 0.65
+            transition = "Recap confirmed developments, identify follow-up questions and close on presenter."
+        elif "footage" in title_lower or "visual" in title_lower or "data explanation" in title_lower:
+            narration_share = 0.30
+            transition = "Use only rights-cleared visuals or sourced graphics; maintain source credits; return to presenter."
+        elif "interview" in title_lower or "discussion" in title_lower:
+            narration_share = 0.25
+            transition = "Introduce the guest and discussion question; reserve the remaining segment for interview exchange."
+        else:
+            narration_share = 0.60
+            transition = "Presenter introduction, source-led report, context and data explanation, then transition to the next segment."
+
+        target_words = max(0, round(minutes * SPEAKING_RATE_WPM * narration_share))
         db.add(RundownSegment(
             rundown_id=rundown.id,
             position=position,
             title=title,
             duration_minutes=minutes,
             narration="",
+            target_narration_words=target_words,
+            speaking_rate_wpm=SPEAKING_RATE_WPM,
+            transition_instructions=transition,
             facts=facts,
             evidence_refs=refs,
             visual_cues=[],
