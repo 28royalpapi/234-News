@@ -4,6 +4,7 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -245,11 +246,43 @@ def list_sources(db: Session = Depends(get_db)):
     return [{
         "id": r.id, "name": r.name, "url": r.url, "source_type": r.source_type,
         "category": r.category, "authority_level": r.authority_level, "active": r.active,
+        "description": r.description, "feed_url": r.feed_url,
+        "crawl_interval_minutes": r.crawl_interval_minutes,
         "last_status": r.last_status,
         "last_checked_at": r.last_checked_at.isoformat() if r.last_checked_at else None,
         "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
         "last_error": r.last_error,
     } for r in rows]
+
+
+class SourceUpdate(BaseModel):
+    feed_url: str | None = None
+    active: bool | None = None
+    description: str | None = Field(default=None, max_length=4000)
+    crawl_interval_minutes: int | None = Field(default=None, ge=5, le=10080)
+
+
+@app.patch("/api/sources/{source_id}", dependencies=[Depends(require_operator)])
+def update_source(source_id: str, payload: SourceUpdate, db: Session = Depends(get_db)):
+    source = db.query(Source).filter(Source.id == source_id).first()
+    if not source:
+        raise HTTPException(404, "Source not found")
+    updates = payload.model_dump(exclude_unset=True)
+    if updates.get("feed_url"):
+        parsed = urlsplit(updates["feed_url"].strip())
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise HTTPException(422, "Feed URL must be an absolute HTTP(S) URL")
+        updates["feed_url"] = updates["feed_url"].strip()
+    for key, value in updates.items():
+        setattr(source, key, value)
+    db.commit()
+    return {
+        "updated": True,
+        "source_id": source.id,
+        "feed_url": source.feed_url,
+        "active": source.active,
+        "crawl_interval_minutes": source.crawl_interval_minutes,
+    }
 
 
 @app.post("/api/ingestion/run", dependencies=[Depends(require_operator)])
