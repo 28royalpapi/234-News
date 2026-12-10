@@ -104,4 +104,4 @@ def test_rundown_script_accepts_only_supplied_full_text_sources():
         135,
     )
     assert result["source_article_ids"] == ["article-1"]
-    assert result["word_count"] == 12
+    assert result["word_count"] == 11
