@@ -501,7 +501,9 @@ def refresh_assignment(assignment_id: str, db: Session = Depends(get_db)):
     ).first()
     if not occurrence:
         raise HTTPException(404, "Programme occurrence not found")
-    result = refresh_occurrence_research(db, occurrence)
+    result = refresh_occurrence_research(
+        db, occurrence, assignment_id=assignment.id
+    )
     return {"refreshed": True, **result}
 
 
