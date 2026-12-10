@@ -37,3 +37,14 @@ def test_visual_media_type_excludes_documents_audio_and_unknown_items():
     assert normalise_visual_media_type("OFFICE", "https://upload.wikimedia.org/file.pdf") is None
     assert normalise_visual_media_type("BITMAP", "https://upload.wikimedia.org/report.pdf") is None
     assert normalise_visual_media_type("AUDIO", "https://upload.wikimedia.org/audio.ogg") is None
+
+
+
+def test_commons_search_builds_separate_image_and_video_queries():
+    from app.services.media_research import commons_search_params
+
+    image = commons_search_params("Dangote Refinery", "bitmap", 6)
+    video = commons_search_params("Dangote Refinery", "video", 6)
+    assert image["gsrsearch"] == "Dangote Refinery filetype:bitmap"
+    assert video["gsrsearch"] == "Dangote Refinery filetype:video"
+    assert image["gsrlimit"] == video["gsrlimit"] == "6"
