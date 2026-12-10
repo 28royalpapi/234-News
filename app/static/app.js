@@ -71,9 +71,12 @@ function renderArticles(rows) {
     return;
   }
   $("recent-articles").innerHTML = rows.map(row =>
-    '<div class="article-item"><a href="'+esc(row.url)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
-    '<div class="article-meta">'+esc(row.publisher || "Unknown publisher")+' · retrieved '+timeLabel(row.retrieved_at)+
-    ' WAT'+(row.feed_summary ? ' · feed summary only' : '')+'</div></div>'
+    '<article class="article-item"><a href="'+esc(row.url)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
+    '<div class="article-meta">'+esc(row.publisher || "Unknown publisher")+' · retrieved '+timeLabel(row.retrieved_at)+' WAT'+
+    (row.feed_summary ? ' · feed summary only' : '')+'</div>'+
+    (row.story_id ? '<button class="button button-secondary open-dossier" type="button" data-story-id="'+esc(row.story_id)+'">Open dossier</button>' :
+      '<button class="button button-secondary create-dossier" type="button" data-article-id="'+esc(row.id)+'">Create unverified dossier</button>')+
+    '</article>'
   ).join("");
 }
 function renderFindings(rows) {
@@ -89,7 +92,8 @@ function renderFindings(rows) {
       '<a href="'+esc(sourceUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
       '<p>'+esc(row.excerpt || "")+'</p>'+
       '<div class="article-meta">'+esc(row.publisher || "Unknown publisher")+' · matched: '+matched+
-      (row.feed_summary ? ' · feed summary only' : '')+'</div></article>';
+      (row.feed_summary ? ' · feed summary only' : '')+'</div>'+
+      '<button class="button button-secondary create-dossier" type="button" data-article-id="'+esc(row.article_id)+'">Create unverified dossier</button></article>';
   }).join("");
 }
 function renderResearchPipeline(rows) {
@@ -123,6 +127,37 @@ function renderResearchPipeline(rows) {
       '<span>'+esc(due)+'</span></div>'+
       '<span class="status-pill status-neutral">Not approved</span></article>';
   }).join("");
+}
+function renderStoryDossiers(rows) {
+  if (!rows.length) {
+    $("story-list").innerHTML = '<div class="empty-state">No structured dossiers have been created yet. Promote a retrieved source article to create one.</div>';
+    return;
+  }
+  $("story-list").innerHTML = rows.map(row =>
+    '<article class="article-item"><strong>'+esc(row.headline)+'</strong>'+
+    '<div class="article-meta">'+esc(row.category)+' · '+esc((row.verification_status || "unverified").replaceAll("_"," "))+
+    ' · '+Number(row.evidence_count)+' evidence records · '+(row.requires_editorial_review ? "editorial review required" : "review not required")+'</div>'+
+    '<button class="button button-secondary open-dossier" type="button" data-story-id="'+esc(row.id)+'">Inspect dossier and evidence</button></article>'
+  ).join("");
+}
+function renderSelectedDossier(dossier) {
+  const story = dossier.story;
+  const evidence = (dossier.evidence || []).map(item => {
+    const url = /^https?:\/\//i.test(item.source_url || "") ? item.source_url : "#";
+    return '<article class="evidence-item"><strong>'+esc(item.claim_text)+'</strong>'+
+      '<p>'+esc(item.evidence_excerpt)+'</p>'+
+      '<div class="article-meta">'+esc(item.evidence_role)+' · independent group '+esc(item.independent_source_key || "not recorded")+'</div>'+
+      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a></article>';
+  }).join("");
+  const corrections = (dossier.correction_history || []).map(item =>
+    '<div class="article-meta">Correction: '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
+  ).join("");
+  $("selected-dossier").innerHTML =
+    '<div class="selected-dossier-card"><div class="eyebrow">DOSSIER DETAIL</div>'+
+    '<h3>'+esc(story.headline)+'</h3><p>'+esc(story.summary)+'</p>'+
+    '<div class="article-meta">'+esc(story.category)+' · '+esc(story.verification_status.replaceAll("_"," "))+' · editorial review required</div>'+
+    '<h4>Evidence and original sources</h4>'+(evidence || '<div class="empty-state">No evidence records attached.</div>')+
+    '<h4>Correction history</h4>'+(corrections || '<div class="article-meta">No corrections recorded.</div>')+'</div>';
 }
 function renderBriefs(rows) {
   if (!rows.length) {
@@ -161,9 +196,9 @@ async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
-      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16")
+      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -175,6 +210,7 @@ async function refresh() {
     renderSchedule(data.today_schedule);
     renderWeeklyTimetable(programmes);
     renderResearchPipeline(pipeline);
+    renderStoryDossiers(stories);
     const d = new Date(data.local_time);
     renderThemes(themes,(d.getDay()+6)%7);
     renderDesks(desks);
@@ -307,6 +343,40 @@ document.addEventListener("click", async (event) => {
     showToast("Unable to save slot: "+error.message);
   } finally {
     button.disabled = false;
+  }
+});
+
+
+document.addEventListener("click", async (event) => {
+  const createButton = event.target.closest(".create-dossier");
+  const openButton = event.target.closest(".open-dossier");
+  if (createButton) {
+    const articleId = createButton.dataset.articleId;
+    createButton.disabled = true;
+    try {
+      const result = await api("/api/articles/"+encodeURIComponent(articleId)+"/dossier", {
+        method:"POST", body:JSON.stringify({})
+      });
+      showToast(result.existing ? "Existing dossier opened in the list." : "Unverified story dossier created with source evidence.");
+      await refresh();
+      const dossier = await api("/api/dossiers/"+encodeURIComponent(result.id));
+      renderSelectedDossier(dossier);
+    } catch (error) {
+      showToast("Dossier creation failed: "+error.message);
+      createButton.disabled = false;
+    }
+    return;
+  }
+  if (openButton) {
+    const storyId = openButton.dataset.storyId;
+    openButton.disabled = true;
+    try {
+      renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(storyId)));
+    } catch (error) {
+      showToast("Unable to open dossier: "+error.message);
+    } finally {
+      openButton.disabled = false;
+    }
   }
 });
 
