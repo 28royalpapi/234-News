@@ -15,3 +15,21 @@
 .media-candidate p{font-size:9px;color:#8995a1;line-height:1.45;margin:5px 0}
 .media-meta{font-size:9px;color:#9a845f;background:#fbf6eb;border-radius:4px;padding:5px 6px;line-height:1.4}
 @media(max-width:760px){.key-input{width:100%;max-width:160px}.visual-results{grid-template-columns:1fr}.media-candidate img{height:150px}.search-line .button{padding:9px}}
+
+
+/* Editable seven-day timetable */
+.weekly-calendar{display:grid;gap:8px}
+.week-day{border:1px solid var(--line,#e5e9ed);border-radius:10px;background:var(--surface,#fff);overflow:hidden}
+.week-day summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;cursor:pointer;list-style:none}
+.week-day summary::-webkit-details-marker{display:none}
+.week-day summary strong{font-size:13px;color:var(--ink,#1d2935)}
+.week-day summary span{font-size:11px;color:var(--muted,#74808c)}
+.week-slots{display:grid;gap:8px;padding:0 10px 10px}
+.week-slot{display:grid;grid-template-columns:minmax(150px,1.6fr) repeat(3,minmax(95px,1fr)) auto;gap:9px;align-items:end;padding:10px;border:1px solid var(--line,#e5e9ed);border-radius:8px}
+.week-slot-heading{display:flex;flex-direction:column;gap:4px;align-self:center}
+.week-slot-heading strong{font-size:12px;color:var(--ink,#1d2935)}
+.week-slot-heading small{font-size:10px;color:var(--muted,#74808c);line-height:1.4}
+.week-slot label{display:flex;flex-direction:column;gap:4px;font-size:10px;color:var(--muted,#74808c)}
+.week-slot input{width:100%;min-width:0;padding:7px 8px;border:1px solid var(--line,#dbe1e6);border-radius:6px;background:var(--surface,#fff);color:var(--ink,#1d2935);font:inherit;font-size:12px}
+.week-slot .button{white-space:nowrap;padding:8px 10px;font-size:10px}
+@media(max-width:850px){.week-slot{grid-template-columns:1fr 1fr}.week-slot-heading{grid-column:1/-1}.week-slot .save-slot{grid-column:1/-1}}
