@@ -29,7 +29,7 @@ from app.services.evidence import article_evidence_matches
 from app.services.freshness import classify_freshness
 from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
-from app.services.ollama import generate_occurrence_briefs
+from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
 from app.services.verification import independent_article_groups, has_primary_source_evidence
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
@@ -761,6 +761,24 @@ def generate_rundown(occurrence_id: str, db: Session = Depends(get_db)):
         "segments": [{"title": s.title, "duration_minutes": s.duration_minutes} for s in segments],
     }
 
+
+
+@app.post("/api/rundowns/{occurrence_id}/generate-scripts", dependencies=[Depends(require_operator)])
+async def generate_rundown_scripts(occurrence_id: str, db: Session = Depends(get_db)):
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == occurrence_id
+    ).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    if not db.query(Rundown).filter(Rundown.occurrence_id == occurrence_id).first():
+        generate_draft_rundown(db, occurrence)
+    result = await generate_rundown_narration(db, occurrence_id)
+    if result.get("status") == "not_configured":
+        raise HTTPException(
+            409,
+            "Local AI narration is not configured. Set OLLAMA_MODEL and connect the self-hosted Ollama service.",
+        )
+    return result
 
 
 @app.get("/api/assignments", dependencies=[Depends(require_operator)])
