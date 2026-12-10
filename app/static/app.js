@@ -78,14 +78,27 @@ function populateNewSlotOptions(catalogue) {
 }
 function renderThemes(rows,today) {
   $("theme-grid").innerHTML = rows.map(row =>
-    '<div class="theme-card '+(row.weekday === today ? "today" : "")+'"><div class="theme-day">'+dayNames[row.weekday]+
-    '</div><div class="theme-name">'+esc(row.name)+'</div></div>'
+    '<details class="theme-card '+(row.weekday === today ? "today" : "")+'" data-weekday="'+Number(row.weekday)+'">'+
+      '<summary><div class="theme-day">'+dayNames[row.weekday]+'</div><div class="theme-name">'+esc(row.name)+'</div></summary>'+
+      '<div class="theme-editor">'+
+      '<label>Name<input class="theme-name-input" type="text" maxlength="180" value="'+esc(row.name)+'"></label>'+
+      '<label>Description<textarea class="theme-description-input" rows="2">'+esc(row.description || "")+'</textarea></label>'+
+      '<label>Topics (comma-separated)<textarea class="theme-topics-input" rows="2">'+esc((row.topics || []).join(", "))+'</textarea></label>'+
+      '<button class="button button-secondary save-theme" type="button">Save weekly theme</button></div>'+
+    '</details>'
   ).join("");
 }
 function renderDesks(rows) {
   $("desk-count").textContent = rows.length+" desks";
   $("desk-list").innerHTML = rows.map(row =>
-    '<div class="desk-item"><strong>'+esc(row.name)+'</strong><p>'+esc(row.remit)+'</p></div>'
+    '<details class="desk-item" data-desk-slug="'+esc(row.slug)+'">'+
+      '<summary><strong>'+esc(row.name)+'</strong><span>'+Number(row.assignments_ready)+'/'+Number(row.assignments)+' ready · '+Number(row.findings)+' leads</span></summary>'+
+      '<div class="desk-editor">'+
+      '<label>Desk remit<textarea class="desk-remit-input" rows="3">'+esc(row.remit)+'</textarea></label>'+
+      '<label>Keywords (comma-separated)<textarea class="desk-keywords-input" rows="2">'+esc((row.keywords || []).join(", "))+'</textarea></label>'+
+      '<label>Geographic / subject scope (comma-separated)<textarea class="desk-scope-input" rows="2">'+esc((row.scope || []).join(", "))+'</textarea></label>'+
+      '<label class="desk-active-label"><input class="desk-active-input" type="checkbox" '+(row.active ? "checked" : "")+'> Active desk</label>'+
+      '<button class="button button-secondary save-desk" type="button">Save desk configuration</button></div></details>'
   ).join("");
 }
 function renderArticles(rows) {
@@ -341,6 +354,60 @@ $("visual-search-form").addEventListener("submit", async (event) => {
 });
 
 
+
+
+document.addEventListener("click", async (event) => {
+  const themeButton = event.target.closest(".save-theme");
+  const deskButton = event.target.closest(".save-desk");
+  if (themeButton) {
+    const card = themeButton.closest(".theme-card");
+    const weekday = Number(card.dataset.weekday);
+    const payload = {
+      name:card.querySelector(".theme-name-input").value.trim(),
+      description:card.querySelector(".theme-description-input").value.trim(),
+      topics:card.querySelector(".theme-topics-input").value.split(",").map(x=>x.trim()).filter(Boolean)
+    };
+    if (payload.name.length < 2 || payload.topics.length > 80) {
+      showToast("Enter a theme name and no more than 80 topics.");
+      return;
+    }
+    themeButton.disabled = true;
+    try {
+      await api("/api/themes/"+weekday,{method:"PATCH",body:JSON.stringify(payload)});
+      showToast("Weekly editorial theme saved.");
+      await refresh();
+    } catch(error) {
+      showToast("Theme could not be saved: "+error.message);
+    } finally {
+      themeButton.disabled = false;
+    }
+    return;
+  }
+  if (deskButton) {
+    const card = deskButton.closest(".desk-item");
+    const slug = card.dataset.deskSlug;
+    const payload = {
+      remit:card.querySelector(".desk-remit-input").value.trim(),
+      keywords:card.querySelector(".desk-keywords-input").value.split(",").map(x=>x.trim()).filter(Boolean),
+      scope:card.querySelector(".desk-scope-input").value.split(",").map(x=>x.trim()).filter(Boolean),
+      active:card.querySelector(".desk-active-input").checked
+    };
+    if (payload.remit.length < 5 || payload.keywords.length > 120 || payload.scope.length > 120) {
+      showToast("Check the remit and keep each list to no more than 120 entries.");
+      return;
+    }
+    deskButton.disabled = true;
+    try {
+      await api("/api/desks/"+encodeURIComponent(slug),{method:"PATCH",body:JSON.stringify(payload)});
+      showToast("Research desk configuration saved.");
+      await refresh();
+    } catch(error) {
+      showToast("Desk configuration could not be saved: "+error.message);
+    } finally {
+      deskButton.disabled = false;
+    }
+  }
+});
 
 document.addEventListener("click", async (event) => {
   if (event.target.id !== "add-slot-button") return;
