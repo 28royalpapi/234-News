@@ -41,6 +41,8 @@ jobs:
           assert "/api/ingestion/run" in paths
           assert "/api/findings" in paths
           assert "/api/briefs" in paths
+          assert "/api/research-pipeline" in paths
+          assert "/api/occurrences/{occurrence_id}/research-status" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
 
           with TestClient(app) as client:
@@ -56,6 +58,21 @@ jobs:
               assert len(client.get("/api/occurrences?days=8").json()) > 80
               assert len(client.get("/api/tasks?limit=500").json()) > 400
               assert len(client.get("/api/assignments?limit=500").json()) > 300
+              pipeline = client.get("/api/research-pipeline?limit=16")
+              assert pipeline.status_code == 200
+              assert len(pipeline.json()) > 0
+              first_occurrence = client.get("/api/occurrences?days=8").json()[0]
+              status = client.get(
+                  f"/api/occurrences/{first_occurrence['id']}/research-status"
+              )
+              assert status.status_code == 200
+              assert status.json()["approved"] is False
+              slot_id = programmes[0]["slot_id"]
+              edited = client.patch(
+                  f"/api/slots/{slot_id}",
+                  json={"presenter": "CI schedule editor test"}
+              )
+              assert edited.status_code == 200
               assert client.get("/api/briefs").status_code == 200
               print(f"Application smoke test passed; {len(paths)} API paths validated.")
           PY
