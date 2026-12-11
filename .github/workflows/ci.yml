@@ -156,6 +156,13 @@ jobs:
               assert override.json()["breaking_news_override"] is True
               assert override.json()["desks_created"] == 9
               assert override.json()["high_priority_desks"] == 12
+              breaking_tasks = [
+                  row for row in client.get("/api/tasks?limit=500").json()
+                  if row["occurrence_id"] == breaking_occurrence["id"]
+                  and row["stage"] == "BREAKING_NEWS_OVERRIDE"
+              ]
+              assert len(breaking_tasks) == 1
+              assert breaking_tasks[0]["status"] == "queued"
               from app.db import SessionLocal
               from app.models import ProgrammeOccurrence
               archive_db = SessionLocal()
