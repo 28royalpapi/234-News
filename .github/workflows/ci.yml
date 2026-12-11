@@ -64,6 +64,7 @@ jobs:
           assert "/api/archives/{archive_id}" in paths
           assert "/api/rundowns" in paths
           assert "/api/visual-assets" in paths
+          assert "/api/source-health" in paths
 
           dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
           dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
@@ -273,6 +274,10 @@ jobs:
               assert cleared.status_code == 200
               assert cleared.json()["reuse_approved"] is True
               assert client.get("/api/briefs").status_code == 200
+              source_health = client.get("/api/source-health")
+              assert source_health.status_code == 200
+              assert "outdated" in source_health.json()
+              assert all("freshness" in source for source in source_health.json()["sources"])
 
               from datetime import datetime, timezone
               from app.db import SessionLocal
