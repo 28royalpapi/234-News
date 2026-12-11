@@ -972,7 +972,7 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
   const rangeStart = new Date(Date.UTC(
     watNow.getUTCFullYear(),watNow.getUTCMonth(),watNow.getUTCDate(),
   ) - 60*60_000);
-  const rangeEnd = new Date(rangeStart.getTime()+(horizonDays+1)*24*60*60_000);
+  const rangeEnd = new Date(rangeStart.getTime()+horizonDays*24*60*60_000);
 
   const [slotResult,programmeResult,deskResult] = await Promise.all([
     supabase.from("programme_slots").select("*").eq("active",true),
@@ -986,7 +986,7 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
   const activeDesks = new Set((deskResult.data||[]).map(row=>row.slug));
   const candidateOccurrences:any[] = [];
 
-  for (let offset=0; offset<=horizonDays; offset++) {
+  for (let offset=0; offset<horizonDays; offset++) {
     const day = new Date(Date.UTC(
       watNow.getUTCFullYear(),watNow.getUTCMonth(),watNow.getUTCDate()+offset,
     ));
@@ -1037,7 +1037,7 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
   }
 
   const {data:allOccurrences,error:allError} = await supabase.from("programme_occurrences")
-    .select("id,slot_id,start_at,end_at")
+    .select("id,slot_id,start_at,end_at,breaking_news_override,breaking_news_headline,breaking_news_reason")
     .gte("start_at",rangeStart.toISOString())
     .lt("start_at",rangeEnd.toISOString());
   if (allError) throw allError;
@@ -1049,7 +1049,7 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
 
   const [taskResult,assignmentResult,slotsResult] = await Promise.all([
     supabase.from("research_tasks").select("occurrence_id,stage").in("occurrence_id",occurrenceIds),
-    supabase.from("research_assignments").select("occurrence_id,desk_slug").in("occurrence_id",occurrenceIds),
+    supabase.from("research_assignments").select("id,occurrence_id,desk_slug,status").in("occurrence_id",occurrenceIds),
     supabase.from("programme_slots").select("id,programme_id,weekday,start_time,duration_minutes").in(
       "id",[...new Set(occurrences.map(row=>row.slot_id))],
     ),
@@ -1059,7 +1059,8 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
   if (slotsResult.error) throw slotsResult.error;
   const slots = new Map((slotsResult.data||[]).map(row=>[row.id,row]));
   const existingTaskKeys = new Set((taskResult.data||[]).map(row=>`${row.occurrence_id}|${row.stage}`));
-  const existingAssignmentKeys = new Set((assignmentResult.data||[]).map(row=>`${row.occurrence_id}|${row.desk_slug}`));
+  const existingAssignmentRows = assignmentResult.data||[];
+  const existingAssignmentKeys = new Set(existingAssignmentRows.map(row=>`${row.occurrence_id}|${row.desk_slug}`));
   const missingTasks:any[] = [];
   const missingAssignments:any[] = [];
 
@@ -1083,8 +1084,16 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
     }
 
     const weekday = (new Date(new Date(occurrence.start_at).getTime()+60*60_000).getUTCDay()+6)%7;
-    const route = routeResearchDesks(programme.slug,Boolean(programme.theme_aware),weekday)
-      .filter(slug=>activeDesks.has(slug));
+    const breakingOverride = occurrence.breaking_news_override === true;
+    const route = (
+      breakingOverride
+        ? [
+            "nigerian-politics","african-international","energy-oil-gas","electricity-infrastructure",
+            "business-corporate","financial-markets","technology-ai","science-innovation",
+            "education-health","agriculture-environment","sports","entertainment-culture",
+          ]
+        : routeResearchDesks(programme.slug,Boolean(programme.theme_aware),weekday)
+    ).filter((slug:string)=>activeDesks.has(slug));
     const themeNames = [
       "Energy Africa","Nigeria Politics & Governance","Business, Economy & Markets",
       "Technology & Innovation","Africa & Global Affairs","People & Communities","The Week in Review",
@@ -1095,17 +1104,36 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
       if (existingAssignmentKeys.has(key)) continue;
       existingAssignmentKeys.add(key);
       const weekendMarkets = programme.slug === "markets-money" && weekday >= 5;
-      const instructions = weekendMarkets
-        ? `Weekend edition: prepare a weekly market wrap, macroeconomic indicators, corporate announcements and the coming week's outlook. Clearly label closed-market periods and do not present the last traded price as a live quote. Editorial focus: ${theme}.`
-        : `Prepare evidence-led research for ${programme.name}. Editorial priority: ${theme}. This theme is a priority, not a restriction; surface material breaking developments outside it.`;
+      const instructions = breakingOverride
+        ? `BREAKING NEWS OVERRIDE for ${programme.name}: ${occurrence.breaking_news_headline || "Urgent public-interest development"}. Reason: ${occurrence.breaking_news_reason || "Editorial override"}. This takes priority over the scheduled theme. Identify primary evidence, independent source groups, contradictions and context. Do not assume the claim is confirmed.`
+        : weekendMarkets
+          ? `Weekend edition: prepare a weekly market wrap, macroeconomic indicators, corporate announcements and the coming week's outlook. Clearly label closed-market periods and do not present the last traded price as a live quote. Editorial focus: ${theme}.`
+          : `Prepare evidence-led research for ${programme.name}. Editorial priority: ${theme}. This theme is a priority, not a restriction; surface material breaking developments outside it.`;
+      const existingAssignment = existingAssignmentRows.find(row=>
+        row.occurrence_id===occurrence.id && row.desk_slug===deskSlug
+      );
+      if (existingAssignment && breakingOverride && existingAssignment.status !== "blocked") {
+        const updated = await supabase.from("research_assignments").update({
+          priority:"high",
+          instructions,
+          due_at:new Date().toISOString(),
+          status:"assigned",
+        }).eq("id",existingAssignment.id);
+        if (updated.error) throw updated.error;
+      }
+      if (existingAssignmentKeys.has(key)) continue;
+      existingAssignmentKeys.add(key);
       missingAssignments.push({
         id:crypto.randomUUID(),
         occurrence_id:occurrence.id,
         desk_slug:deskSlug,
-        priority:programme.theme_aware || ["nigeria-morning-brief","nigeria-today","midday-news-update","evening-headlines","late-brief"].includes(programme.slug)
+        priority:breakingOverride || programme.theme_aware ||
+          ["nigeria-morning-brief","nigeria-today","midday-news-update","evening-headlines","late-brief"].includes(programme.slug)
           ? "high" : "normal",
         instructions,
-        due_at:new Date(new Date(occurrence.start_at).getTime()-30*60_000).toISOString(),
+        due_at:breakingOverride
+          ? new Date().toISOString()
+          : new Date(new Date(occurrence.start_at).getTime()-30*60_000).toISOString(),
         status:"assigned",
       });
     }
