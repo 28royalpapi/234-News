@@ -146,6 +146,32 @@ export function segmentDurations(totalMinutes: number): number[] {
   return allocated.filter(value => value > 0);
 }
 
+const VISUAL_STOP_WORDS = new Set([
+  "about","after","ahead","amid","before","between","from","have","into","over",
+  "report","reports","says","said","their","there","these","this","that","with",
+  "will","would","could","should","nigeria","nigerian","africa","african",
+  "news","today","update","updates","latest","breaking","development","developments",
+  "university","universities","school","schools","closed","announces","announced",
+]);
+
+export function commonsCandidateRelevanceScore(
+  storyQuery: string,
+  mediaTitle: string,
+  mediaDescription: string,
+): number {
+  const tokens = (value: string) =>
+    new Set((value || "").toLowerCase().normalize("NFKD")
+      .replace(/[^\\p{L}\\p{N}]+/gu," ")
+      .split(/\\s+/)
+      .filter(term=>term.length >= 4 && !VISUAL_STOP_WORDS.has(term)));
+  const queryTokens = tokens(storyQuery);
+  const mediaTokens = tokens(`${mediaTitle || ""} ${mediaDescription || ""}`);
+  if (!queryTokens.size || !mediaTokens.size) return 0;
+  let overlap = 0;
+  for (const token of queryTokens) if (mediaTokens.has(token)) overlap++;
+  return overlap;
+}
+
 export function mapCommonsLicence(name: string, url: string, copyrighted: string): string {
   const value = `${name} ${url}`.toLowerCase();
   if (["false", "0", "no"].includes((copyrighted || "").toLowerCase()) ||
