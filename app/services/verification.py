@@ -30,3 +30,13 @@ def has_primary_source_evidence(
         if source is not None and source.authority_level == "primary":
             return True
     return False
+
+
+
+def approval_allowed(verification_status: str, evidence_rows, articles_by_id: dict, sources_by_id: dict) -> bool:
+    """Require source-backed verification before a story can receive editorial approval."""
+    if verification_status == "corroborated":
+        return len(independent_article_groups(evidence_rows, articles_by_id)) >= 2
+    if verification_status == "confirmed_by_primary_evidence":
+        return has_primary_source_evidence(evidence_rows, articles_by_id, sources_by_id)
+    return False
