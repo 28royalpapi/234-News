@@ -243,6 +243,30 @@ function discoverFeedLinks(html: string, homepage: string): string[] {
   return [...new Set(results)];
 }
 
+function discoverHomepageLinks(html: string, homepage: string, limit = 6): ReturnType<typeof parseFeedItems> {
+  const output: ReturnType<typeof parseFeedItems> = [];
+  const seen = new Set<string>();
+  const links = html.match(/<a\\b[^>]*>[\\s\\S]*?<\\/a>/gi) || [];
+  const excluded = /\\/(category|tag|author|search|page|wp-admin|wp-content|wp-json|feed|about|contact|privacy|terms)(?:\\/|$)/i;
+  for (const link of links) {
+    if (output.length >= limit) break;
+    const href = link.match(/\\bhref=["']([^"'#]+)["']/i)?.[1];
+    const title = stripHtml(link.replace(/<a\\b[^>]*>/i, "").replace(/<\\/a>/i, ""));
+    if (!href || title.length < 14) continue;
+    try {
+      const url = new URL(href, homepage);
+      if (!["http:","https:"].includes(url.protocol)) continue;
+      if (url.hostname.toLowerCase() !== new URL(homepage).hostname.toLowerCase()) continue;
+      if (url.pathname === "/" || excluded.test(url.pathname) || url.pathname.split("/").filter(Boolean).length < 1) continue;
+      const canonical = canonicaliseUrl(url.toString());
+      if (seen.has(canonical)) continue;
+      seen.add(canonical);
+      output.push({title,url:canonical,summary:"",publishedAt:null});
+    } catch { /* Ignore malformed or non-web links. */ }
+  }
+  return output;
+}
+
 async function getFeedItems(source: Source): Promise<{items: ReturnType<typeof parseFeedItems>; feedUrl: string | null; homepageFetched: boolean}> {
   if (!await robotsAllowed(source.url)) throw new Error("blocked_by_robots: Source robots.txt disallows retrieval");
   const home = await requestText(source.url);
@@ -277,6 +301,13 @@ async function getFeedItems(source: Source): Promise<{items: ReturnType<typeof p
       if (items.length) return {items, feedUrl: sitemap, homepageFetched: true};
     } catch { /* Continue to no_items. */ }
   }
+  try {
+    const homeHtml = await (await requestText(source.url)).text();
+    const homepageLinks = discoverHomepageLinks(homeHtml,source.url,6);
+    if (homepageLinks.length) {
+      return {items:homepageLinks,feedUrl:null,homepageFetched:true};
+    }
+  } catch { /* Publisher homepage links are a final discovery fallback. */ }
   return {items: [], feedUrl: null, homepageFetched: true};
 }
 
