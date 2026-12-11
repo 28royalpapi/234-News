@@ -1,5 +1,5 @@
 import {
-  canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
+  buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   scoreForDesk, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
@@ -77,4 +77,43 @@ Deno.test("Commons candidates must share a specific story entity or topic", () =
     "Palm trees beside Dangote Refinery at Leki Village Lagos Nigeria.",
   );
   if (relevant < 2) throw new Error(`Relevant refinery image scored only ${relevant}`);
+});
+
+
+Deno.test("visual cues keep unapproved or illustrative assets on hold", () => {
+  const cue = buildVisualCue({
+    id:"asset-1",
+    media_type:"video",
+    source_url:"https://example.org/clip.mp4",
+    source_page_url:"https://commons.wikimedia.org/wiki/File:clip",
+    licence_status:"cc_by",
+    attribution_requirements:"Credit creator; CC BY 4.0",
+    reuse_approved:false,
+    illustrative_only:true,
+  },1);
+  if (cue.production_action !== "hold_pending_editorial_and_rights_review") {
+    throw new Error("Unapproved visual was allowed to broadcast");
+  }
+  if (cue.continue_presenter_audio !== true || cue.return_to_presenter !== true) {
+    throw new Error("Production handoff lost presenter audio or return cue");
+  }
+  if (cue.event_authenticity !== "illustrative_only_not_event_evidence") {
+    throw new Error("Illustrative media was not labelled");
+  }
+});
+
+Deno.test("rights-cleared non-illustrative assets may receive a full-screen cue", () => {
+  const cue = buildVisualCue({
+    id:"asset-2",
+    media_type:"image",
+    source_url:"https://example.org/chart.png",
+    source_page_url:"https://example.org/licence",
+    licence_status:"cc_by",
+    attribution_requirements:"Credit publisher; CC BY",
+    reuse_approved:true,
+    illustrative_only:false,
+  },2);
+  if (cue.production_action !== "switch_to_full_screen" || cue.reuse_approved !== true) {
+    throw new Error("Approved asset did not produce an eligible production cue");
+  }
 });
