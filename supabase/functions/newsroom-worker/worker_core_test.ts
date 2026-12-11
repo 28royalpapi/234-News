@@ -1,0 +1,51 @@
+import {
+  canonicaliseUrl, mapCommonsLicence, parseFeedItems,
+  scoreForDesk, segmentDurations, stripHtml,
+} from "./worker_core.ts";
+
+Deno.test("RSS and Atom items preserve link, title and publication timestamp", () => {
+  const rss = `<rss><channel><item><title>CBN releases report</title>
+    <link>https://cbn.gov.ng/report?utm_source=rss</link>
+    <pubDate>Fri, 11 Dec 2026 07:00:00 GMT</pubDate>
+    <description><![CDATA[Official report summary.]]></description></item></channel></rss>`;
+  const rows = parseFeedItems(rss, "https://cbn.gov.ng/", 5);
+  if (rows.length !== 1 || rows[0].title !== "CBN releases report") throw new Error("RSS item parsing failed");
+  if (rows[0].url !== "https://cbn.gov.ng/report?utm_source=rss") throw new Error("RSS link was not preserved");
+  if (!rows[0].publishedAt?.includes("2026")) throw new Error("RSS publication date missing");
+  const atom = `<feed><entry><title>Grid update</title>
+    <link rel="alternate" href="/updates/grid"/>
+    <updated>2026-12-11T06:00:00Z</updated><summary>System update</summary></entry></feed>`;
+  const atomRows = parseFeedItems(atom, "https://niso.org.ng/", 5);
+  if (atomRows[0]?.url !== "https://niso.org.ng/updates/grid") throw new Error("Atom relative link was not resolved");
+});
+
+Deno.test("HTML extraction never retains tags or scripts", () => {
+  const text = stripHtml("<article>Hello <b>Nigeria</b><script>alert(1)</script> newsroom</article>");
+  if (text !== "Hello Nigeria newsroom") throw new Error("HTML cleanup failed");
+});
+
+Deno.test("canonical URLs remove tracking parameters but retain source paths", () => {
+  const url = canonicaliseUrl("https://publisher.example/story/?utm_source=rss&edition=ng#top");
+  if (url !== "https://publisher.example/story?edition=ng") throw new Error(url);
+});
+
+Deno.test("desk matching weights headline matches and enforces word boundaries", () => {
+  const result = scoreForDesk("Refinery operations resume", "The refinery is operating again.", ["refinery", "gas"]);
+  if (result.score !== 33 || result.matched.length !== 1) throw new Error(JSON.stringify(result));
+});
+
+Deno.test("rundown durations add up exactly for 15, 30, 60 and custom durations", () => {
+  for (const duration of [15, 30, 60, 47, 90, 240]) {
+    const segments = segmentDurations(duration);
+    if (segments.reduce((sum, value) => sum + value, 0) !== duration) {
+      throw new Error(`Duration mismatch for ${duration}`);
+    }
+  }
+});
+
+Deno.test("unknown Commons rights are not auto-cleared", () => {
+  if (mapCommonsLicence("", "", "") !== "unknown") throw new Error("Unknown licence was not retained");
+  if (mapCommonsLicence("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/", "true") !== "cc_by") {
+    throw new Error("CC BY classification failed");
+  }
+});
