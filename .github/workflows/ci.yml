@@ -196,7 +196,7 @@ jobs:
               assert override.status_code == 200, override.text
               assert override.json()["breaking_news_override"] is True
               assert override.json()["desks_created"] == 12 - len(initial_breaking_desks)
-              assert override.json()["high_priority_desks"] == 12
+              assert override.json()["high_priority_desks"] == 12, override.json()
               expanded_breaking_desks = [
                   row for row in client.get("/api/assignments?limit=500").json()
                   if row["occurrence_id"] == breaking_occurrence["id"]
