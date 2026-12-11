@@ -16,7 +16,7 @@ A Nigerian-first autonomous media newsroom foundation.
 
 ## Development status
 
-This repository is being built in evidence-backed milestones. A feature is not operational until its underlying process is implemented and tested. AI-assisted synthesis remains disabled unless an explicitly configured local model is available.
+The first foundation is implemented in the repository and Supabase. The hosted Supabase Edge worker is deployed and invoked by an active once-per-minute pg_cron job; live runs have claimed and completed scheduled research tasks, ingested Nigerian source material, generated source-linked findings and written extractive desk briefs. Generative AI remains disabled until an always-on private Ollama-compatible endpoint is configured. The FastAPI operator dashboard is currently available through the Docker deployment path; a public hosted dashboard/API deployment remains outstanding. We report each of these boundaries separately rather than treating queued work as completed research.
 
 ## Run locally
 
