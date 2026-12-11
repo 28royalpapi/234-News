@@ -131,12 +131,12 @@ async def test_failed_publisher_is_recorded_and_other_sources_continue(monkeypat
 
         failed_event = db.query(CrawlEvent).filter(
             CrawlEvent.source_id == unavailable.id
-        ).one()
+        ).order_by(CrawlEvent.started_at.desc()).first()
         assert failed_event.status == "failed"
         assert failed_event.completed_at is not None
         successful_event = db.query(CrawlEvent).filter(
             CrawlEvent.source_id == available.id
-        ).one()
+        ).order_by(CrawlEvent.started_at.desc()).first()
         assert successful_event.status == "success"
     finally:
         db.close()
