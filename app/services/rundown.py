@@ -9,7 +9,7 @@ from app.services.editorial import resolve_theme
 
 from app.models import (
     Article, Evidence, Programme, ProgrammeOccurrence, ProgrammeSlot,
-    ResearchAssignment, ResearchFinding, Rundown, RundownSegment, Story,
+    ResearchAssignment, ResearchFinding, Rundown, RundownSegment, Story, VisualAsset,
 )
 
 ENERGY_30_MIN = [
@@ -98,6 +98,7 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
     rundown.shortage_minutes = slot.duration_minutes
     rundown.status = "draft_needs_editorial_content"
     for position, (title, minutes) in enumerate(segments, start=1):
+        visual_cues = []
         if position <= len(candidates):
             finding, article = candidates[position - 1]
             facts = [{
@@ -116,10 +117,50 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
             }]
             refs = [article.id]
             editorial_status = "needs_verification"
+
+            linked_story_ids = [
+                row[0] for row in db.query(Evidence.story_id).filter(
+                    Evidence.article_id == article.id
+                ).all()
+            ]
+            assets = db.query(VisualAsset).filter(
+                VisualAsset.story_id.in_(linked_story_ids)
+            ).all() if linked_story_ids else []
+            visual_cues = [{
+                "kind": "story_linked_visual_candidate",
+                "asset_id": asset.id,
+                "media_type": asset.media_type,
+                "description": asset.description,
+                "relevance": asset.relevance,
+                "source_url": asset.source_url,
+                "source_page_url": asset.source_page_url,
+                "creator": asset.creator,
+                "licence_status": asset.licence_status,
+                "license_url": asset.license_url,
+                "attribution_requirements": asset.attribution_requirements,
+                "reuse_approved": asset.reuse_approved,
+                "illustrative_only": asset.illustrative_only,
+                "production_action": (
+                    "eligible_for_editorial_visual_review"
+                    if asset.reuse_approved
+                    else "hold_pending_rights_and_editorial_review"
+                ),
+            } for asset in assets]
+            if not visual_cues:
+                visual_cues = [{
+                    "kind": "visual_research_gap",
+                    "production_action": "search_required",
+                    "note": "No story-linked visual candidate is stored for this source lead.",
+                }]
         else:
             facts = []
             refs = []
             editorial_status = "needs_research"
+            visual_cues = [{
+                "kind": "visual_research_gap",
+                "production_action": "search_required",
+                "note": "No source-backed story is assigned to this segment yet.",
+            }]
 
         title_lower = title.lower()
         if "opening" in title_lower:
@@ -150,7 +191,7 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
             transition_instructions=transition,
             facts=facts,
             evidence_refs=refs,
-            visual_cues=[],
+            visual_cues=visual_cues,
             editorial_status=editorial_status,
         ))
     db.commit()
