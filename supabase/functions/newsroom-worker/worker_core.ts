@@ -268,3 +268,13 @@ export function mapCommonsLicence(name: string, url: string, copyrighted: string
   if (value.includes("by 4") || value.includes("by 3") || value.includes("cc by")) return "cc_by";
   return name || url ? "licence_identified_review_required" : "unknown";
 }
+
+
+export function boundedRetryDelayMs(retryAfter: string | null, attempt: number): number {
+  if (attempt < 0 || attempt > 1) return 0;
+  const parsed = Number(retryAfter || "");
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.min(5000, Math.max(1000, Math.round(parsed * 1000)));
+  }
+  return attempt === 0 ? 1000 : 2000;
+}
