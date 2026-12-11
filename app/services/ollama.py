@@ -16,6 +16,71 @@ from app.models import (
 )
 
 
+DESK_RESEARCH_GUIDANCE = {
+    "nigerian-politics": [
+        "Separate official announcements, legislation, court decisions, party statements, allegations and campaign rhetoric.",
+        "Identify institution, legal instrument, jurisdiction and dates; never present an allegation as a finding.",
+        "Prefer government, court, election-body and legislature documents for primary confirmation.",
+    ],
+    "african-international": [
+        "Identify country, regional institution and cross-border implications.",
+        "Distinguish diplomatic statements, signed agreements, implemented action and analysis.",
+        "Check African Union, ECOWAS, national government and multilateral documents.",
+    ],
+    "energy-oil-gas": [
+        "Classify upstream exploration/production, midstream processing/transport, downstream refining/marketing, gas and renewables.",
+        "Distinguish reserves, installed/nameplate capacity, actual throughput, production, exports and lifted volumes.",
+        "Preserve units and reference periods such as barrels per day, million standard cubic feet per day and tonnes.",
+        "Prefer NUPRC, NMDPRA, NNPC, NEITI and operator documents; flag inaccessible operational data.",
+    ],
+    "electricity-infrastructure": [
+        "Separate installed generation capacity, available capacity, actual generation, transmission wheeling, distribution and customer supply.",
+        "Preserve MW/MWh, timestamps, grid event dates, service bands and tariff effective dates.",
+        "Distinguish a regulator order from implementation and a reported outage from a confirmed system incident.",
+    ],
+    "business-corporate": [
+        "Distinguish company announcements, audited results, unaudited interim results, analyst opinion and promotion.",
+        "Record financial reporting period, currency, units, comparative base and audit status.",
+        "Attribute executive statements and allegations; seek filings and exchange notices.",
+    ],
+    "financial-markets": [
+        "Never call market data live without source timestamp and delay status.",
+        "Record instrument, exchange, currency, unit, trading date/time and closing/delayed status.",
+        "Distinguish market price, index level, yield, return, forecast and analyst opinion.",
+    ],
+    "technology-ai": [
+        "Separate product announcement, demonstrated capability, independent benchmark, funding and commercial deployment.",
+        "Check company/regulator statements and identify security, privacy and consumer-protection implications.",
+        "Do not present claimed AI capability as independently tested performance.",
+    ],
+    "science-innovation": [
+        "Prefer peer-reviewed publications, research institutions and technical documentation.",
+        "Record study design, sample size, population, limitations and replication status.",
+        "Do not turn correlation, laboratory results or a hypothesis into a proven outcome.",
+    ],
+    "education-health": [
+        "Distinguish policy announcement, budget allocation, programme launch, implementation and measured outcome.",
+        "Prefer official ministry, regulator, university and public-health sources.",
+        "Avoid personal medical advice; separate clinical evidence from anecdote.",
+    ],
+    "agriculture-environment": [
+        "Record crop/livestock type, geography, season, reference period, area, yield and volume units.",
+        "Distinguish weather event, forecast, measured impact, market price and policy response.",
+        "Check location and date before connecting imagery to a specific environmental event.",
+    ],
+    "sports": [
+        "Record competition, governing body, team/athlete, venue, event date, score and competition stage.",
+        "Distinguish confirmed result, provisional result, transfer rumour and official announcement.",
+        "Prefer competition organisers, federations and clubs for fixtures and results.",
+    ],
+    "entertainment-culture": [
+        "Distinguish confirmed release dates, box-office/streaming figures, awards and industry estimates.",
+        "Attribute opinions, allegations and quotations to their speaker and original source.",
+        "Track creator credits and reuse rights; public availability is not permission.",
+    ],
+}
+
+
 def validate_brief_payload(payload: Any, allowed_article_ids: set[str]) -> dict:
     """Accept only model output whose substantive statements cite retrieved article IDs."""
     if not isinstance(payload, dict):
