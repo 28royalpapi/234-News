@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   canonicaliseUrl,
+  isLikelyArticleCandidate,
   mapCommonsLicence,
   parseFeedItems,
   scoreForDesk,
@@ -255,9 +256,7 @@ function discoverHomepageLinks(html: string, homepage: string, limit = 6): Retur
     if (!href || title.length < 14) continue;
     try {
       const url = new URL(href, homepage);
-      if (!["http:","https:"].includes(url.protocol)) continue;
-      if (url.hostname.toLowerCase() !== new URL(homepage).hostname.toLowerCase()) continue;
-      if (url.pathname === "/" || excluded.test(url.pathname) || url.pathname.split("/").filter(Boolean).length < 1) continue;
+      if (excluded.test(url.pathname) || !isLikelyArticleCandidate(title,url.toString(),homepage)) continue;
       const canonical = canonicaliseUrl(url.toString());
       if (seen.has(canonical)) continue;
       seen.add(canonical);
