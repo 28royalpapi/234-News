@@ -53,7 +53,11 @@ def test_browser_extraction_is_attempted_when_static_http_retrieval_fails(monkey
         raise httpx.ConnectError("static retrieval blocked")
 
     async def browser_fallback(url):
-        return ("A sufficiently detailed browser-rendered article body. " * 20, "crawl4ai")
+        return (
+            "Browser-retrieved report title",
+            "A sufficiently detailed browser-rendered article body. " * 20,
+            "crawl4ai",
+        )
 
     monkeypatch.setattr(crawler, "_get", failed_get)
     monkeypatch.setattr(crawler, "_browser_extract", browser_fallback)
@@ -64,5 +68,6 @@ def test_browser_extraction_is_attempted_when_static_http_retrieval_fails(monkey
         None, robots, "https://publisher.example/story", None, "Publisher"
     ))
     assert article is not None
+    assert article.title == "Browser-retrieved report title"
     assert article.extraction_method == "crawl4ai"
     assert len(article.text.split()) >= 60
