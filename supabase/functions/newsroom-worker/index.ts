@@ -9,7 +9,10 @@ import {
 } from "./worker_core.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
-const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const secretKeys = (() => {
+  try { return JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}"); } catch { return {}; }
+})();
+const SERVICE_ROLE_KEY = secretKeys.default || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const OLLAMA_BASE_URL = (Deno.env.get("OLLAMA_BASE_URL") || "").replace(/\/$/, "");
 const OLLAMA_MODEL = Deno.env.get("OLLAMA_MODEL") || "";
 const USER_AGENT = "234NewsResearchBot/0.1 (+https://github.com/28royalpapi/234-News)";
@@ -684,8 +687,6 @@ async function makeRundown(occurrence:any, programme:any, assignments:any[]): Pr
   const {data:articles} = candidateIds.length
     ? await supabase.from("articles").select("*").in("id",candidateIds)
     : {data:[] as any[]};
-  const {data:assets} = await supabase.from("visual_assets").select("*")
-    .in("story_id",[]);
   const rows = candidateIds.map(id=>({
     ...(articles||[]).find(row=>row.id===id),
     relevance_score:(findings||[]).find(row=>row.article_id===id)?.relevance_score||0,
