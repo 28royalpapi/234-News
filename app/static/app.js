@@ -435,12 +435,13 @@ function renderBriefs(rows) {
   }).join("");
 }
 function renderSources(data) {
-  $("source-health-summary").textContent = data.success+" successful · "+data.no_items+" no items · "+data.failed+" failed · "+data.blocked+" blocked · "+data.not_checked+" not checked";
+  $("source-health-summary").textContent = data.success+" successful · "+data.no_items+" no items · "+data.failed+" failed · "+data.blocked+" blocked · "+data.outdated+" outdated · "+data.due+" due · "+data.not_checked+" not checked";
   $("source-health").innerHTML = data.sources.slice(0,9).map(row =>
     '<div class="source-row"><span class="source-name">'+esc(row.name)+'</span><span class="source-status"><i class="source-dot '+
     (row.status === "success" ? "success" : row.status === "no_items" ? "" : row.status === "failed" ? "failed" : row.status === "blocked" ? "blocked" : "")+
     '"></i>'+esc((row.status || "not_checked").replaceAll("_"," "))+'</span>'+
-    '<span class="source-time">'+(row.last_checked_at ? "Checked "+timeLabel(row.last_checked_at)+" WAT" : "Not checked yet")+'</span>'+
+    '<span class="source-time">'+esc(row.freshness || "not_checked")+' · '+(row.last_success_at ? "Last success "+dateLabel(row.last_success_at)+" "+timeLabel(row.last_success_at)+" WAT" : "No successful retrieval yet")+
+    ' · every '+Number(row.crawl_interval_minutes || 60)+' min</span>'+
     (row.error ? '<small class="source-error">'+esc(row.error)+'</small>' : '')+'</div>'
   ).join("");
 }
