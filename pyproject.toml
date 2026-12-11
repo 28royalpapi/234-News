@@ -19,12 +19,11 @@ dependencies = [
   "lxml>=5.3,<7",
   "APScheduler==3.11.3",
   "redis>=5.2,<7",
-  "crawl4ai==0.9.2",
-  "playwright==1.65.3",
   "python-multipart>=0.0.20,<1"
 ]
 
 [project.optional-dependencies]
+browser = ["crawl4ai==0.9.2", "playwright==1.65.3"]
 test = ["pytest>=8.3,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.9,<1"]
 
 [tool.setuptools.packages.find]
