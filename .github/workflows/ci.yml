@@ -11,6 +11,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Deno for cloud worker checks
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Validate autonomous worker source and core tests
+        run: |
+          deno check supabase/functions/newsroom-worker/worker_core.ts
+          deno test supabase/functions/newsroom-worker/worker_core_test.ts
+          deno check supabase/functions/newsroom-worker/index.ts
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -85,6 +94,7 @@ jobs:
               assert health.json()["database"] == "connected"
               assert health.json()["worker"]["enabled"] is False
               assert health.json()["worker"]["state"] == "disabled"
+              assert health.json()["autonomous_worker"]["state"] == "not_configured"
               assert client.get("/").status_code == 200
               programmes = client.get("/api/programmes").json()
               assert len(programmes) == 91
