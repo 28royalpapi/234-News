@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
+  boundedRetryDelayMs,
   buildResearchTimeline,
   buildVisualCue,
   canonicaliseUrl,
@@ -90,11 +91,28 @@ async function sha256(value: string): Promise<string> {
 }
 
 async function requestText(url: string, accept = "text/html,application/rss+xml,application/atom+xml,*/*"): Promise<Response> {
-  return await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, "Accept": accept },
-    redirect: "follow",
-    signal: AbortSignal.timeout(9000),
-  });
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT, "Accept": accept },
+        redirect: "follow",
+        signal: AbortSignal.timeout(9000),
+      });
+      if (attempt === 0 && [429, 502, 503, 504].includes(response.status)) {
+        const delay = boundedRetryDelayMs(response.headers.get("Retry-After"), attempt);
+        await new Promise(resolve => setTimeout(resolve, delay));
+        continue;
+      }
+      return response;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) {
+        await new Promise(resolve => setTimeout(resolve, boundedRetryDelayMs(null, attempt)));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError || "Source retrieval failed"));
 }
 
 async function robotsAllowed(target: string): Promise<boolean> {
