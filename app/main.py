@@ -1943,6 +1943,8 @@ def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session
         freshness = classify_freshness(
             row.published_at, row.freshness_window_minutes, row.reported_delay_minutes
         )
+        if row.freshness_classification != freshness["classification"]:
+            row.freshness_classification = freshness["classification"]
         output.append({
             "id": row.id,
             "metric_name": row.metric_name,
@@ -1956,6 +1958,7 @@ def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session
             "verification_timestamp": row.verified_at.isoformat() if row.verified_at else None,
             "freshness_window_minutes": row.freshness_window_minutes,
             "reported_delay_minutes": row.reported_delay_minutes,
+            "freshness_classification": row.freshness_classification,
             "freshness": freshness,
         })
     return output
@@ -1966,16 +1969,24 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
     source = db.query(Source).filter(Source.id == payload.source_id).first()
     if not source:
         raise HTTPException(404, "Source not found")
+    retrieved_at = datetime.now(timezone.utc)
+    freshness = classify_freshness(
+        payload.published_at, payload.freshness_window_minutes, payload.reported_delay_minutes,
+        now=retrieved_at,
+    )
     row = SourceObservation(
         **payload.model_dump(),
-        retrieved_at=datetime.now(timezone.utc),
+        retrieved_at=retrieved_at,
+        freshness_classification=freshness["classification"],
     )
     db.add(row)
     db.commit()
-    freshness = classify_freshness(
-        row.published_at, row.freshness_window_minutes, row.reported_delay_minutes
-    )
-    return {"id": row.id, "freshness": freshness, "is_live": False}
+    return {
+        "id": row.id,
+        "freshness_classification": row.freshness_classification,
+        "freshness": freshness,
+        "is_live": False,
+    }
 
 
 @app.post("/api/observations/{observation_id}/verify", dependencies=[Depends(require_operator)])
@@ -1984,8 +1995,17 @@ def verify_observation(observation_id: str, db: Session = Depends(get_db)):
     if not row:
         raise HTTPException(404, "Observation not found")
     row.verified_at = datetime.now(timezone.utc)
+    freshness = classify_freshness(
+        row.published_at, row.freshness_window_minutes, row.reported_delay_minutes,
+        now=row.verified_at,
+    )
+    row.freshness_classification = freshness["classification"]
     db.commit()
-    return {"verified": True, "verified_at": row.verified_at.isoformat()}
+    return {
+        "verified": True,
+        "verified_at": row.verified_at.isoformat(),
+        "freshness_classification": row.freshness_classification,
+    }
 
 
 
