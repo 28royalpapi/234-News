@@ -181,7 +181,10 @@ def _evidence_for_assignment(db: Session, assignment_id: str, limit: int = 6) ->
             "publisher": article.publisher or source.name or "Unknown publisher",
             "source_type": source.source_type,
             "source_authority": source.authority_level,
-            "is_registered_primary_source": source.authority_level == "primary",
+            "is_registered_primary_source": (
+                source.authority_level in {"primary", "regulator"}
+                or source.source_type in {"primary_institution", "regulator"}
+            ),
             "published_at": article.published_at.isoformat() if article.published_at else None,
             "updated_at": article.updated_at.isoformat() if article.updated_at else None,
             "retrieved_at": article.retrieved_at.isoformat(),
