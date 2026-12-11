@@ -182,6 +182,20 @@ class StoryCorrection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class EditorialDecision(Base):
+    __tablename__ = "editorial_decisions"
+    __table_args__ = (
+        Index("ix_editorial_decisions_story", "story_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    story_id: Mapped[str] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"))
+    decision: Mapped[str] = mapped_column(String(20))
+    editor_name: Mapped[str] = mapped_column(String(180))
+    reason: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ProgrammeOccurrence(Base):
     __tablename__ = "programme_occurrences"
     __table_args__ = (UniqueConstraint("slot_id", "start_at"),)
