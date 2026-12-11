@@ -107,6 +107,9 @@ class SourceObservation(Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     freshness_window_minutes: Mapped[int] = mapped_column(Integer, default=1440)
     reported_delay_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    freshness_classification: Mapped[str] = mapped_column(
+        String(40), default="timestamp_unknown"
+    )
 
 
 class Article(Base):
