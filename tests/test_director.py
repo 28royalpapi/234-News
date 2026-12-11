@@ -80,6 +80,8 @@ def test_breaking_news_override_reassigns_all_twelve_desks_at_high_priority():
         assert all(row.priority == "high" for row in rows)
         assert all("BREAKING NEWS OVERRIDE" in row.instructions for row in rows)
         assert all("Major national breaking development" in row.instructions for row in rows)
+        assert all(row.status == "assigned" for row in rows)
+        assert all(row.due_at <= datetime.now(timezone.utc) for row in rows)
     finally:
         db.close()
         engine.dispose()
