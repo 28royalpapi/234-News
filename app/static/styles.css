@@ -115,3 +115,5 @@
 .selected-archive{margin-top:12px}
 .archive-json{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border:1px solid var(--line,#e5e9ed);border-radius:8px;background:var(--surface-muted,#f6f8fa);font-size:10px}
 .media-type-label{display:grid;place-items:center;min-height:110px;border-radius:8px;background:var(--surface-muted,#f5f7f9);color:var(--muted,#74808c);font-size:11px;text-transform:uppercase}
+
+.source-dot.blocked{background:#9a6a2b}
