@@ -25,8 +25,9 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
 
     from app.db import Base
     from app.models import (
-        Article, Programme, ProgrammeOccurrence, ProgrammeSlot,
+        Article, Evidence, Programme, ProgrammeOccurrence, ProgrammeSlot,
         ResearchAssignment, ResearchDesk, ResearchFinding, RundownSegment, Source,
+        Story, VisualAsset,
     )
     from app.services.rundown import generate_draft_rundown
 
@@ -81,6 +82,33 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
         )
         db.add(article)
         db.flush()
+        story = Story(
+            headline=article.title, summary="Unverified test source lead.",
+            category=desk.slug, verification_status="unverified",
+            editorial_status="needs_review", requires_editorial_review=True,
+        )
+        db.add(story)
+        db.flush()
+        db.add(Evidence(
+            story_id=story.id, article_id=article.id,
+            claim_text=article.title,
+            evidence_excerpt=article.text,
+            source_url=article.original_url,
+            evidence_role="supporting",
+            independent_source_key=article.syndication_group,
+        ))
+        visual = VisualAsset(
+            story_id=story.id, media_type="image",
+            source_url="https://upload.wikimedia.org/example.jpg",
+            source_page_url="https://commons.wikimedia.org/wiki/File:Example.jpg",
+            creator="Test Creator", description="Illustrative test visual",
+            relevance="Context only", licence_status="cc_by_sa",
+            license_url="https://creativecommons.org/licenses/by-sa/4.0/",
+            attribution_requirements="Credit Test Creator",
+            reuse_approved=False, illustrative_only=True,
+        )
+        db.add(visual)
+        db.flush()
         finding = ResearchFinding(
             assignment_id=assignment.id, article_id=article.id,
             desk_slug=desk.slug, relevance_score=50,
@@ -100,6 +128,9 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
         assert rows[0].facts[0]["editorial_status"] == "unverified_candidate"
         assert rows[0].editorial_status == "needs_verification"
         assert rows[0].narration == ""
+        assert rows[0].visual_cues[0]["asset_id"] == visual.id
+        assert rows[0].visual_cues[0]["reuse_approved"] is False
+        assert rows[0].visual_cues[0]["production_action"] == "hold_pending_rights_and_editorial_review"
         assert rows[0].target_narration_words == 284
         assert rows[0].speaking_rate_wpm == 135
         assert rows[0].transition_instructions.startswith("Open on presenter")
