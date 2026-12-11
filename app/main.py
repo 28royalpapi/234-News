@@ -747,16 +747,33 @@ class EvidenceCreate(BaseModel):
 @app.get("/api/stories", dependencies=[Depends(require_operator)])
 def list_stories(db: Session = Depends(get_db)):
     rows = db.query(Story).order_by(Story.updated_at.desc()).limit(100).all()
-    return [{
-        "id": s.id, "headline": s.headline, "summary": s.summary, "category": s.category,
-        "verification_status": s.verification_status, "editorial_status": s.editorial_status,
-        "requires_editorial_review": s.requires_editorial_review,
-        "programme_id": s.programme_id,
-        "recommended_duration_minutes": s.recommended_duration_minutes,
-        "created_at": s.created_at.isoformat(),
-        "evidence_count": db.query(Evidence).filter(Evidence.story_id == s.id).count(),
-    } for s in rows]
-
+    output = []
+    for story in rows:
+        programme = db.query(Programme).filter(
+            Programme.id == story.programme_id
+        ).first() if story.programme_id else None
+        presenter_slot = db.query(ProgrammeSlot).filter(
+            ProgrammeSlot.programme_id == story.programme_id,
+            ProgrammeSlot.active.is_(True),
+        ).order_by(ProgrammeSlot.weekday, ProgrammeSlot.start_time).first() if story.programme_id else None
+        output.append({
+            "id": story.id,
+            "headline": story.headline,
+            "summary": story.summary,
+            "category": story.category,
+            "location": story.location,
+            "event_at": story.event_at.isoformat() if story.event_at else None,
+            "verification_status": story.verification_status,
+            "editorial_status": story.editorial_status,
+            "requires_editorial_review": story.requires_editorial_review,
+            "programme_id": story.programme_id,
+            "programme": programme.name if programme else None,
+            "recommended_presenter": presenter_slot.presenter if presenter_slot else None,
+            "recommended_duration_minutes": story.recommended_duration_minutes,
+            "created_at": story.created_at.isoformat(),
+            "evidence_count": db.query(Evidence).filter(Evidence.story_id == story.id).count(),
+        })
+    return output
 
 
 @app.post("/api/articles/{article_id}/dossier", dependencies=[Depends(require_operator)])
@@ -1188,6 +1205,19 @@ def get_dossier(story_id: str, db: Session = Depends(get_db)):
     if not story:
         raise HTTPException(404, "Story not found")
     evidence = db.query(Evidence).filter(Evidence.story_id == story_id).all()
+    article_ids = {row.article_id for row in evidence if row.article_id}
+    articles = db.query(Article).filter(Article.id.in_(article_ids)).all() if article_ids else []
+    article_map = {row.id: row for row in articles}
+    source_ids = {row.source_id for row in articles if row.source_id}
+    source_rows = db.query(Source).filter(Source.id.in_(source_ids)).all() if source_ids else []
+    source_map = {row.id: row for row in source_rows}
+    programme = db.query(Programme).filter(
+        Programme.id == story.programme_id
+    ).first() if story.programme_id else None
+    presenter_slot = db.query(ProgrammeSlot).filter(
+        ProgrammeSlot.programme_id == story.programme_id,
+        ProgrammeSlot.active.is_(True),
+    ).order_by(ProgrammeSlot.weekday, ProgrammeSlot.start_time).first() if story.programme_id else None
     corrections = db.query(StoryCorrection).filter(
         StoryCorrection.story_id == story_id
     ).order_by(StoryCorrection.created_at).all()
@@ -1196,23 +1226,46 @@ def get_dossier(story_id: str, db: Session = Depends(get_db)):
     ).order_by(EditorialDecision.created_at).all()
     return {
         "story": {
-            "id": story.id, "headline": story.headline, "summary": story.summary,
-            "category": story.category, "location": story.location,
+            "id": story.id,
+            "headline": story.headline,
+            "summary": story.summary,
+            "category": story.category,
+            "location": story.location,
+            "event_at": story.event_at.isoformat() if story.event_at else None,
             "verification_status": story.verification_status,
             "editorial_status": story.editorial_status,
             "requires_editorial_review": story.requires_editorial_review,
+            "programme_id": story.programme_id,
+            "recommended_programme": programme.name if programme else None,
+            "recommended_presenter": presenter_slot.presenter if presenter_slot else None,
+            "recommended_duration_minutes": story.recommended_duration_minutes,
         },
         "evidence": [{
-            "id": row.id, "claim_text": row.claim_text,
-            "evidence_excerpt": row.evidence_excerpt, "source_url": row.source_url,
+            "id": row.id,
+            "claim_text": row.claim_text,
+            "evidence_excerpt": row.evidence_excerpt,
+            "source_url": row.source_url,
             "evidence_role": row.evidence_role,
             "independent_source_key": row.independent_source_key,
             "article_id": row.article_id,
+            "publisher": article_map[row.article_id].publisher if row.article_id in article_map else None,
+            "author": article_map[row.article_id].author if row.article_id in article_map else None,
+            "published_at": article_map[row.article_id].published_at.isoformat() if row.article_id in article_map and article_map[row.article_id].published_at else None,
+            "updated_at": article_map[row.article_id].updated_at.isoformat() if row.article_id in article_map and article_map[row.article_id].updated_at else None,
+            "retrieved_at": article_map[row.article_id].retrieved_at.isoformat() if row.article_id in article_map else None,
+            "feed_summary_only": article_map[row.article_id].feed_summary if row.article_id in article_map else None,
+            "extraction_method": article_map[row.article_id].extraction_method if row.article_id in article_map else None,
+            "syndication_group": article_map[row.article_id].syndication_group if row.article_id in article_map else None,
+            "source_type": source_map[article_map[row.article_id].source_id].source_type if row.article_id in article_map and article_map[row.article_id].source_id in source_map else None,
+            "source_authority": source_map[article_map[row.article_id].source_id].authority_level if row.article_id in article_map and article_map[row.article_id].source_id in source_map else None,
         } for row in evidence],
         "correction_history": [{
-            "created_at": row.created_at.isoformat(), "previous_headline": row.previous_headline,
-            "revised_headline": row.revised_headline, "previous_summary": row.previous_summary,
-            "revised_summary": row.revised_summary, "reason": row.reason,
+            "created_at": row.created_at.isoformat(),
+            "previous_headline": row.previous_headline,
+            "revised_headline": row.revised_headline,
+            "previous_summary": row.previous_summary,
+            "revised_summary": row.revised_summary,
+            "reason": row.reason,
             "corrected_by": row.corrected_by,
         } for row in corrections],
         "editorial_decisions": [{
