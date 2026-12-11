@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   boundedRetryDelayMs,
   extractObservationCandidates,
+  observationFreshnessWindowMinutes,
   buildResearchTimeline,
   buildVisualCue,
   canonicaliseUrl,
@@ -352,20 +353,19 @@ async function storeStructuredObservations(
   const candidates = extractObservationCandidates(source.category || "", title, articleText);
   if (!candidates.length) return 0;
   const retrievedAt = new Date().toISOString();
-  const freshnessWindowMinutes = 1440;
-  const publicationDate = publishedAt ? new Date(publishedAt) : null;
-  let freshnessClassification = "timestamp_unknown";
-  if (publicationDate && !Number.isNaN(publicationDate.getTime())) {
-    const ageMinutes = (Date.parse(retrievedAt) - publicationDate.getTime()) / 60_000;
-    freshnessClassification = ageMinutes < -5
-      ? "future_timestamp_review"
-      : ageMinutes > freshnessWindowMinutes
-      ? "stale"
-      : "recent_as_of_source_timestamp";
-  }
-
   const rows = [];
   for (const candidate of candidates) {
+    const freshnessWindowMinutes = observationFreshnessWindowMinutes(candidate.metric_name);
+    const publicationDate = publishedAt ? new Date(publishedAt) : null;
+    let freshnessClassification = "timestamp_unknown";
+    if (publicationDate && !Number.isNaN(publicationDate.getTime())) {
+      const ageMinutes = (Date.parse(retrievedAt) - publicationDate.getTime()) / 60_000;
+      freshnessClassification = ageMinutes < -5
+        ? "future_timestamp_review"
+        : ageMinutes > freshnessWindowMinutes
+        ? "stale"
+        : "recent_as_of_source_timestamp";
+    }
     const id = await sha256([
       source.id,
       canonicaliseUrl(sourceUrl),
