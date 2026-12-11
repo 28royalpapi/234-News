@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   canonicaliseUrl,
+  commonsCandidateRelevanceScore,
   isLikelyArticleCandidate,
   mapCommonsLicence,
   parseFeedItems,
@@ -770,6 +771,10 @@ async function searchVisuals(occurrenceId: string, assignments: any[]): Promise<
           const licenseUrl = value("LicenseUrl");
           const copyright = value("Copyrighted");
           const licence = mapCommonsLicence(licenseName,licenseUrl,copyright);
+          const visualTitle = (page.title||"").replace(/^File:/,"");
+          const description = value("ImageDescription") || visualTitle;
+          const relevanceScore = commonsCandidateRelevanceScore(query,visualTitle,description);
+          if (relevanceScore < 1) continue;
           const originalUrl = info.url;
           const existing = await supabase.from("visual_assets").select("id").eq("source_url",originalUrl).maybeSingle();
           if (existing.data) continue;
@@ -783,8 +788,8 @@ async function searchVisuals(occurrenceId: string, assignments: any[]): Promise<
             creator:value("Artist") || value("Credit") || null,
             uploaded_at:validDate(info.timestamp),
             published_at:validDate(value("DateTimeOriginal") || value("DateTime")) ,
-            description:value("ImageDescription") || (page.title||"").replace(/^File:/,""),
-            relevance:`Contextual illustrative candidate for story: ${article.title}. Not verified as depicting the reported event.`,
+            description,
+            relevance:`Contextual illustrative candidate for story: ${article.title}. Matched ${relevanceScore} specific story terms. Not verified as depicting the reported event.`,
             licence_status:licence,
             attribution_requirements:value("AttributionRequired") || `Creator: ${value("Artist")||"not supplied"}; licence: ${licenseName||"unknown"}`,
             reuse_approved:false,
