@@ -59,10 +59,15 @@ def assign_occurrence_desks(db: Session, occurrence: ProgrammeOccurrence) -> int
         start = start.replace(tzinfo=timezone.utc)
     weekday = start.astimezone(NEWSROOM_TZ).weekday()
     theme = resolve_theme(weekday)
-    target_slugs = desk_slugs_for_programme(programme.slug, weekday, programme.theme_aware)
+    breaking_override = bool(occurrence.breaking_news_override)
+    target_slugs = (
+        list(THEME_DESKS[6])
+        if breaking_override
+        else desk_slugs_for_programme(programme.slug, weekday, programme.theme_aware)
+    )
     deadline = occurrence.start_at - timedelta(minutes=30)
     created = 0
-    for index, slug in enumerate(target_slugs):
+    for slug in target_slugs:
         desk = db.query(ResearchDesk).filter(
             ResearchDesk.slug == slug, ResearchDesk.active.is_(True)
         ).first()
@@ -72,18 +77,35 @@ def assign_occurrence_desks(db: Session, occurrence: ProgrammeOccurrence) -> int
             ResearchAssignment.occurrence_id == occurrence.id,
             ResearchAssignment.desk_slug == slug,
         ).first()
+        priority = "high" if (
+            breaking_override or programme.theme_aware or programme.slug in BROADCAST_WIDE
+        ) else "normal"
+        if breaking_override:
+            instructions = (
+                f"BREAKING NEWS OVERRIDE for {programme.name}: {occurrence.breaking_news_headline}. "
+                f"Reason: {occurrence.breaking_news_reason or 'Editorial override'}. "
+                "This development takes priority over the scheduled weekly theme. "
+                "Find source-backed facts, primary documents, independent reporting, contradictions "
+                "and context within this desk's remit. Do not assume the claim is confirmed."
+            )
+        else:
+            instructions = (
+                f"Prepare evidence-led research for {programme.name}. "
+                f"Editorial priority: {theme}. This theme is a priority, not a restriction; "
+                "surface any material breaking development outside the theme."
+            )
         if existing:
+            if breaking_override:
+                existing.priority = "high"
+                existing.instructions = instructions
+                if existing.status in {"blocked", "no_candidates"}:
+                    existing.status = "assigned"
             continue
-        priority = "high" if programme.theme_aware or programme.slug in BROADCAST_WIDE else "normal"
         db.add(ResearchAssignment(
             occurrence_id=occurrence.id,
             desk_slug=slug,
             priority=priority,
-            instructions=(
-                f"Prepare evidence-led research for {programme.name}. "
-                f"Editorial priority: {theme}. This theme is a priority, not a restriction; "
-                "surface any material breaking development outside the theme."
-            ),
+            instructions=instructions,
             due_at=deadline,
             status="assigned",
         ))
