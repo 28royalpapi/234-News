@@ -595,6 +595,9 @@ def occurrence_research_status(occurrence_id: str, db: Session = Depends(get_db)
     return {
         "occurrence_id": occurrence.id,
         "programme_status": occurrence.status,
+        "breaking_news_override": occurrence.breaking_news_override,
+        "breaking_news_headline": occurrence.breaking_news_headline,
+        "breaking_news_reason": occurrence.breaking_news_reason,
         "research_status": research_status,
         "scheduled_start": occurrence.start_at.isoformat(),
         "scheduled_end": occurrence.end_at.isoformat(),
@@ -1502,6 +1505,11 @@ def archive_programme_occurrence(
             "timezone": occurrence.timezone_name,
             "start_at": occurrence.start_at.isoformat(),
             "end_at": occurrence.end_at.isoformat(),
+            "breaking_news_override": occurrence.breaking_news_override,
+            "breaking_news_headline": occurrence.breaking_news_headline,
+            "breaking_news_reason": occurrence.breaking_news_reason,
+            "breaking_news_by": occurrence.breaking_news_by,
+            "breaking_news_at": occurrence.breaking_news_at.isoformat() if occurrence.breaking_news_at else None,
         },
         "schedule": {
             "weekday": slot.weekday if slot else None,
