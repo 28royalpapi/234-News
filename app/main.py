@@ -981,6 +981,7 @@ def list_rundowns(
             "status": rundown.status,
             "generated_at": rundown.generated_at.isoformat(),
             "segments": [{
+                "id": segment.id,
                 "position": segment.position,
                 "title": segment.title,
                 "duration_minutes": segment.duration_minutes,
@@ -995,6 +996,37 @@ def list_rundowns(
             } for segment in segments],
         })
     return output
+
+
+class RundownSegmentUpdate(BaseModel):
+    narration: str = Field(max_length=16000)
+    transition_instructions: str = Field(default="", max_length=4000)
+
+
+@app.patch("/api/rundown-segments/{segment_id}", dependencies=[Depends(require_operator)])
+def update_rundown_segment(
+    segment_id: str,
+    payload: RundownSegmentUpdate,
+    db: Session = Depends(get_db),
+):
+    segment = db.query(RundownSegment).filter(
+        RundownSegment.id == segment_id
+    ).first()
+    if not segment:
+        raise HTTPException(404, "Rundown segment not found")
+    segment.narration = payload.narration.strip()
+    segment.transition_instructions = payload.transition_instructions.strip()
+    segment.editorial_status = "script_needs_editorial_review"
+    db.commit()
+    return {
+        "updated": True,
+        "segment_id": segment.id,
+        "editorial_status": segment.editorial_status,
+        "narration_words": len(segment.narration.split()),
+        "target_narration_words": segment.target_narration_words,
+        "duration_minutes": segment.duration_minutes,
+        "broadcast_ready": False,
+    }
 
 
 @app.post("/api/rundowns/{occurrence_id}/generate", dependencies=[Depends(require_operator)])
