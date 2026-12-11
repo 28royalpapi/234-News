@@ -54,11 +54,16 @@ jobs:
           assert "/api/stories/{story_id}/editorial-decision" in paths
           assert "/api/occurrences/{occurrence_id}/archive" in paths
           assert "/api/archives" in paths
+          assert "/api/archives/{archive_id}" in paths
+          assert "/api/rundowns" in paths
+          assert "/api/visual-assets" in paths
 
           with TestClient(app) as client:
               health = client.get("/api/health")
               assert health.status_code == 200, health.text
               assert health.json()["database"] == "connected"
+              assert health.json()["worker"]["enabled"] is False
+              assert health.json()["worker"]["state"] == "disabled"
               assert client.get("/").status_code == 200
               programmes = client.get("/api/programmes").json()
               assert len(programmes) == 91
