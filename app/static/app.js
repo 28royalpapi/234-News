@@ -318,6 +318,12 @@ function renderResearchPipeline(rows) {
     return '<article class="pipeline-item">'+
       '<div class="pipeline-main"><strong>'+esc(row.programme)+'</strong><span>'+esc(when)+'</span>'+
       '<small>'+esc(status)+'</small></div>'+
+      (row.breaking_news_override ? '<span class="status-pill status-warn">BREAKING PRIORITY</span><strong>'+esc(row.breaking_news_headline || "Breaking news")+'</strong>' : '')+
+      '<details class="breaking-override-form"><summary>Override weekly theme with breaking news</summary>'+
+      '<label>Breaking headline<input class="breaking-headline" type="text" maxlength="1000" placeholder="What has happened?"></label>'+
+      '<label>Why this takes priority<textarea class="breaking-reason" rows="2" maxlength="4000" placeholder="Explain public-interest urgency and current evidence."></textarea></label>'+
+      '<label>Editor name<input class="breaking-editor" type="text" maxlength="180" placeholder="Editor name"></label>'+
+      '<button class="button button-secondary activate-breaking" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Assign all 12 desks</button></details>'+
       '<div class="pipeline-meta"><span>'+Number(row.assignments_ready)+'/'+Number(row.assignments_total)+' desk assignments ready</span>'+
       '<span>'+Number(row.findings)+' findings · '+Number(row.briefs)+' briefs</span>'+
       '<span>'+esc(due)+'</span></div>'+
@@ -684,6 +690,32 @@ document.addEventListener("click", async (event) => {
     showToast("Unable to save slot: "+error.message);
   } finally {
     button.disabled = false;
+  }
+});
+
+
+document.addEventListener("click", async (event) => {
+  const breakingButton = event.target.closest(".activate-breaking");
+  if (!breakingButton) return;
+  const card = breakingButton.closest(".pipeline-item");
+  const headline = card?.querySelector(".breaking-headline")?.value.trim();
+  const reason = card?.querySelector(".breaking-reason")?.value.trim();
+  const editorName = card?.querySelector(".breaking-editor")?.value.trim();
+  if (!headline || headline.length < 8 || !reason || reason.length < 8 || !editorName || editorName.length < 2) {
+    showToast("Enter a breaking headline, reason and editor name.");
+    return;
+  }
+  breakingButton.disabled = true;
+  try {
+    const result = await api("/api/occurrences/"+encodeURIComponent(breakingButton.dataset.occurrenceId)+"/breaking-news",{
+      method:"POST",
+      body:JSON.stringify({headline,reason,editor_name:editorName})
+    });
+    showToast("Breaking override activated. "+Number(result.high_priority_desks)+" specialist desks have high-priority assignments.");
+    await refresh();
+  } catch(error) {
+    showToast("Breaking override was not activated: "+error.message);
+    breakingButton.disabled = false;
   }
 });
 
