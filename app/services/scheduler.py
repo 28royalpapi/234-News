@@ -151,6 +151,15 @@ async def _run_task(db, task: ResearchTask) -> None:
         await run_ingestion(db, limit_sources=4)
         process_occurrence_assignments(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
+    elif task.stage == "BREAKING_NEWS_OVERRIDE":
+        if occurrence.start_at <= datetime.now(timezone.utc) <= occurrence.end_at:
+            occurrence.status = "monitoring"
+        await run_ingestion(db, limit_sources=12, force=True)
+        process_occurrence_assignments(db, occurrence.id)
+        await research_occurrence_visuals(db, occurrence.id)
+        await generate_occurrence_briefs(db, occurrence.id)
+        generate_draft_rundown(db, occurrence)
+        await generate_rundown_narration(db, occurrence.id)
     elif task.stage == "AFTER_BROADCAST":
         # A scheduled end is not proof that a programme actually aired.
         occurrence.status = "awaiting_archive_confirmation"
