@@ -174,6 +174,66 @@ async def health(db: Session = Depends(get_db)):
             worker["state"] = "unavailable"
         finally:
             await redis.aclose()
+    autonomous_worker = {
+        "enabled": False,
+        "scheduled": False,
+        "state": "not_configured",
+        "last_run_id": None,
+        "last_run_status": None,
+        "last_run_at": None,
+        "last_run_age_seconds": None,
+        "tasks_claimed": 0,
+        "tasks_completed": 0,
+        "tasks_failed": 0,
+        "articles_saved": 0,
+        "findings_created": 0,
+        "briefs_written": 0,
+    }
+    try:
+        cron_row = db.execute(text(
+            "select exists (select 1 from cron.job where jobname = "
+            "'234-newsroom-autonomous-worker' and active) as scheduled"
+        )).mappings().first()
+        autonomous_worker["scheduled"] = bool(cron_row["scheduled"]) if cron_row else False
+        latest_run = db.execute(text(
+            "select id, started_at, completed_at, status, tasks_claimed, "
+            "tasks_completed, tasks_failed, articles_saved, findings_created, briefs_written "
+            "from public.newsroom_worker_runs order by started_at desc limit 1"
+        )).mappings().first()
+        if latest_run:
+            autonomous_worker["enabled"] = autonomous_worker["scheduled"]
+            autonomous_worker["last_run_id"] = str(latest_run["id"])
+            autonomous_worker["last_run_status"] = latest_run["status"]
+            autonomous_worker["last_run_at"] = (
+                latest_run["completed_at"] or latest_run["started_at"]
+            ).isoformat()
+            last_activity = latest_run["completed_at"] or latest_run["started_at"]
+            if last_activity.tzinfo is None:
+                last_activity = last_activity.replace(tzinfo=timezone.utc)
+            age = max(0, int((datetime.now(timezone.utc) - last_activity).total_seconds()))
+            autonomous_worker["last_run_age_seconds"] = age
+            for key in (
+                "tasks_claimed", "tasks_completed", "tasks_failed",
+                "articles_saved", "findings_created", "briefs_written",
+            ):
+                autonomous_worker[key] = int(latest_run[key] or 0)
+            if latest_run["completed_at"] is None:
+                autonomous_worker["state"] = "running" if age <= 120 else "stale"
+            elif latest_run["status"] == "healthy" and autonomous_worker["scheduled"] and age <= 180:
+                autonomous_worker["state"] = "healthy"
+            elif latest_run["status"] == "failed":
+                autonomous_worker["state"] = "failed"
+            elif latest_run["status"] == "completed_with_errors":
+                autonomous_worker["state"] = "degraded"
+            else:
+                autonomous_worker["state"] = "stale"
+        elif autonomous_worker["scheduled"]:
+            autonomous_worker["enabled"] = True
+            autonomous_worker["state"] = "waiting_for_first_run"
+    except Exception:
+        # Local test/dev databases may not have the cloud worker migration installed.
+        autonomous_worker["state"] = "not_configured"
+
     return {
         "status": "ok",
         "database": "connected",
@@ -181,6 +241,7 @@ async def health(db: Session = Depends(get_db)):
         "local_time": datetime.now(NEWSROOM_TZ).isoformat(),
         "scheduler_enabled": ENABLE_SCHEDULER,
         "worker": worker,
+        "autonomous_worker": autonomous_worker,
     }
 
 
