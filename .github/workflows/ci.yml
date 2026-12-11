@@ -105,9 +105,31 @@ jobs:
                   "feed_url": source["feed_url"],
               })
               assert source_update.status_code == 200
-              assert len(client.get("/api/occurrences?days=8").json()) > 80
-              assert len(client.get("/api/tasks?limit=500").json()) > 400
-              assert len(client.get("/api/assignments?limit=500").json()) > 300
+              occurrence_rows = client.get("/api/occurrences?days=8").json()
+              task_rows = client.get("/api/tasks?limit=500").json()
+              assignment_rows = client.get("/api/assignments?limit=500").json()
+              from app.db import SessionLocal
+              from app.models import ProgrammeOccurrence, ResearchTask, ResearchAssignment
+              count_db = SessionLocal()
+              try:
+                  db_task_count = count_db.query(ResearchTask).count()
+                  db_occurrence_count = count_db.query(ProgrammeOccurrence).count()
+                  db_assignment_count = count_db.query(ResearchAssignment).count()
+              finally:
+                  count_db.close()
+              print({
+                  "api_occurrences": len(occurrence_rows),
+                  "db_occurrences": db_occurrence_count,
+                  "api_tasks": len(task_rows),
+                  "db_tasks": db_task_count,
+                  "api_assignments": len(assignment_rows),
+                  "db_assignments": db_assignment_count,
+              })
+              assert len(occurrence_rows) > 80
+              assert db_task_count > 400, f"Expected >400 scheduled research tasks, got {db_task_count}"
+              assert len(task_rows) == min(db_task_count, 500)
+              assert db_assignment_count > 300, f"Expected >300 desk assignments, got {db_assignment_count}"
+              assert len(assignment_rows) == min(db_assignment_count, 500)
               pipeline = client.get("/api/research-pipeline?limit=16")
               assert pipeline.status_code == 200
               assert len(pipeline.json()) > 0
