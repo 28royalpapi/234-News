@@ -1,5 +1,5 @@
 import {
-  canonicaliseUrl, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
+  canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   scoreForDesk, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
@@ -61,4 +61,20 @@ Deno.test("homepage discovery rejects institutional navigation but accepts artic
   if (!isLikelyArticleCandidate("2027 Elections: Coalition to Unveil Candidate", "https://www.tvcnews.tv/2027-elections-coalition-to-unveil-candidate/", "https://www.tvcnews.tv/")) {
     throw new Error("Actual publisher story should remain eligible");
   }
+});
+
+
+Deno.test("Commons candidates must share a specific story entity or topic", () => {
+  const unrelated = commonsCandidateRelevanceScore(
+    "Iran schools universities closed energy shortage",
+    "State of the Union Address January 2010 Barack Obama",
+    "US President Barack Obama delivered an address to Congress.",
+  );
+  if (unrelated !== 0) throw new Error(`Unrelated visual candidate scored ${unrelated}`);
+  const relevant = commonsCandidateRelevanceScore(
+    "Dangote Refinery operations and Lagos downstream market",
+    "Palm trees beside Dangote Refinery at Leki Village",
+    "Palm trees beside Dangote Refinery at Leki Village Lagos Nigeria.",
+  );
+  if (relevant < 2) throw new Error(`Relevant refinery image scored only ${relevant}`);
 });
