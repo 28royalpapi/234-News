@@ -202,11 +202,11 @@ jobs:
                   if row["occurrence_id"] == breaking_occurrence["id"]
               ]
               assert len(expanded_breaking_desks) == 12
-              breaking_tasks = [
-                  row for row in client.get("/api/tasks?limit=500").json()
-                  if row["occurrence_id"] == breaking_occurrence["id"]
-                  and row["stage"] == "BREAKING_NEWS_OVERRIDE"
-              ]
+              breaking_tasks = client.get(
+                  "/api/tasks?limit=10"
+                  f"&occurrence_id={breaking_occurrence['id']}"
+                  "&stage=BREAKING_NEWS_OVERRIDE"
+              ).json()
               assert len(breaking_tasks) == 1
               assert breaking_tasks[0]["status"] == "queued"
               from app.db import SessionLocal
