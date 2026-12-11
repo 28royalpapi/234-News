@@ -129,12 +129,14 @@ async def _run_task(db, task: ResearchTask) -> None:
         process_occurrence_assignments(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
     elif task.stage == "T_MINUS_2H":
+        await run_ingestion(db, limit_sources=6, force=True)
         process_occurrence_assignments(db, occurrence.id)
         await research_occurrence_visuals(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
         generate_draft_rundown(db, occurrence)
         await generate_rundown_narration(db, occurrence.id)
     elif task.stage == "T_MINUS_30M":
+        await run_ingestion(db, limit_sources=6, force=True)
         process_occurrence_assignments(db, occurrence.id)
         await research_occurrence_visuals(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
@@ -143,12 +145,12 @@ async def _run_task(db, task: ResearchTask) -> None:
         occurrence.status = "ready_for_editorial_review"
     elif task.stage == "ON_AIR":
         occurrence.status = "monitoring"
-        await run_ingestion(db, limit_sources=4)
+        await run_ingestion(db, limit_sources=6, force=True)
         process_occurrence_assignments(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
     elif task.stage.startswith("ON_AIR_UPDATE_"):
         occurrence.status = "monitoring"
-        await run_ingestion(db, limit_sources=4)
+        await run_ingestion(db, limit_sources=6, force=True)
         process_occurrence_assignments(db, occurrence.id)
         await generate_occurrence_briefs(db, occurrence.id)
     elif task.stage == "BREAKING_NEWS_OVERRIDE":
