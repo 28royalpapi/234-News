@@ -190,8 +190,10 @@ function renderRundowns(rows) {
       return '<details class="rundown-segment">'+
         '<summary><strong>'+Number(segment.position)+'. '+esc(segment.title)+'</strong><span>'+Number(segment.duration_minutes)+' min · '+esc((segment.editorial_status || "").replaceAll("_"," "))+'</span></summary>'+
         '<div class="rundown-segment-body">'+
-        (segment.narration ? '<p>'+esc(segment.narration)+'</p>' : '<p class="article-meta">Narration not generated. This segment is not a broadcast-ready script.</p>')+
-        '<div class="article-meta">Target narration: '+Number(segment.target_narration_words || 0)+' words at '+Number(segment.speaking_rate_wpm || 0)+' words/min</div>'+
+        '<label>Presenter narration<textarea class="segment-narration" rows="5" maxlength="16000">'+esc(segment.narration || "")+'</textarea></label>'+
+        '<label>Transition / production instructions<textarea class="segment-transition" rows="2" maxlength="4000">'+esc(segment.transition_instructions || "")+'</textarea></label>'+
+        '<button class="button button-secondary save-rundown-segment" type="button" data-segment-id="'+esc(segment.id)+'">Save segment draft</button>'+
+        '<div class="article-meta">Target narration: '+Number(segment.target_narration_words || 0)+' words at '+Number(segment.speaking_rate_wpm || 0)+' words/min · manual edits remain editorial drafts</div>'+
         (facts || '<div class="article-meta">No source-linked facts assigned.</div>')+
         (visuals || '<div class="article-meta">No visual cue records attached.</div>')+
         (segment.transition_instructions ? '<div class="article-meta">Transition: '+esc(segment.transition_instructions)+'</div>' : '')+
@@ -350,33 +352,62 @@ function renderSelectedDossier(dossier) {
   const story = dossier.story;
   const evidence = (dossier.evidence || []).map(item => {
     const url = /^https?:\/\//i.test(item.source_url || "") ? item.source_url : "#";
+    const metadata = [
+      item.publisher || "Unknown publisher",
+      item.author ? "By "+item.author : "",
+      item.source_authority || "",
+      item.published_at ? "Published "+dateLabel(item.published_at) : "Publication date not supplied",
+      item.updated_at ? "Updated "+dateLabel(item.updated_at) : "",
+      item.retrieved_at ? "Retrieved "+dateLabel(item.retrieved_at)+" "+timeLabel(item.retrieved_at)+" WAT" : "",
+      item.feed_summary_only ? "Feed summary only" : (item.extraction_method || "retrieved article text")
+    ].filter(Boolean).map(esc).join(" · ");
     return '<article class="evidence-item"><strong>'+esc(item.claim_text)+'</strong>'+
       '<p>'+esc(item.evidence_excerpt)+'</p>'+
+      '<div class="article-meta">'+metadata+'</div>'+
       '<div class="article-meta">'+esc(item.evidence_role)+' · independent group '+esc(item.independent_source_key || "not recorded")+'</div>'+
       '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a></article>';
   }).join("");
   const corrections = (dossier.correction_history || []).map(item =>
-    '<div class="article-meta">Correction: '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
+    '<div class="article-meta">Correction: '+esc(item.previous_headline)+' → '+esc(item.revised_headline)+' · '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
   ).join("");
   const decisions = (dossier.editorial_decisions || []).map(item =>
     '<div class="article-meta">'+esc(item.decision.toUpperCase())+' by '+esc(item.editor_name)+' · '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
   ).join("");
+  const verificationOptions = [
+    ["unverified","Unverified"],
+    ["developing","Developing"],
+    ["corroborated","Corroborated — requires two independent full articles"],
+    ["confirmed_by_primary_evidence","Confirmed by primary evidence"],
+    ["disputed","Disputed"]
+  ].map(([value,label]) => '<option value="'+value+'" '+(story.verification_status===value?"selected":"")+'>'+label+'</option>').join("");
   const approvalEligible = ["corroborated","confirmed_by_primary_evidence"].includes(story.verification_status);
   $("selected-dossier").innerHTML =
     '<div class="selected-dossier-card" data-story-id="'+esc(story.id)+'"><div class="eyebrow">DOSSIER DETAIL</div>'+
     '<h3>'+esc(story.headline)+'</h3><p>'+esc(story.summary)+'</p>'+
     '<div class="article-meta">'+esc(story.category)+' · '+esc(story.verification_status.replaceAll("_"," "))+' · '+esc(story.editorial_status.replaceAll("_"," "))+'</div>'+
+    '<div class="article-meta">Recommended programme: '+esc(story.recommended_programme || "Not assigned")+' · presenter: '+esc(story.recommended_presenter || "Not assigned")+' · duration: '+(story.recommended_duration_minutes ? Number(story.recommended_duration_minutes)+" min" : "not set")+' · event date: '+esc(story.event_at ? dateLabel(story.event_at) : "not known")+'</div>'+
     '<h4>Evidence and original sources</h4>'+(evidence || '<div class="empty-state">No evidence records attached.</div>')+
+    '<h4>Update verification status</h4>'+
+    '<label>Verification status<select class="story-verification-select">'+verificationOptions+'</select></label>'+
+    '<button class="button button-secondary update-story-verification" type="button">Save verification status</button>'+
+    '<div class="article-meta">Corroboration requires at least two independent full-article source groups. Primary confirmation requires full-article evidence from a registered primary source. Feed summaries and syndicated copies do not count.</div>'+
+    '<h4>Correction history</h4>'+(corrections || '<div class="article-meta">No corrections recorded.</div>')+
+    '<details class="correction-editor"><summary>Record a correction (preserves the previous version)</summary>'+
+      '<label>Revised headline<input class="correction-headline" type="text" maxlength="1000" value="'+esc(story.headline)+'"></label>'+
+      '<label>Revised summary<textarea class="correction-summary" rows="3">'+esc(story.summary || "")+'</textarea></label>'+
+      '<label>Reason for correction<textarea class="correction-reason" rows="2" maxlength="4000" placeholder="Explain what was wrong and what changed."></textarea></label>'+
+      '<label>Editor name<input class="correction-editor-name" type="text" maxlength="180" placeholder="Editor name"></label>'+
+      '<button class="button button-secondary record-story-correction" type="button">Save correction history</button>'+
+    '</details>'+
     '<h4>Editorial decision history</h4>'+(decisions || '<div class="article-meta">No editorial decision recorded.</div>')+
     '<h4>Record editorial decision</h4>'+
-    '<label>Editor name<input id="editor-decision-name" type="text" maxlength="180" autocomplete="name" placeholder="Editor name"></label>'+
-    '<label>Reason<textarea id="editor-decision-reason" rows="3" maxlength="4000" placeholder="Explain the editorial decision and any caveats."></textarea></label>'+
+    '<label>Editor name<input class="editor-decision-name" type="text" maxlength="180" autocomplete="name" placeholder="Editor name"></label>'+
+    '<label>Reason<textarea class="editor-decision-reason" rows="3" maxlength="4000" placeholder="Explain the editorial decision and any caveats."></textarea></label>'+
     '<div class="decision-actions">'+
       '<button class="button button-primary record-editorial-decision" data-decision="approve" type="button" '+(approvalEligible ? "" : "disabled")+' title="'+(approvalEligible ? "Approve this verified dossier" : "Verify the story with independent or primary-source evidence before approval")+'">Approve for editorial use</button>'+
       '<button class="button button-secondary record-editorial-decision" data-decision="hold" type="button">Place on hold</button>'+
       '<button class="button button-secondary record-editorial-decision" data-decision="reject" type="button">Reject</button>'+
-    '</div>'+
-    '<h4>Correction history</h4>'+(corrections || '<div class="article-meta">No corrections recorded.</div>')+'</div>';
+    '</div></div>';
 }
 function renderBriefs(rows) {
   if (!rows.length) {
@@ -793,14 +824,84 @@ document.addEventListener("click", async (event) => {
 
 
 document.addEventListener("click", async (event) => {
+  const verifyButton = event.target.closest(".update-story-verification");
+  const correctionButton = event.target.closest(".record-story-correction");
+  const segmentButton = event.target.closest(".save-rundown-segment");
   const decisionButton = event.target.closest(".record-editorial-decision");
   const createButton = event.target.closest(".create-dossier");
   const openButton = event.target.closest(".open-dossier");
+
+  if (verifyButton) {
+    const container = verifyButton.closest(".selected-dossier-card");
+    const storyId = container?.dataset.storyId;
+    const status = container?.querySelector(".story-verification-select")?.value;
+    verifyButton.disabled = true;
+    try {
+      await api("/api/stories/"+encodeURIComponent(storyId)+"/verify",{
+        method:"POST",body:JSON.stringify({status})
+      });
+      showToast("Verification status updated after the evidence checks passed.");
+      renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(storyId)));
+      await refresh();
+    } catch(error) {
+      showToast("Verification status was not changed: "+error.message);
+      verifyButton.disabled = false;
+    }
+    return;
+  }
+
+  if (correctionButton) {
+    const container = correctionButton.closest(".selected-dossier-card");
+    const storyId = container?.dataset.storyId;
+    const revisedHeadline = container?.querySelector(".correction-headline")?.value.trim();
+    const revisedSummary = container?.querySelector(".correction-summary")?.value.trim();
+    const reason = container?.querySelector(".correction-reason")?.value.trim();
+    const correctedBy = container?.querySelector(".correction-editor-name")?.value.trim();
+    if (!revisedHeadline || revisedHeadline.length < 8 || !reason || reason.length < 8 || !correctedBy || correctedBy.length < 2) {
+      showToast("Enter a revised headline, correction reason and editor name.");
+      return;
+    }
+    correctionButton.disabled = true;
+    try {
+      await api("/api/stories/"+encodeURIComponent(storyId)+"/corrections",{
+        method:"POST",
+        body:JSON.stringify({revised_headline:revisedHeadline,revised_summary:revisedSummary,reason,corrected_by:correctedBy})
+      });
+      showToast("Correction saved. The previous headline and summary remain in the correction history.");
+      renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(storyId)));
+      await refresh();
+    } catch(error) {
+      showToast("Correction was not saved: "+error.message);
+      correctionButton.disabled = false;
+    }
+    return;
+  }
+
+  if (segmentButton) {
+    const container = segmentButton.closest(".rundown-segment-body");
+    const segmentId = segmentButton.dataset.segmentId;
+    const narration = container?.querySelector(".segment-narration")?.value || "";
+    const transitionInstructions = container?.querySelector(".segment-transition")?.value || "";
+    segmentButton.disabled = true;
+    try {
+      await api("/api/rundown-segments/"+encodeURIComponent(segmentId),{
+        method:"PATCH",
+        body:JSON.stringify({narration,transition_instructions:transitionInstructions})
+      });
+      showToast("Segment draft saved. It still requires editorial review.");
+      await refresh();
+    } catch(error) {
+      showToast("Segment draft was not saved: "+error.message);
+      segmentButton.disabled = false;
+    }
+    return;
+  }
+
   if (decisionButton) {
     const container = decisionButton.closest(".selected-dossier-card");
     const storyId = container?.dataset.storyId;
-    const editorName = container?.querySelector("#editor-decision-name")?.value.trim();
-    const reason = container?.querySelector("#editor-decision-reason")?.value.trim();
+    const editorName = container?.querySelector(".editor-decision-name")?.value.trim();
+    const reason = container?.querySelector(".editor-decision-reason")?.value.trim();
     if (!editorName || editorName.length < 2 || !reason || reason.length < 8) {
       showToast("Enter the editor name and a reason of at least eight characters.");
       return;
