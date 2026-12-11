@@ -118,11 +118,11 @@ def test_scheduler_prepares_the_next_programme_independently_while_first_is_on_a
     db = Session()
     try:
         programme = Programme(
-            slug="parallel-test", name="Parallel Test",
+            slug="nigeria-morning-brief", name="Nigeria Morning Brief",
             default_duration_minutes=30, theme_aware=False,
         )
         desk = ResearchDesk(
-            slug="general-test", name="General Desk", remit="General news",
+            slug="nigerian-politics", name="Nigeria Politics Desk", remit="Nigeria news",
             keywords=["Nigeria"], scope=["Nigeria"], active=True,
         )
         db.add_all([programme, desk])
