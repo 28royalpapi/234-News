@@ -27,7 +27,10 @@ def has_primary_source_evidence(
         if article is None or article.feed_summary:
             continue
         source = sources_by_id.get(article.source_id)
-        if source is not None and source.authority_level == "primary":
+        if source is not None and (
+            source.authority_level in {"primary", "regulator"}
+            or getattr(source, "source_type", None) in {"primary_institution", "regulator"}
+        ):
             return True
     return False
 
