@@ -353,7 +353,7 @@ export function extractObservationCandidates(
     {
       metric: "ngx_market_capitalisation",
       categories: ["markets", "finance"],
-      pattern: /\\bmarket (?:capitalisation|capitalization)\\b[^.!?]{0,100}?(?:₦|NGN|N)\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?)\\s*(trillion|trn|billion|bn|million|mn)\\b/i,
+      pattern: /\bmarket (?:capitalisation|capitalization)\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(trillion|trn|billion|bn|million|mn)\b/i,
       unit: (raw) => raw.toLowerCase().startsWith("tr") ? "NGN trillion"
         : raw.toLowerCase().startsWith("b") ? "NGN billion" : "NGN million",
     },
