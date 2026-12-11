@@ -278,3 +278,112 @@ export function boundedRetryDelayMs(retryAfter: string | null, attempt: number):
   }
   return attempt === 0 ? 1000 : 2000;
 }
+
+
+export type ObservationCandidate = {
+  metric_name: string;
+  value_text: string;
+  unit: string;
+  reference_period: string | null;
+};
+
+/**
+ * Extract only explicitly labelled numeric metrics from complete article text.
+ * This is a candidate observation, not independent verification or a live quote.
+ */
+export function extractObservationCandidates(
+  category: string,
+  title: string,
+  body: string,
+): ObservationCandidate[] {
+  const categoryKey = (category || "").toLowerCase();
+  const fullText = [title || "", body || ""].join(". ").replace(/\s+/g, " ").trim();
+  if (fullText.length < 250) return [];
+
+  const specs: Array<{ metric: string; categories: string[]; pattern: RegExp; unit: (raw: string) => string }> = [
+    {
+      metric: "headline_inflation",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bheadline inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      unit: () => "%",
+    },
+    {
+      metric: "food_inflation",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bfood inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      unit: () => "%",
+    },
+    {
+      metric: "core_inflation",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bcore inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      unit: () => "%",
+    },
+    {
+      metric: "inflation_rate",
+      categories: ["economy", "finance", "business"],
+      pattern: /\binflation rate\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      unit: () => "%",
+    },
+    {
+      metric: "monetary_policy_rate",
+      categories: ["finance", "economy"],
+      pattern: /(?:\bmonetary policy rate\b|\bMPR\b)[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      unit: () => "%",
+    },
+    {
+      metric: "gdp_growth",
+      categories: ["economy", "finance", "business"],
+      pattern: /\b(?:real\s+)?GDP growth(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      unit: () => "%",
+    },
+    {
+      metric: "crude_oil_production",
+      categories: ["energy"],
+      pattern: /\b(?:crude oil production|oil production|daily crude oil output|crude output)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(million barrels per day|mbpd|barrels per day|bpd)\b/i,
+      unit: (raw) => /^(?:mbpd|million barrels per day)$/i.test(raw.trim())
+        ? "million barrels per day" : "barrels per day",
+    },
+    {
+      metric: "electricity_generation",
+      categories: ["electricity"],
+      pattern: /\b(?:grid generation|power generation|electricity generation|available generation capacity)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(MW|megawatts)\b/i,
+      unit: () => "MW",
+    },
+    {
+      metric: "ngx_all_share_index",
+      categories: ["markets", "finance"],
+      pattern: /\b(?:NGX All[- ]Share Index|All[- ]Share Index|ASI)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(index points|points|pts)\b/i,
+      unit: () => "index points",
+    },
+  ];
+
+  const sentences = fullText.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const results: ObservationCandidate[] = [];
+  const seen = new Set<string>();
+  const periodPattern = /\b(?:Q[1-4]\s*20\d{2}|20\d{2}\s*Q[1-4]|(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+20\d{2})\b/i;
+
+  for (const sentence of sentences) {
+    const matched: ObservationCandidate[] = [];
+    for (const spec of specs) {
+      if (!spec.categories.includes(categoryKey)) continue;
+      const match = sentence.match(spec.pattern);
+      if (!match?.[1] || !match?.[2]) continue;
+      if (spec.metric === "inflation_rate" &&
+          /\b(?:headline|food|core)\s+inflation\b/i.test(sentence)) continue;
+      matched.push({
+        metric_name: spec.metric,
+        value_text: match[1],
+        unit: spec.unit(match[2]),
+        reference_period: sentence.match(periodPattern)?.[0] || null,
+      });
+    }
+    for (const item of matched) {
+      const key = [item.metric_name, item.value_text, item.unit, item.reference_period || ""].join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push(item);
+    }
+  }
+  return results.slice(0, 20);
+}
