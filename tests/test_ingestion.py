@@ -58,7 +58,7 @@ async def test_scheduled_ingestion_respects_source_crawl_intervals(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_failed_publisher_is_recorded_and_other_sources_continue(monkeypatch):
-    from app.models import Article, CrawlEvent
+    from app.models import Article, CrawlEvent, Evidence, Story
     from app.services.crawler import CrawledArticle
 
     engine = create_engine("sqlite:///:memory:")
@@ -111,6 +111,24 @@ async def test_failed_publisher_is_recorded_and_other_sources_continue(monkeypat
         assert "simulated temporary publisher outage" in unavailable.last_error
         assert available.last_status == "success"
         assert db.query(Article).count() == 1
+        assert db.query(Story).count() == 1
+        assert db.query(Evidence).count() == 1
+        story = db.query(Story).one()
+        evidence = db.query(Evidence).one()
+        assert story.verification_status == "unverified"
+        assert story.requires_editorial_review is True
+        assert evidence.article_id == db.query(Article).one().id
+        assert "infrastructure report" in evidence.evidence_excerpt.lower()
+        assert evidence.source_url == db.query(Article).one().original_url
+
+        # Re-fetching the same canonical article updates retrieval time but never
+        # duplicates its story dossier or evidence row.
+        replay = await ingestion.run_ingestion(db, limit_sources=2, force=True)
+        assert replay["articles_saved"] == 0
+        assert db.query(Article).count() == 1
+        assert db.query(Story).count() == 1
+        assert db.query(Evidence).count() == 1
+
         failed_event = db.query(CrawlEvent).filter(
             CrawlEvent.source_id == unavailable.id
         ).one()
