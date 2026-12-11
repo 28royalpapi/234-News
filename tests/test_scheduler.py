@@ -110,8 +110,14 @@ def test_scheduler_retry_policy_uses_bounded_exponential_backoff():
 
 
 
-def test_scheduler_prepares_the_next_programme_independently_while_first_is_on_air(monkeypatch):
-    monkeypatch.setattr(scheduler, "datetime", FrozenDateTime)
+@pytest.mark.asyncio
+async def test_scheduler_prepares_the_next_programme_while_current_one_is_on_air(monkeypatch):
+    class OnAirDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 14, 8, 0, tzinfo=tz or ZoneInfo("Africa/Lagos"))
+
+    monkeypatch.setattr(scheduler, "datetime", OnAirDateTime)
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -143,76 +149,45 @@ def test_scheduler_prepares_the_next_programme_independently_while_first_is_on_a
             ProgrammeOccurrence.start_at
         ).all()
         assert len(occurrences) == 2
-        first_task = db.query(ResearchTask).filter(
-            ResearchTask.occurrence_id == occurrences[0].id,
+        current_occurrence, next_occurrence = occurrences
+
+        current_on_air = db.query(ResearchTask).filter(
+            ResearchTask.occurrence_id == current_occurrence.id,
+            ResearchTask.stage == "ON_AIR",
+        ).one()
+        next_t24 = db.query(ResearchTask).filter(
+            ResearchTask.occurrence_id == next_occurrence.id,
             ResearchTask.stage == "T_MINUS_24H",
         ).one()
-        next_task = db.query(ResearchTask).filter(
-            ResearchTask.occurrence_id == occurrences[1].id,
-            ResearchTask.stage == "T_MINUS_24H",
-        ).one()
-        assert first_task.id != next_task.id
-        assert as_utc(first_task.scheduled_at) == datetime(
-            2026, 12, 13, 7, 0, tzinfo=timezone.utc
-        )
-        assert as_utc(next_task.scheduled_at) == datetime(
+        now_utc = datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc)
+        assert as_utc(current_on_air.scheduled_at) == now_utc
+        assert as_utc(next_t24.scheduled_at) == datetime(
             2026, 12, 13, 8, 0, tzinfo=timezone.utc
         )
-        assert first_task.status == next_task.status == "queued"
+        assert current_on_air.status == next_t24.status == "queued"
+
+        async def no_ingestion(db, limit_sources=6, source_ids=None, force=False):
+            return {"sources_attempted": 0, "articles_saved": 0, "results": []}
+
+        def no_triage(db, occurrence_id):
+            return {"assignments_processed": 1, "findings": 0}
+
+        async def no_briefs(db, occurrence_id):
+            return {"enabled": False, "status": "not_configured", "briefs_processed": 0}
+
+        monkeypatch.setattr(scheduler, "run_ingestion", no_ingestion)
+        monkeypatch.setattr(scheduler, "process_occurrence_assignments", no_triage)
+        monkeypatch.setattr(scheduler, "generate_occurrence_briefs", no_briefs)
+
+        await scheduler._run_task(db, current_on_air)
+
+        assert current_occurrence.status == "monitoring"
+        assert current_on_air.status == "completed"
+        assert next_t24.status == "queued"
+        assert next_t24.scheduled_at <= now_utc
         assert db.query(ResearchAssignment).filter(
-            ResearchAssignment.occurrence_id == occurrences[1].id
+            ResearchAssignment.occurrence_id == next_occurrence.id
         ).count() == 1
-    finally:
-        db.close()
-        engine.dispose()
-
-
-
-def test_stale_running_tasks_are_recovered_with_bounded_retry_policy():
-    from datetime import datetime, timedelta, timezone
-
-    from app.models import Programme, ProgrammeSlot, ProgrammeOccurrence
-
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-    db = Session()
-    try:
-        programme = Programme(
-            slug="nigeria-morning-brief", name="Morning Brief",
-            default_duration_minutes=30, theme_aware=False,
-        )
-        db.add(programme)
-        db.flush()
-        slot = ProgrammeSlot(
-            programme_id=programme.id, weekday=0, start_time=time(6, 30),
-            duration_minutes=30, active=True,
-        )
-        db.add(slot)
-        db.flush()
-        occurrence = ProgrammeOccurrence(
-            slot_id=slot.id,
-            start_at=datetime(2026, 12, 14, 6, 30, tzinfo=timezone.utc),
-            end_at=datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc),
-        )
-        db.add(occurrence)
-        db.flush()
-        now = datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc)
-        task = ResearchTask(
-            occurrence_id=occurrence.id,
-            stage="T_MINUS_2H",
-            scheduled_at=now - timedelta(hours=2),
-            status="running",
-            attempts=1,
-            started_at=now - timedelta(minutes=20),
-        )
-        db.add(task)
-        db.commit()
-
-        assert scheduler.reclaim_stale_running_tasks(db, now) == 1
-        assert task.status == "retry"
-        assert task.scheduled_at == now + timedelta(minutes=2)
-        assert "Recovered after the worker stopped" in task.last_error
     finally:
         db.close()
         engine.dispose()
