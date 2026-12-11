@@ -28,7 +28,7 @@ from app.models import (
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
 from app.services.evidence import article_evidence_matches
-from app.services.freshness import classify_freshness
+from app.services.freshness import classify_freshness, classify_source_freshness
 from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
@@ -1975,20 +1975,37 @@ async def visual_research_search(
 @app.get("/api/source-health", dependencies=[Depends(require_operator)])
 def source_health(db: Session = Depends(get_db)):
     rows = db.query(Source).all()
+    sources = []
+    for source in rows:
+        freshness = classify_source_freshness(
+            source.last_success_at,
+            max(5, int(source.crawl_interval_minutes or 60)),
+        )
+        sources.append({
+            "id": source.id,
+            "name": source.name,
+            "url": source.url,
+            "status": source.last_status,
+            "active": source.active,
+            "crawl_interval_minutes": source.crawl_interval_minutes,
+            "freshness": freshness["classification"],
+            "freshness_age_minutes": freshness["age_minutes"],
+            "crawl_due": freshness["due"],
+            "outdated": freshness["outdated"],
+            "last_checked_at": source.last_checked_at.isoformat() if source.last_checked_at else None,
+            "last_success_at": source.last_success_at.isoformat() if source.last_success_at else None,
+            "error": source.last_error,
+        })
     return {
         "total": len(rows),
-        "not_checked": sum(1 for r in rows if r.last_status == "not_checked"),
-        "success": sum(1 for r in rows if r.last_status in {"success", "no_items"}),
-        "failed": sum(1 for r in rows if r.last_status == "failed"),
-        "blocked": sum(1 for r in rows if r.last_status == "blocked"),
-        "no_items": sum(1 for r in rows if r.last_status == "no_items"),
-        "sources": [{
-            "id": r.id, "name": r.name, "url": r.url,
-            "status": r.last_status, "active": r.active,
-            "last_checked_at": r.last_checked_at.isoformat() if r.last_checked_at else None,
-            "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None,
-            "error": r.last_error,
-        } for r in rows],
+        "not_checked": sum(1 for source in rows if source.last_status == "not_checked"),
+        "success": sum(1 for source in rows if source.last_status == "success"),
+        "failed": sum(1 for source in rows if source.last_status == "failed"),
+        "blocked": sum(1 for source in rows if source.last_status == "blocked"),
+        "no_items": sum(1 for source in rows if source.last_status == "no_items"),
+        "outdated": sum(1 for source in sources if source["outdated"]),
+        "due": sum(1 for source in sources if source["crawl_due"]),
+        "sources": sources,
     }
 
 
