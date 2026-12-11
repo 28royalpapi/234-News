@@ -141,3 +141,62 @@ async def test_failed_publisher_is_recorded_and_other_sources_continue(monkeypat
     finally:
         db.close()
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_robots_blocked_source_is_distinct_from_failure_and_other_sources_continue(monkeypatch):
+    from app.models import CrawlEvent, Evidence, Story
+    from app.services.crawler import CrawledArticle
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    db.add_all([
+        Source(
+            name="Robots Blocked Publisher", url="https://blocked.example/",
+            source_type="news_publisher", category="general",
+            authority_level="secondary", crawl_interval_minutes=60,
+        ),
+        Source(
+            name="Allowed Publisher", url="https://allowed.example/",
+            source_type="news_publisher", category="general",
+            authority_level="secondary", crawl_interval_minutes=60,
+        ),
+    ])
+    db.commit()
+
+    async def mixed_results(source_url, source_name, limit=8, feed_url=None):
+        if "blocked" in source_url:
+            raise PermissionError("robots.txt disallows crawling this publisher")
+        return [CrawledArticle(
+            url="https://allowed.example/report",
+            title="Allowed source report",
+            text="The agency published a source report with confirmed publication metadata.",
+            publisher=source_name,
+            extraction_method="http_trafilatura",
+        )]
+
+    monkeypatch.setattr(ingestion, "discover_and_crawl", mixed_results)
+    try:
+        result = await ingestion.run_ingestion(db, limit_sources=2, force=True)
+        statuses = {row["source"]: row["status"] for row in result["results"]}
+        assert statuses == {
+            "Robots Blocked Publisher": "blocked",
+            "Allowed Publisher": "success",
+        }
+        blocked = db.query(Source).filter(
+            Source.name == "Robots Blocked Publisher"
+        ).one()
+        assert blocked.last_status == "blocked"
+        assert "robots.txt disallows" in blocked.last_error
+        blocked_event = db.query(CrawlEvent).filter(
+            CrawlEvent.source_id == blocked.id
+        ).one()
+        assert blocked_event.status == "blocked"
+        assert blocked_event.completed_at is not None
+        assert db.query(Story).count() == 1
+        assert db.query(Evidence).count() == 1
+    finally:
+        db.close()
+        engine.dispose()
