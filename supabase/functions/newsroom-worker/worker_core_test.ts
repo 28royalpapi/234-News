@@ -1,5 +1,6 @@
 import {
   boundedRetryDelayMs,
+  extractObservationCandidates,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk, segmentDurations, stripHtml,
@@ -149,4 +150,46 @@ Deno.test("source retrieval retry delay is bounded and honours Retry-After", () 
   if (boundedRetryDelayMs(null, 0) !== 1000) throw new Error("Default retry delay mismatch");
   if (boundedRetryDelayMs(null, 1) !== 2000) throw new Error("Second retry delay mismatch");
   if (boundedRetryDelayMs(null, 2) !== 0) throw new Error("Unexpected extra retry delay");
+});
+
+
+Deno.test("structured observations capture only explicitly labelled full-text metrics", () => {
+  const economy = extractObservationCandidates(
+    "economy",
+    "NBS report",
+    "The National Bureau of Statistics said headline inflation stood at 18.6% in October 2026. Food prices rose in some markets. The report contains other figures, including a budget allocation of 500 billion naira.",
+  );
+  if (economy.length !== 1) throw new Error(JSON.stringify(economy));
+  if (economy[0].metric_name !== "headline_inflation" || economy[0].value_text !== "18.6" ||
+      economy[0].unit !== "%" || economy[0].reference_period !== "October 2026") {
+    throw new Error(JSON.stringify(economy[0]));
+  }
+
+  const energy = extractObservationCandidates(
+    "energy",
+    "NUPRC production update",
+    "The commission reported crude oil production of 1.42 million barrels per day in Q3 2026. It also announced an administrative budget of 20 billion naira.",
+  );
+  if (energy.length !== 1 || energy[0].metric_name !== "crude_oil_production" ||
+      energy[0].value_text !== "1.42" || energy[0].unit !== "million barrels per day" ||
+      energy[0].reference_period !== "Q3 2026") throw new Error(JSON.stringify(energy));
+
+  const power = extractObservationCandidates(
+    "electricity",
+    "System report",
+    "The NISO report said power generation reached 4,250 MW on the national grid. A separate project cost 30 billion naira.",
+  );
+  if (power.length !== 1 || power[0].metric_name !== "electricity_generation" ||
+      power[0].value_text !== "4,250" || power[0].unit !== "MW") throw new Error(JSON.stringify(power));
+});
+
+Deno.test("structured observations reject snippets and unrelated numbers", () => {
+  const short = extractObservationCandidates("economy", "NBS", "Headline inflation was 18.6%.");
+  if (short.length !== 0) throw new Error("Short snippet was treated as a full article");
+  const unrelated = extractObservationCandidates(
+    "economy",
+    "Budget announcement",
+    "The government approved a programme with 500 billion naira in funding. Several agencies will participate in the national project.",
+  );
+  if (unrelated.length !== 0) throw new Error(JSON.stringify(unrelated));
 });
