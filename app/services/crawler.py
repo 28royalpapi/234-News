@@ -132,7 +132,7 @@ def _merge_feed_urls(homepage_html: str, base_url: str, configured_feed_url: str
     return list(dict.fromkeys([configured_feed_url] + discovered))
 
 
-async def _browser_extract(url: str) -> tuple[str, str] | None:
+async def _browser_extract(url: str) -> tuple[str, str, str] | None:
     if not ENABLE_BROWSER_CRAWLER:
         return None
     try:
@@ -143,8 +143,15 @@ async def _browser_extract(url: str) -> tuple[str, str] | None:
             result = await crawler.arun(url=url, config=run_config)
             markdown_obj = getattr(result, "markdown", "")
             markdown = getattr(markdown_obj, "raw_markdown", None) or str(markdown_obj or "")
-            if len(markdown.split()) >= 60:
-                return markdown, "crawl4ai"
+            metadata = getattr(result, "metadata", None) or {}
+            browser_title = (
+                str(metadata.get("title") or "").strip()
+                if isinstance(metadata, dict) else ""
+            )
+            if not browser_title:
+                browser_title = str(getattr(result, "title", "") or "").strip()
+            if browser_title and len(markdown.split()) >= 60:
+                return browser_title, markdown, "crawl4ai"
     except Exception as exc:
         logger.info("Crawl4AI fallback failed for %s: %s", url, exc)
 
@@ -154,11 +161,12 @@ async def _browser_extract(url: str) -> tuple[str, str] | None:
             browser = await p.chromium.launch(headless=True)
             page = await browser.new_page(user_agent=CRAWL_USER_AGENT)
             await page.goto(url, wait_until="domcontentloaded", timeout=int(CRAWL_TIMEOUT_SECONDS * 1000))
+            browser_title = (await page.title()).strip()
             html = await page.content()
             await browser.close()
         text = trafilatura.extract(html, url=url, include_comments=False, include_tables=True) or ""
-        if len(text.split()) >= 60:
-            return text, "playwright_trafilatura"
+        if browser_title and len(text.split()) >= 60:
+            return browser_title, text, "playwright_trafilatura"
     except Exception as exc:
         logger.info("Playwright fallback failed for %s: %s", url, exc)
     return None
@@ -220,7 +228,9 @@ async def _crawl_article(
     if len(text.split()) < 60:
         rendered = await _browser_extract(url)
         if rendered:
-            text, method = rendered
+            browser_title, text, method = rendered
+            if browser_title:
+                title = browser_title
 
     entry_title = str(getattr(feed_entry, "title", "") or "").strip()
     summary = str(getattr(feed_entry, "summary", "") or "")
