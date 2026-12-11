@@ -538,7 +538,7 @@ def occurrence_research_status(occurrence_id: str, db: Session = Depends(get_db)
         research_status = {
             "T_MINUS_24H": "discovering_stories",
             "T_MINUS_6H": "discovering_stories",
-            "T_MINUS_2H": "gathering_evidence",
+            "T_MINUS_2H": "visual_research_in_progress",
             "T_MINUS_30M": "verification_in_progress",
         }.get(running.stage, "monitoring_breaking_developments")
     elif briefs:
@@ -638,7 +638,7 @@ def research_pipeline(
             status = {
                 "T_MINUS_24H": "discovering_stories",
                 "T_MINUS_6H": "discovering_stories",
-                "T_MINUS_2H": "gathering_evidence",
+                "T_MINUS_2H": "visual_research_in_progress",
                 "T_MINUS_30M": "verification_in_progress",
             }.get(running.stage, "monitoring_breaking_developments")
         elif briefs:
