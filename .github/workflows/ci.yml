@@ -27,6 +27,8 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
+      - name: Build production newsroom container
+        run: docker build --pull -t 234-newsroom:ci .
       - name: Check application startup, database seeding and OpenAPI
         env:
           ENABLE_SCHEDULER: "false"
