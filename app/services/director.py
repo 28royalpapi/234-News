@@ -98,7 +98,8 @@ def assign_occurrence_desks(db: Session, occurrence: ProgrammeOccurrence) -> int
             if breaking_override:
                 existing.priority = "high"
                 existing.instructions = instructions
-                if existing.status in {"blocked", "no_candidates"}:
+                existing.due_at = datetime.now(timezone.utc)
+                if existing.status != "blocked":
                     existing.status = "assigned"
             continue
         db.add(ResearchAssignment(
@@ -106,7 +107,7 @@ def assign_occurrence_desks(db: Session, occurrence: ProgrammeOccurrence) -> int
             desk_slug=slug,
             priority=priority,
             instructions=instructions,
-            due_at=deadline,
+            due_at=datetime.now(timezone.utc) if breaking_override else deadline,
             status="assigned",
         ))
         created += 1
