@@ -246,12 +246,12 @@ function discoverFeedLinks(html: string, homepage: string): string[] {
 function discoverHomepageLinks(html: string, homepage: string, limit = 6): ReturnType<typeof parseFeedItems> {
   const output: ReturnType<typeof parseFeedItems> = [];
   const seen = new Set<string>();
-  const links = html.match(/<a\\b[^>]*>[\\s\\S]*?<\\/a>/gi) || [];
-  const excluded = /\\/(category|tag|author|search|page|wp-admin|wp-content|wp-json|feed|about|contact|privacy|terms)(?:\\/|$)/i;
+  const links = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) || [];
+  const excluded = /\/(category|tag|author|search|page|wp-admin|wp-content|wp-json|feed|about|contact|privacy|terms)(?:\/|$)/i;
   for (const link of links) {
     if (output.length >= limit) break;
-    const href = link.match(/\\bhref=["']([^"'#]+)["']/i)?.[1];
-    const title = stripHtml(link.replace(/<a\\b[^>]*>/i, "").replace(/<\\/a>/i, ""));
+    const href = link.match(/\bhref=["']([^"'#]+)["']/i)?.[1];
+    const title = stripHtml(link.replace(/<a\b[^>]*>/i, "").replace(/<\/a>/i, ""));
     if (!href || title.length < 14) continue;
     try {
       const url = new URL(href, homepage);
