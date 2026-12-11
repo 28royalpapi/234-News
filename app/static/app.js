@@ -308,7 +308,8 @@ function renderResearchPipeline(rows) {
     monitoring_breaking_developments:"Monitoring during broadcast",
     approved:"Approved",
     broadcast_ready:"Broadcast ready",
-    completed:"Completed"
+    completed:"Completed",
+    awaiting_archive_confirmation:"Broadcast ended · archive confirmation required"
   };
   $("research-pipeline").innerHTML = rows.map(row => {
     const when = dateLabel(row.start_at)+" · "+timeLabel(row.start_at);
