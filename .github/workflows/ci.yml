@@ -125,6 +125,31 @@ jobs:
                   "feed_url": source["feed_url"],
               })
               assert source_update.status_code == 200
+              observation_response = client.post("/api/observations", json={
+                  "source_id": source["id"],
+                  "metric_name": "CI source freshness observation",
+                  "value_text": "Test observation",
+                  "unit": "sample",
+                  "reference_period": "2026-12-10",
+                  "source_url": source["url"],
+                  "published_at": "2026-12-10T07:00:00+00:00",
+                  "freshness_window_minutes": 60,
+                  "reported_delay_minutes": 0,
+              })
+              assert observation_response.status_code == 200, observation_response.text
+              assert observation_response.json()["freshness_classification"] == "stale"
+              observation_rows = client.get("/api/observations?limit=5").json()
+              assert observation_rows[0]["freshness_classification"] == "stale"
+              from app.db import SessionLocal as ObservationSession
+              from app.models import SourceObservation
+              observation_db = ObservationSession()
+              try:
+                  saved_observation = observation_db.query(SourceObservation).filter(
+                      SourceObservation.id == observation_response.json()["id"]
+                  ).one()
+                  assert saved_observation.freshness_classification == "stale"
+              finally:
+                  observation_db.close()
               occurrence_rows = client.get("/api/occurrences?days=8").json()
               task_rows = client.get("/api/tasks?limit=500").json()
               assignment_rows = client.get("/api/assignments?limit=500").json()
