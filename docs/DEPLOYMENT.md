@@ -91,9 +91,23 @@ The brief generator supplies only retrieved article text and source metadata to 
 
 The compose file binds port 8000 to localhost. Keep the service behind authentication and HTTPS before exposing it to the public internet. Set a strong NEWSROOM_API_KEY for operator write actions. Supabase service-role keys must remain server-side only.
 
-## Current limitations
+## Current implementation boundary
 
-This is the foundation milestone, not the complete broadcasting platform. Human editorial approval, AI synthesis, live interviews, virtual presenters and social publishing are not claimed as implemented. News source RSS/sitemap availability is discovered at runtime rather than assumed. An empty source result is recorded honestly.
+The repository contains the first newsroom foundation and the 234 News Supabase schema is active. The database stores the weekly timetable, upcoming programme occurrences, research checkpoints, desk assignments, findings, source articles, dossiers, visual candidates, timed rundowns, editorial decisions and programme archive snapshots.
+
+The operator dashboard supports schedule/theme/desk/source edits, story dossier inspection, approve/hold/reject decisions and source-linked research review. An approval is blocked until the dossier is corroborated by two independent full-article source groups or confirmed by a registered primary source. Corrections and editorial decisions are retained in history. A programme can be archived only after its after-broadcast checkpoint, and the archive snapshot preserves the programme's research and production records.
+
+**The hosted autonomous worker is not yet operational.** The current Supabase queue contains persisted programme tasks, but a continuously running FastAPI/Redis worker has not been deployed to a server. Do not treat queued tasks or dashboard research statuses as completed research. Run the Docker Compose stack on an always-on host, connect it to the 234 News Postgres database and Redis, set a strong NEWSROOM_API_KEY, and verify task processing before claiming continuous operation.
+
+**Local AI is implemented but disabled until a model endpoint is configured.** OLLAMA_MODEL is blank by default; therefore no AI research briefs or presenter narration have been generated in the live database. The provider interface currently has a self-hosted Ollama adapter. Keep the model server private and use a model that the chosen host can actually run.
+
+**Live-data extraction remains partial.** The source-observation API stores values, units, reference periods and timestamps and classifies freshness, but automatic extraction of market quotes, regulator statistics and other structured data feeds is not yet running. Do not describe periodically published or manually entered observations as live.
+
+**Visual research is candidate discovery, not automatic rights clearance.** Wikimedia Commons search supports still images and video metadata. Results remain unapproved until a human checks the specific file page, licence, attribution and whether the media depicts the event or is merely illustrative. Rundown segments include linked visual candidates and explicit rights holds where available; an empty visual search is a recorded gap.
+
+RSS/Atom and sitemap discovery are used before browser fallback. The SearXNG and GDELT integrations remain optional future discovery connectors. News source RSS/sitemap availability is discovered at runtime rather than assumed, and an empty source result is recorded honestly.
+
+Virtual presenters, voice synthesis, live interviews and social publishing remain intentionally outside this phase.
 
 ## Visual media research
 
