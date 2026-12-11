@@ -105,3 +105,19 @@ def test_rundown_script_accepts_only_supplied_full_text_sources():
     )
     assert result["source_article_ids"] == ["article-1"]
     assert result["word_count"] == 11
+
+
+
+def test_each_specialist_desk_has_distinct_domain_reporting_guidance():
+    from app.services.ollama import DESK_RESEARCH_GUIDANCE
+
+    expected = {
+        "nigerian-politics", "african-international", "energy-oil-gas",
+        "electricity-infrastructure", "business-corporate", "financial-markets",
+        "technology-ai", "science-innovation", "education-health",
+        "agriculture-environment", "sports", "entertainment-culture",
+    }
+    assert set(DESK_RESEARCH_GUIDANCE) == expected
+    assert any("upstream" in item for item in DESK_RESEARCH_GUIDANCE["energy-oil-gas"])
+    assert any("actual generation" in item for item in DESK_RESEARCH_GUIDANCE["electricity-infrastructure"])
+    assert any("delayed" in item for item in DESK_RESEARCH_GUIDANCE["financial-markets"])
