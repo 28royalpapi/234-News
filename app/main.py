@@ -706,6 +706,9 @@ def research_pipeline(
             "end_at": occurrence.end_at.isoformat(),
             "programme_status": occurrence.status,
             "archive_ready": occurrence.status == "awaiting_archive_confirmation",
+            "breaking_news_override": occurrence.breaking_news_override,
+            "breaking_news_headline": occurrence.breaking_news_headline,
+            "breaking_news_reason": occurrence.breaking_news_reason,
             "research_status": status,
             "assignments_total": len(assignments),
             "assignments_ready": sum(item.status == "ready_for_review" for item in assignments),
@@ -1320,6 +1323,48 @@ def verify_story(story_id: str, payload: StoryVerify, db: Session = Depends(get_
 
 
 
+
+
+
+
+class BreakingNewsOverrideCreate(BaseModel):
+    headline: str = Field(min_length=8, max_length=1000)
+    reason: str = Field(min_length=8, max_length=4000)
+    editor_name: str = Field(min_length=2, max_length=180)
+
+
+@app.post("/api/occurrences/{occurrence_id}/breaking-news", dependencies=[Depends(require_operator)])
+def activate_breaking_news_override(
+    occurrence_id: str,
+    payload: BreakingNewsOverrideCreate,
+    db: Session = Depends(get_db),
+):
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == occurrence_id
+    ).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    if occurrence.status == "completed":
+        raise HTTPException(409, "A completed and archived programme cannot be re-prioritised.")
+    occurrence.breaking_news_override = True
+    occurrence.breaking_news_headline = payload.headline.strip()
+    occurrence.breaking_news_reason = payload.reason.strip()
+    occurrence.breaking_news_by = payload.editor_name.strip()
+    occurrence.breaking_news_at = datetime.now(timezone.utc)
+    assigned = assign_occurrence_desks(db, occurrence)
+    db.commit()
+    active_assignments = db.query(ResearchAssignment).filter(
+        ResearchAssignment.occurrence_id == occurrence_id,
+        ResearchAssignment.priority == "high",
+    ).count()
+    return {
+        "updated": True,
+        "occurrence_id": occurrence.id,
+        "breaking_news_override": True,
+        "headline": occurrence.breaking_news_headline,
+        "desks_created": assigned,
+        "high_priority_desks": active_assignments,
+    }
 
 
 class ArchiveConfirmation(BaseModel):
