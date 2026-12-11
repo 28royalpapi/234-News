@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
+  buildVisualCue,
   canonicaliseUrl,
   commonsCandidateRelevanceScore,
   isLikelyArticleCandidate,
@@ -820,9 +821,31 @@ async function makeRundown(occurrence:any, programme:any, assignments:any[]): Pr
   const {data:articles} = candidateIds.length
     ? await supabase.from("articles").select("*").in("id",candidateIds)
     : {data:[] as any[]};
+  const {data:evidenceLinks,error:evidenceError} = candidateIds.length
+    ? await supabase.from("evidence").select("article_id,story_id").in("article_id",candidateIds)
+    : {data:[] as any[],error:null};
+  if (evidenceError) throw evidenceError;
+  const storyIds = [...new Set((evidenceLinks||[]).map(row=>row.story_id).filter(Boolean))];
+  const {data:visualAssets,error:visualError} = storyIds.length
+    ? await supabase.from("visual_assets").select("*").in("story_id",storyIds)
+    : {data:[] as any[],error:null};
+  if (visualError) throw visualError;
+  const storyIdsByArticle = new Map<string,string[]>();
+  for (const link of evidenceLinks||[]) {
+    const existingIds = storyIdsByArticle.get(link.article_id)||[];
+    existingIds.push(link.story_id);
+    storyIdsByArticle.set(link.article_id,existingIds);
+  }
+  const assetsByStory = new Map<string,any[]>();
+  for (const asset of visualAssets||[]) {
+    const existingAssets = assetsByStory.get(asset.story_id)||[];
+    existingAssets.push(asset);
+    assetsByStory.set(asset.story_id,existingAssets);
+  }
   const rows = candidateIds.map(id=>({
     ...(articles||[]).find(row=>row.id===id),
     relevance_score:(findings||[]).find(row=>row.article_id===id)?.relevance_score||0,
+    story_ids:storyIdsByArticle.get(id)||[],
   })).filter(row=>row.id).slice(0,6);
   const rundownId = crypto.randomUUID();
   const shortage = duration; // Candidate leads are not yet verified, approved scripts.
@@ -861,7 +884,23 @@ async function makeRundown(occurrence:any, programme:any, assignments:any[]): Pr
         "Transition only after the editor approves the preceding segment.",
       facts,
       evidence_refs:article ? [article.id] : [],
-      visual_cues:[],
+      visual_cues:article
+        ? article.story_ids.flatMap((storyId:string) => assetsByStory.get(storyId)||[])
+            .map((asset:any,index:number) => buildVisualCue(asset,index+1))
+            .concat((article.story_ids.flatMap((storyId:string) => assetsByStory.get(storyId)||[]).length)
+              ? []
+              : [{
+                  cue_order:1,
+                  production_action:"visual_research_required",
+                  continue_presenter_audio:true,
+                  return_to_presenter:true,
+                  note:"No story-linked visual asset is stored; do not substitute unrelated media.",
+                }])
+        : [{
+            cue_order:1,
+            production_action:"visual_research_required",
+            note:"No source lead is assigned to this segment.",
+          }],
       editorial_status:article ? "needs_verification" : "needs_research",
     };
   });
