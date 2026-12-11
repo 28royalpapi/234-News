@@ -3,6 +3,7 @@ import {
   boundedRetryDelayMs,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
+  observationRecordIdFromHash,
   buildResearchTimeline,
   buildVisualCue,
   canonicaliseUrl,
@@ -366,7 +367,7 @@ async function storeStructuredObservations(
         ? "stale"
         : "recent_as_of_source_timestamp";
     }
-    const id = await sha256([
+    const observationHash = await sha256([
       source.id,
       canonicaliseUrl(sourceUrl),
       candidate.metric_name,
@@ -374,6 +375,7 @@ async function storeStructuredObservations(
       candidate.unit,
       candidate.reference_period || "",
     ].join("\u001f"));
+    const id = observationRecordIdFromHash(observationHash);
     rows.push({
       id,
       source_id:source.id,
