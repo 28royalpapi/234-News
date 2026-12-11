@@ -220,11 +220,24 @@ function renderSelectedDossier(dossier) {
   const corrections = (dossier.correction_history || []).map(item =>
     '<div class="article-meta">Correction: '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
   ).join("");
+  const decisions = (dossier.editorial_decisions || []).map(item =>
+    '<div class="article-meta">'+esc(item.decision.toUpperCase())+' by '+esc(item.editor_name)+' · '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
+  ).join("");
+  const approvalEligible = ["corroborated","confirmed_by_primary_evidence"].includes(story.verification_status);
   $("selected-dossier").innerHTML =
-    '<div class="selected-dossier-card"><div class="eyebrow">DOSSIER DETAIL</div>'+
+    '<div class="selected-dossier-card" data-story-id="'+esc(story.id)+'"><div class="eyebrow">DOSSIER DETAIL</div>'+
     '<h3>'+esc(story.headline)+'</h3><p>'+esc(story.summary)+'</p>'+
-    '<div class="article-meta">'+esc(story.category)+' · '+esc(story.verification_status.replaceAll("_"," "))+' · editorial review required</div>'+
+    '<div class="article-meta">'+esc(story.category)+' · '+esc(story.verification_status.replaceAll("_"," "))+' · '+esc(story.editorial_status.replaceAll("_"," "))+'</div>'+
     '<h4>Evidence and original sources</h4>'+(evidence || '<div class="empty-state">No evidence records attached.</div>')+
+    '<h4>Editorial decision history</h4>'+(decisions || '<div class="article-meta">No editorial decision recorded.</div>')+
+    '<h4>Record editorial decision</h4>'+
+    '<label>Editor name<input id="editor-decision-name" type="text" maxlength="180" autocomplete="name" placeholder="Editor name"></label>'+
+    '<label>Reason<textarea id="editor-decision-reason" rows="3" maxlength="4000" placeholder="Explain the editorial decision and any caveats."></textarea></label>'+
+    '<div class="decision-actions">'+
+      '<button class="button button-primary record-editorial-decision" data-decision="approve" type="button" '+(approvalEligible ? "" : "disabled")+' title="'+(approvalEligible ? "Approve this verified dossier" : "Verify the story with independent or primary-source evidence before approval")+'">Approve for editorial use</button>'+
+      '<button class="button button-secondary record-editorial-decision" data-decision="hold" type="button">Place on hold</button>'+
+      '<button class="button button-secondary record-editorial-decision" data-decision="reject" type="button">Reject</button>'+
+    '</div>'+
     '<h4>Correction history</h4>'+(corrections || '<div class="article-meta">No corrections recorded.</div>')+'</div>';
 }
 function renderBriefs(rows) {
@@ -527,8 +540,32 @@ document.addEventListener("click", async (event) => {
 
 
 document.addEventListener("click", async (event) => {
+  const decisionButton = event.target.closest(".record-editorial-decision");
   const createButton = event.target.closest(".create-dossier");
   const openButton = event.target.closest(".open-dossier");
+  if (decisionButton) {
+    const container = decisionButton.closest(".selected-dossier-card");
+    const storyId = container?.dataset.storyId;
+    const editorName = container?.querySelector("#editor-decision-name")?.value.trim();
+    const reason = container?.querySelector("#editor-decision-reason")?.value.trim();
+    if (!editorName || editorName.length < 2 || !reason || reason.length < 8) {
+      showToast("Enter the editor name and a reason of at least eight characters.");
+      return;
+    }
+    decisionButton.disabled = true;
+    try {
+      await api("/api/stories/"+encodeURIComponent(storyId)+"/editorial-decision", {
+        method:"POST",
+        body:JSON.stringify({decision:decisionButton.dataset.decision,editor_name:editorName,reason})
+      });
+      showToast("Editorial decision recorded in the permanent dossier history.");
+      renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(storyId)));
+    } catch (error) {
+      showToast("Editorial decision was not recorded: "+error.message);
+      decisionButton.disabled = false;
+    }
+    return;
+  }
   if (createButton) {
     const articleId = createButton.dataset.articleId;
     createButton.disabled = true;
