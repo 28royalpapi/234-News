@@ -140,6 +140,11 @@ def _messages(desk: ResearchDesk, programme_name: str, sources: list[dict]) -> l
             "Cite exact article_id strings for every summary and key point.",
             "List missing primary-source confirmation and reporting gaps as open questions.",
         ],
+        "desk_specific_reporting_guidance": DESK_RESEARCH_GUIDANCE.get(
+            desk.slug, ["Apply the desk remit and scope; identify source gaps and unresolved facts."]
+        ),
+        "desk_keywords": desk.keywords or [],
+        "desk_scope": desk.scope or [],
         "source_records": sources,
     }
     return [
