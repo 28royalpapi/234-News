@@ -81,15 +81,21 @@ async def crawl_source(db: Session, source: Source, limit: int | None = None) ->
         db.rollback()
         source = db.query(Source).filter(Source.id == event.source_id).first()
         event = db.query(CrawlEvent).filter(CrawlEvent.id == event.id).first()
+        blocked = isinstance(exc, PermissionError)
+        status = "blocked" if blocked else "failed"
         if source:
-            source.last_status = "failed"
+            source.last_status = status
             source.last_error = str(exc)[:2000]
         if event:
-            event.status = "failed"
+            event.status = status
             event.error = str(exc)[:4000]
             event.completed_at = datetime.now(timezone.utc)
         db.commit()
-        return {"source": source.name if source else "unknown", "status": "failed", "error": str(exc)}
+        return {
+            "source": source.name if source else "unknown",
+            "status": status,
+            "error": str(exc),
+        }
 
 
 async def run_ingestion(
