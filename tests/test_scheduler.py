@@ -165,3 +165,54 @@ def test_scheduler_prepares_the_next_programme_independently_while_first_is_on_a
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_stale_running_tasks_are_recovered_with_bounded_retry_policy():
+    from datetime import datetime, timedelta, timezone
+
+    from app.models import Programme, ProgrammeSlot, ProgrammeOccurrence
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        programme = Programme(
+            slug="nigeria-morning-brief", name="Morning Brief",
+            default_duration_minutes=30, theme_aware=False,
+        )
+        db.add(programme)
+        db.flush()
+        slot = ProgrammeSlot(
+            programme_id=programme.id, weekday=0, start_time=time(6, 30),
+            duration_minutes=30, active=True,
+        )
+        db.add(slot)
+        db.flush()
+        occurrence = ProgrammeOccurrence(
+            slot_id=slot.id,
+            start_at=datetime(2026, 12, 14, 6, 30, tzinfo=timezone.utc),
+            end_at=datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc),
+        )
+        db.add(occurrence)
+        db.flush()
+        now = datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc)
+        task = ResearchTask(
+            occurrence_id=occurrence.id,
+            stage="T_MINUS_2H",
+            scheduled_at=now - timedelta(hours=2),
+            status="running",
+            attempts=1,
+            started_at=now - timedelta(minutes=20),
+        )
+        db.add(task)
+        db.commit()
+
+        assert scheduler.reclaim_stale_running_tasks(db, now) == 1
+        assert task.status == "retry"
+        assert task.scheduled_at == now + timedelta(minutes=2)
+        assert "Recovered after the worker stopped" in task.last_error
+    finally:
+        db.close()
+        engine.dispose()
