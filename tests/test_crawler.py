@@ -39,3 +39,30 @@ def test_configured_feed_url_must_be_http_or_https():
 
     with pytest.raises(ValueError):
         _merge_feed_urls("", "https://publisher.example/", "javascript:alert(1)")
+
+
+
+def test_browser_extraction_is_attempted_when_static_http_retrieval_fails(monkeypatch):
+    import asyncio
+    import urllib.robotparser
+
+    import httpx
+    import app.services.crawler as crawler
+
+    async def failed_get(client, url):
+        raise httpx.ConnectError("static retrieval blocked")
+
+    async def browser_fallback(url):
+        return ("A sufficiently detailed browser-rendered article body. " * 20, "crawl4ai")
+
+    monkeypatch.setattr(crawler, "_get", failed_get)
+    monkeypatch.setattr(crawler, "_browser_extract", browser_fallback)
+    robots = urllib.robotparser.RobotFileParser()
+    robots.parse(["User-agent: *", "Allow: /"])
+
+    article = asyncio.run(crawler._crawl_article(
+        None, robots, "https://publisher.example/story", None, "Publisher"
+    ))
+    assert article is not None
+    assert article.extraction_method == "crawl4ai"
+    assert len(article.text.split()) >= 60
