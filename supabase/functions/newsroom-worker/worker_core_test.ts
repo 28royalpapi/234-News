@@ -140,3 +140,12 @@ Deno.test("programme-specific routes preserve daily themes and newsroom-wide bre
   if (sunday.length !== 12) throw new Error("Sunday review should see all desks");
   if (breakingProgramme.length !== 12) throw new Error("General news must see all desks every day");
 });
+
+
+Deno.test("source retrieval retry delay is bounded and honours Retry-After", () => {
+  if (boundedRetryDelayMs("0.1", 0) !== 1000) throw new Error("Retry delay fell below minimum");
+  if (boundedRetryDelayMs("30", 0) !== 5000) throw new Error("Retry delay exceeded maximum");
+  if (boundedRetryDelayMs(null, 0) !== 1000) throw new Error("Default retry delay mismatch");
+  if (boundedRetryDelayMs(null, 1) !== 2000) throw new Error("Second retry delay mismatch");
+  if (boundedRetryDelayMs(null, 2) !== 0) throw new Error("Unexpected extra retry delay");
+});
