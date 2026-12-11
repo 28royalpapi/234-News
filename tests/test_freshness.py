@@ -57,3 +57,24 @@ def test_future_publication_timestamp_requires_review():
 def test_naive_now_is_rejected():
     with pytest.raises(ValueError):
         classify_freshness(datetime(2026, 12, 9, 11, 0), 60, now=datetime(2026, 12, 9, 12, 0))
+
+
+
+def test_source_freshness_marks_due_and_outdated_independently_of_last_status():
+    from app.services.freshness import classify_source_freshness
+
+    recent = classify_source_freshness(
+        datetime(2026,12,9,11,30,tzinfo=timezone.utc), 60, now=NOW
+    )
+    due = classify_source_freshness(
+        datetime(2026,12,9,10,30,tzinfo=timezone.utc), 60, now=NOW
+    )
+    outdated = classify_source_freshness(
+        datetime(2026,12,9,9,0,tzinfo=timezone.utc), 60, now=NOW
+    )
+    unchecked = classify_source_freshness(None, 60, now=NOW)
+    assert recent["classification"] == "fresh"
+    assert due["classification"] == "due"
+    assert outdated["classification"] == "outdated"
+    assert outdated["outdated"] is True
+    assert unchecked["classification"] == "not_checked"
