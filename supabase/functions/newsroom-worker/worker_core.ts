@@ -161,8 +161,8 @@ export function commonsCandidateRelevanceScore(
 ): number {
   const tokens = (value: string) =>
     new Set((value || "").toLowerCase().normalize("NFKD")
-      .replace(/[^\\p{L}\\p{N}]+/gu," ")
-      .split(/\\s+/)
+      .replace(/[^\p{L}\p{N}]+/gu," ")
+      .split(/\s+/)
       .filter(term=>term.length >= 4 && !VISUAL_STOP_WORDS.has(term)));
   const queryTokens = tokens(storyQuery);
   const mediaTokens = tokens(`${mediaTitle || ""} ${mediaDescription || ""}`);
