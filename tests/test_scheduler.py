@@ -1,6 +1,8 @@
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
