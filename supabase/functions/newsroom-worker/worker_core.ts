@@ -416,3 +416,17 @@ export function observationFreshnessWindowMinutes(metricName: string): number {
       return 1440;
   }
 }
+
+
+export function observationRecordIdFromHash(hash: string): string {
+  const hex = String(hash || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+  if (hex.length < 32) throw new Error("Observation hash must contain at least 32 hexadecimal characters");
+  const value = hex.slice(0, 32);
+  return [
+    value.slice(0, 8),
+    value.slice(8, 12),
+    value.slice(12, 16),
+    value.slice(16, 20),
+    value.slice(20, 32),
+  ].join("-");
+}
