@@ -445,6 +445,31 @@ function renderSources(data) {
     (row.error ? '<small class="source-error">'+esc(row.error)+'</small>' : '')+'</div>'
   ).join("");
 }
+function renderObservations(rows) {
+  if (!rows.length) {
+    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. Recorded figures will show their source time and freshness classification here.</div>';
+    return;
+  }
+  $("data-observations").innerHTML = rows.map(row => {
+    const freshness = row.freshness || {};
+    const label = row.freshness_classification || freshness.classification || "timestamp_unknown";
+    const warning = ["stale","delayed","timestamp_unknown","future_timestamp_review"].includes(label);
+    const source = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
+    return '<article class="article-item">'+
+      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+'</div>'+
+      '<strong>'+esc(row.metric_name)+': '+esc(row.value)+' '+esc(row.unit || "")+'</strong>'+
+      (row.reference_period ? '<div class="article-meta">Reference period: '+esc(row.reference_period)+'</div>' : '')+
+      '<div class="article-meta">Published: '+esc(row.publication_timestamp ? dateLabel(row.publication_timestamp)+" "+timeLabel(row.publication_timestamp)+" WAT" : "not supplied")+
+      ' · Retrieved: '+esc(dateLabel(row.retrieval_timestamp)+" "+timeLabel(row.retrieval_timestamp)+" WAT")+
+      (row.verification_timestamp ? ' · Verified: '+esc(dateLabel(row.verification_timestamp)+" "+timeLabel(row.verification_timestamp)+" WAT") : '')+
+      '</div>'+
+      '<div class="article-meta">'+(warning ? 'Review warning · ' : '')+
+      'Age: '+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Number(freshness.age_minutes)+" minutes")+
+      ' · freshness window '+Number(row.freshness_window_minutes)+' minutes · reported delay '+Number(row.reported_delay_minutes)+' minutes</div>'+
+      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a></article>';
+  }).join("");
+}
+
 function renderSourceRegistry(rows) {
   if (!rows.length) {
     $("source-registry").innerHTML = '<div class="empty-state">No sources are registered.</div>';
@@ -469,9 +494,9 @@ async function refresh() {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
       api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
-      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health")
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=12")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -495,6 +520,7 @@ async function refresh() {
     renderFindings(findings);
     renderBriefs(briefs);
     renderSources(sources);
+    renderObservations(observations);
     renderSourceRegistry(registry);
     const autonomous = health.autonomous_worker || {};
     const worker = health.worker || {};
