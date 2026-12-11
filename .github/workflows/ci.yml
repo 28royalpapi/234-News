@@ -56,6 +56,7 @@ jobs:
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
           assert "/api/stories/{story_id}/editorial-decision" in paths
           assert "/api/occurrences/{occurrence_id}/archive" in paths
+          assert "/api/occurrences/{occurrence_id}/breaking-news" in paths
           assert "/api/archives" in paths
           assert "/api/archives/{archive_id}" in paths
           assert "/api/rundowns" in paths
@@ -141,6 +142,15 @@ jobs:
               )
               assert status.status_code == 200
               assert status.json()["approved"] is False
+              override = client.post(
+                  f"/api/occurrences/{first_occurrence['id']}/breaking-news",
+                  json={"headline":"Major breaking public-interest development",
+                        "reason":"Urgent verified public safety update requires priority research.",
+                        "editor_name":"CI Editor"},
+              )
+              assert override.status_code == 200, override.text
+              assert override.json()["breaking_news_override"] is True
+              assert override.json()["high_priority_desks"] == 12
               from app.db import SessionLocal
               from app.models import ProgrammeOccurrence
               archive_db = SessionLocal()
