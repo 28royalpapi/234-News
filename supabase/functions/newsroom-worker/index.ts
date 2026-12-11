@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   boundedRetryDelayMs,
+  extractObservationCandidates,
   buildResearchTimeline,
   buildVisualCue,
   canonicaliseUrl,
@@ -341,6 +342,62 @@ async function getFeedItems(source: Source): Promise<{items: ReturnType<typeof p
   return {items: [], feedUrl: null, homepageFetched: true};
 }
 
+async function storeStructuredObservations(
+  source: Source,
+  title: string,
+  articleText: string,
+  sourceUrl: string,
+  publishedAt: string | null,
+): Promise<number> {
+  const candidates = extractObservationCandidates(source.category || "", title, articleText);
+  if (!candidates.length) return 0;
+  const retrievedAt = new Date().toISOString();
+  const freshnessWindowMinutes = 1440;
+  const publicationDate = publishedAt ? new Date(publishedAt) : null;
+  let freshnessClassification = "timestamp_unknown";
+  if (publicationDate && !Number.isNaN(publicationDate.getTime())) {
+    const ageMinutes = (Date.parse(retrievedAt) - publicationDate.getTime()) / 60_000;
+    freshnessClassification = ageMinutes < -5
+      ? "future_timestamp_review"
+      : ageMinutes > freshnessWindowMinutes
+      ? "stale"
+      : "recent_as_of_source_timestamp";
+  }
+
+  const rows = [];
+  for (const candidate of candidates) {
+    const id = await sha256([
+      source.id,
+      canonicaliseUrl(sourceUrl),
+      candidate.metric_name,
+      candidate.value_text,
+      candidate.unit,
+      candidate.reference_period || "",
+    ].join("\u001f"));
+    rows.push({
+      id,
+      source_id:source.id,
+      metric_name:candidate.metric_name,
+      value_text:candidate.value_text,
+      unit:candidate.unit,
+      reference_period:candidate.reference_period,
+      source_url:sourceUrl,
+      published_at:publishedAt,
+      retrieved_at:retrievedAt,
+      verified_at:null,
+      freshness_window_minutes:freshnessWindowMinutes,
+      reported_delay_minutes:0,
+      freshness_classification:freshnessClassification,
+    });
+  }
+  const inserted = await supabase.from("source_observations").upsert(rows,{
+    onConflict:"id",
+    ignoreDuplicates:true,
+  });
+  if (inserted.error) throw inserted.error;
+  return rows.length;
+}
+
 async function saveArticle(source: Source, candidate: ReturnType<typeof parseFeedItems>[number]): Promise<{id: string; saved: boolean}> {
   const fetchedAt = new Date().toISOString();
   if (!await robotsAllowed(candidate.url)) throw new Error("blocked_by_robots: Article robots.txt disallows retrieval");
@@ -404,9 +461,17 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
         });
         if (evidence.error) throw evidence.error;
       }
+      await storeStructuredObservations(
+        source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
+      );
       return {id:existingResult.data.id,saved:true};
     }
     await supabase.from("articles").update({retrieved_at:fetchedAt}).eq("id",existingResult.data.id);
+    if (isFullArticle) {
+      await storeStructuredObservations(
+        source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
+      );
+    }
     return {id:existingResult.data.id, saved:false};
   }
 
@@ -473,6 +538,11 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
       independent_source_key:syndicationGroup,
     });
     if (evidence.error) throw evidence.error;
+  }
+  if (isFullArticle) {
+    await storeStructuredObservations(
+      source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
+    );
   }
   return {id:article.id,saved:true};
 }
