@@ -53,3 +53,73 @@ async def test_scheduled_ingestion_respects_source_crawl_intervals(monkeypatch):
     finally:
         db.close()
         engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_failed_publisher_is_recorded_and_other_sources_continue(monkeypatch):
+    from app.models import Article, CrawlEvent
+    from app.services.crawler import CrawledArticle
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    db.add_all([
+        Source(
+            name="Unavailable Publisher", url="https://unavailable.example/",
+            source_type="news_publisher", category="general",
+            authority_level="secondary", crawl_interval_minutes=60,
+        ),
+        Source(
+            name="Available Publisher", url="https://available.example/",
+            source_type="news_publisher", category="general",
+            authority_level="secondary", crawl_interval_minutes=60,
+        ),
+    ])
+    db.commit()
+
+    async def mixed_results(source_url, source_name, limit=8, feed_url=None):
+        if "unavailable" in source_url:
+            raise RuntimeError("simulated temporary publisher outage")
+        return [CrawledArticle(
+            url="https://available.example/report",
+            title="Infrastructure report published",
+            text="The agency published an infrastructure report with a new reference period.",
+            publisher=source_name,
+            extraction_method="http_trafilatura",
+        )]
+
+    monkeypatch.setattr(ingestion, "discover_and_crawl", mixed_results)
+    try:
+        result = await ingestion.run_ingestion(db, limit_sources=2, force=True)
+        assert result["sources_attempted"] == 2
+        assert result["articles_saved"] == 1
+        statuses = {row["source"]: row["status"] for row in result["results"]}
+        assert statuses == {
+            "Unavailable Publisher": "failed",
+            "Available Publisher": "success",
+        }
+
+        unavailable = db.query(Source).filter(
+            Source.name == "Unavailable Publisher"
+        ).one()
+        available = db.query(Source).filter(
+            Source.name == "Available Publisher"
+        ).one()
+        assert unavailable.last_status == "failed"
+        assert "simulated temporary publisher outage" in unavailable.last_error
+        assert available.last_status == "success"
+        assert db.query(Article).count() == 1
+        failed_event = db.query(CrawlEvent).filter(
+            CrawlEvent.source_id == unavailable.id
+        ).one()
+        assert failed_event.status == "failed"
+        assert failed_event.completed_at is not None
+        successful_event = db.query(CrawlEvent).filter(
+            CrawlEvent.source_id == available.id
+        ).one()
+        assert successful_event.status == "success"
+    finally:
+        db.close()
+        engine.dispose()
