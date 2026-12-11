@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from redis.asyncio import Redis
@@ -155,6 +157,49 @@ async def _run_task(db, task: ResearchTask) -> None:
     db.commit()
 
 
+
+
+SCHEDULER_LOCK_KEY = "234-newsroom:scheduler-lock"
+SCHEDULER_LOCK_TTL_SECONDS = 300
+SCHEDULER_LOCK_RENEW_SECONDS = 30
+STALE_TASK_MINUTES = 15
+
+
+async def _renew_scheduler_lock(redis: Redis, token: str) -> None:
+    renew_script = (
+        "if redis.call('get', KEYS[1]) == ARGV[1] then "
+        "return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
+    )
+    while True:
+        await asyncio.sleep(SCHEDULER_LOCK_RENEW_SECONDS)
+        renewed = await redis.eval(
+            renew_script, 1, SCHEDULER_LOCK_KEY, token,
+            SCHEDULER_LOCK_TTL_SECONDS,
+        )
+        if not renewed:
+            logger.error("Scheduler lease was lost; this worker must not claim additional tasks.")
+            return
+
+
+def reclaim_stale_running_tasks(db, now: datetime | None = None) -> int:
+    """Recover tasks abandoned by a worker crash after a bounded processing lease."""
+    current = now or datetime.now(timezone.utc)
+    cutoff = current - timedelta(minutes=STALE_TASK_MINUTES)
+    stale = db.query(ResearchTask).filter(
+        ResearchTask.status == "running",
+        ResearchTask.started_at.is_not(None),
+        ResearchTask.started_at <= cutoff,
+    ).all()
+    for task in stale:
+        task.last_error = (
+            (task.last_error + "\\n") if task.last_error else ""
+        ) + "Recovered after the worker stopped updating its processing lease."
+        apply_retry_policy(task, current)
+    if stale:
+        db.commit()
+    return len(stale)
+
+
 def apply_retry_policy(task: ResearchTask, now: datetime | None = None) -> str:
     """Apply bounded exponential retry delays to a failed persisted task."""
     current = now or datetime.now(timezone.utc)
@@ -169,11 +214,18 @@ def apply_retry_policy(task: ResearchTask, now: datetime | None = None) -> str:
 
 async def scheduler_tick() -> None:
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    lock_token = str(uuid4())
     lock_acquired = False
+    heartbeat: asyncio.Task | None = None
+    release_script = (
+        "if redis.call('get', KEYS[1]) == ARGV[1] "
+        "then return redis.call('del', KEYS[1]) else return 0 end"
+    )
     try:
         try:
             lock_acquired = bool(await redis.set(
-                "234-newsroom:scheduler-lock", "1", nx=True, ex=55
+                SCHEDULER_LOCK_KEY, lock_token, nx=True,
+                ex=SCHEDULER_LOCK_TTL_SECONDS,
             ))
         except Exception as exc:
             logger.error("Redis lock unavailable; skipping scheduler tick to prevent concurrent workers: %s", exc)
@@ -181,8 +233,10 @@ async def scheduler_tick() -> None:
         if not lock_acquired:
             return
 
+        heartbeat = asyncio.create_task(_renew_scheduler_lock(redis, lock_token))
         with SessionLocal() as db:
             sync_upcoming_occurrences(db)
+            reclaim_stale_running_tasks(db)
             now = datetime.now(timezone.utc)
             due = (
                 db.query(ResearchTask)
@@ -193,6 +247,9 @@ async def scheduler_tick() -> None:
                 .all()
             )
             for task in due:
+                if heartbeat.done():
+                    logger.error("Scheduler lease heartbeat stopped; remaining tasks are left queued.")
+                    break
                 task.status = "running"
                 task.started_at = datetime.now(timezone.utc)
                 task.attempts += 1
@@ -208,11 +265,19 @@ async def scheduler_tick() -> None:
                         db.commit()
                     logger.exception("Research task %s failed", task.id)
     finally:
+        if heartbeat:
+            heartbeat.cancel()
+            try:
+                await heartbeat
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                logger.warning("Scheduler lease renewal stopped: %s", exc)
         if lock_acquired:
             try:
-                await redis.delete("234-newsroom:scheduler-lock")
-            except Exception:
-                pass
+                await redis.eval(release_script, 1, SCHEDULER_LOCK_KEY, lock_token)
+            except Exception as exc:
+                logger.warning("Could not release scheduler lease cleanly: %s", exc)
         await redis.aclose()
 
 
