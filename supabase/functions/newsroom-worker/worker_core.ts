@@ -1,0 +1,139 @@
+export type FeedCandidate = {
+  title: string;
+  url: string;
+  summary: string;
+  publishedAt: string | null;
+};
+
+export function decodeEntities(value: string): string {
+  return (value || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, n) => String.fromCodePoint(parseInt(n, 16)));
+}
+
+export function stripHtml(value: string): string {
+  return decodeEntities((value || "")
+    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " "))
+    .replace(/[\u00a0\s]+/g, " ")
+    .trim();
+}
+
+function tagValue(block: string, names: string[]): string {
+  for (const name of names) {
+    const expression = new RegExp(
+      `<(?:[\\w-]+:)?${name}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w-]+:)?${name}\\s*>`,
+      "i",
+    );
+    const match = block.match(expression);
+    if (match?.[1]) return match[1].trim();
+  }
+  return "";
+}
+
+function atomHref(block: string): string {
+  const links = block.match(/<link\b[^>]*>/gi) || [];
+  for (const link of links) {
+    const rel = link.match(/\brel=["']([^"']+)["']/i)?.[1] || "alternate";
+    const href = link.match(/\bhref=["']([^"']+)["']/i)?.[1];
+    if (href && (!rel || rel === "alternate")) return decodeEntities(href);
+  }
+  return "";
+}
+
+export function parseFeedItems(xml: string, baseUrl: string, limit = 8): FeedCandidate[] {
+  const blocks = (xml || "").match(/<(?:item|entry)\b[\s\S]*?<\/(?:item|entry)\s*>/gi) || [];
+  const output: FeedCandidate[] = [];
+  const seen = new Set<string>();
+  for (const block of blocks) {
+    if (output.length >= Math.max(1, Math.min(limit, 20))) break;
+    const title = stripHtml(tagValue(block, ["title"]));
+    const rawUrl = tagValue(block, ["link", "id", "guid"]).replace(/^<!\[CDATA\[|\]\]>$/g, "") ||
+      atomHref(block);
+    const href = rawUrl ? decodeEntities(rawUrl).replace(/^<!\[CDATA\[|\]\]>$/g, "").trim() : "";
+    let url = "";
+    try { url = new URL(href, baseUrl).toString(); } catch { continue; }
+    if (!/^https?:$/i.test(new URL(url).protocol) || seen.has(url) || !title) continue;
+    seen.add(url);
+    const summary = stripHtml(tagValue(block, ["encoded", "content", "description", "summary"]));
+    const published = tagValue(block, [
+      "pubDate", "published", "updated", "date", "issued",
+    ]).replace(/^<!\[CDATA\[|\]\]>$/g, "").trim();
+    output.push({title, url, summary, publishedAt: published || null});
+  }
+  return output;
+}
+
+export function canonicaliseUrl(raw: string): string {
+  const parsed = new URL(raw);
+  parsed.hash = "";
+  for (const key of [...parsed.searchParams.keys()]) {
+    if (/^(utm_|fbclid|gclid|mc_cid|mc_eid|ref|source)$/i.test(key)) {
+      parsed.searchParams.delete(key);
+    }
+  }
+  if (parsed.pathname.length > 1) parsed.pathname = parsed.pathname.replace(/\/$/, "");
+  return parsed.toString();
+}
+
+export function scoreForDesk(title: string, body: string, keywords: unknown): {
+  score: number;
+  matched: string[];
+} {
+  const clean = Array.isArray(keywords) ? keywords : [];
+  const hayTitle = (title || "").toLocaleLowerCase();
+  const hayBody = (body || "").toLocaleLowerCase();
+  let titleHits = 0;
+  let bodyHits = 0;
+  const matched: string[] = [];
+  for (const raw of clean) {
+    const term = String(raw || "").trim().toLocaleLowerCase();
+    if (term.length < 2) continue;
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, "u");
+    const inTitle = pattern.test(hayTitle);
+    const inBody = pattern.test(hayBody);
+    if (inTitle || inBody) {
+      matched.push(String(raw).trim());
+      if (inTitle) titleHits++;
+      if (inBody) bodyHits++;
+    }
+  }
+  return {score: Math.min(100, titleHits * 25 + bodyHits * 8), matched};
+}
+
+export function segmentDurations(totalMinutes: number): number[] {
+  if (!Number.isInteger(totalMinutes) || totalMinutes < 1 || totalMinutes > 240) {
+    throw new Error("Programme duration must be an integer between 1 and 240 minutes");
+  }
+  if (totalMinutes === 30) return [2, 6, 5, 5, 4, 6, 2];
+  if (totalMinutes === 60) return [3, 12, 10, 10, 8, 12, 5];
+  if (totalMinutes === 15) return [2, 4, 3, 3, 3];
+  const weights = [8, 24, 18, 16, 14, 14, 6];
+  const allocated = weights.map(weight => Math.floor(totalMinutes * weight / 100));
+  let remainder = totalMinutes - allocated.reduce((sum, value) => sum + value, 0);
+  for (let i = 0; remainder > 0; i = (i + 1) % allocated.length) {
+    allocated[i]++;
+    remainder--;
+  }
+  return allocated.filter(value => value > 0);
+}
+
+export function mapCommonsLicence(name: string, url: string, copyrighted: string): string {
+  const value = `${name} ${url}`.toLowerCase();
+  if (["false", "0", "no"].includes((copyrighted || "").toLowerCase()) ||
+      value.includes("public domain") || value.includes("cc0")) return "public_domain";
+  if (value.includes("by-sa")) return "cc_by_sa";
+  if (value.includes("by-nc")) return "cc_by_nc";
+  if (value.includes("by-nd")) return "cc_by_nd";
+  if (value.includes("by 4") || value.includes("by 3") || value.includes("cc by")) return "cc_by";
+  return name || url ? "licence_identified_review_required" : "unknown";
+}
