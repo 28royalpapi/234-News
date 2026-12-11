@@ -142,14 +142,19 @@ jobs:
               )
               assert status.status_code == 200
               assert status.json()["approved"] is False
+              breaking_occurrence = next(
+                  row for row in client.get("/api/occurrences?days=8").json()
+                  if row["programme"] == "Daily Sector Watch"
+              )
               override = client.post(
-                  f"/api/occurrences/{first_occurrence['id']}/breaking-news",
+                  f"/api/occurrences/{breaking_occurrence['id']}/breaking-news",
                   json={"headline":"Major breaking public-interest development",
-                        "reason":"Urgent verified public safety update requires priority research.",
+                        "reason":"Urgent public-interest development requires priority research.",
                         "editor_name":"CI Editor"},
               )
               assert override.status_code == 200, override.text
               assert override.json()["breaking_news_override"] is True
+              assert override.json()["desks_created"] == 9
               assert override.json()["high_priority_desks"] == 12
               from app.db import SessionLocal
               from app.models import ProgrammeOccurrence
