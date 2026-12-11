@@ -32,6 +32,7 @@ jobs:
           ENABLE_SCHEDULER: "false"
         run: |
           python - <<'PY'
+          from pathlib import Path
           from fastapi.testclient import TestClient
           from app.main import app
 
@@ -57,6 +58,16 @@ jobs:
           assert "/api/archives/{archive_id}" in paths
           assert "/api/rundowns" in paths
           assert "/api/visual-assets" in paths
+
+          dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
+          dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
+          for panel_id in ("weekly-timetable", "pipeline", "rundowns", "archives",
+                           "story-dossiers", "briefs", "findings", "visuals", "sources"):
+              assert f'id="{panel_id}"' in dashboard_html
+          for renderer in ("renderWeeklyTimetable", "renderResearchPipeline",
+                           "renderRundowns", "renderArchives", "renderSavedVisualAssets",
+                           "renderSelectedDossier"):
+              assert f"function {renderer}" in dashboard_js
 
           with TestClient(app) as client:
               health = client.get("/api/health")
@@ -123,6 +134,17 @@ jobs:
               )
               assert archived.status_code == 200, archived.text
               assert archived.json()["archived"] is True
+              archive_pipeline = client.get("/api/research-pipeline?limit=40")
+              assert archive_pipeline.status_code == 200
+              archive_row = next(
+                  row for row in archive_pipeline.json()
+                  if row["occurrence_id"] == first_occurrence["id"]
+              )
+              assert archive_row["archive_ready"] is True
+              assert archive_row["research_status"] == "awaiting_archive_confirmation"
+              archive_detail = client.get(f"/api/archives/{archived.json()['archive_id']}")
+              assert archive_detail.status_code == 200
+              assert archive_detail.json()["snapshot"]["programme"]["timezone"] == "Africa/Lagos"
               repeated_archive = client.post(
                   f"/api/occurrences/{first_occurrence['id']}/archive",
                   json={"archived_by": "CI Editor", "notes": "Idempotency check."},
