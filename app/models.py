@@ -219,6 +219,11 @@ class ProgrammeOccurrence(Base):
     end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     timezone_name: Mapped[str] = mapped_column(String(80), default="Africa/Lagos")
     status: Mapped[str] = mapped_column(String(40), default="scheduled")
+    breaking_news_override: Mapped[bool] = mapped_column(Boolean, default=False)
+    breaking_news_headline: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    breaking_news_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    breaking_news_by: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    breaking_news_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ResearchTask(Base):
