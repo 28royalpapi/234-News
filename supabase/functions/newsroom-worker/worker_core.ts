@@ -76,7 +76,7 @@ export function canonicaliseUrl(raw: string): string {
   const parsed = new URL(raw);
   parsed.hash = "";
   for (const key of [...parsed.searchParams.keys()]) {
-    if (/^(utm_|fbclid|gclid|mc_cid|mc_eid|ref|source)$/i.test(key)) {
+    if (/^(utm_.*|fbclid|gclid|mc_cid|mc_eid|ref|source)$/i.test(key)) {
       parsed.searchParams.delete(key);
     }
   }
