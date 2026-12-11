@@ -430,9 +430,9 @@ async function refresh() {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
       api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
-      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets")
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -457,9 +457,20 @@ async function refresh() {
     renderBriefs(briefs);
     renderSources(sources);
     renderSourceRegistry(registry);
-    $("engine-state").textContent = "API and database reachable";
-    $("readiness-pill").textContent = "Operational foundation";
-    $("readiness-pill").className = "status-pill status-good";
+    const worker = health.worker || {};
+    if (!worker.enabled) {
+      $("engine-state").textContent = "API and database reachable · background scheduler disabled";
+      $("readiness-pill").textContent = "Scheduler disabled";
+      $("readiness-pill").className = "status-pill status-neutral";
+    } else if (worker.state === "healthy") {
+      $("engine-state").textContent = "Background worker heartbeat active · "+Number(worker.heartbeat_age_seconds)+"s ago";
+      $("readiness-pill").textContent = "Worker heartbeat healthy";
+      $("readiness-pill").className = "status-pill status-good";
+    } else {
+      $("engine-state").textContent = "Background worker "+String(worker.state || "unknown").replaceAll("_"," ")+" · Redis "+String(worker.redis || "unknown");
+      $("readiness-pill").textContent = "Worker not healthy";
+      $("readiness-pill").className = "status-pill status-warn";
+    }
     $("llm-readiness").textContent = readiness.llm.detail;
     $("llm-pill").textContent = readiness.llm.status.replaceAll("_"," ");
   } catch (error) {
@@ -527,6 +538,7 @@ document.addEventListener("click", async (event) => {
     });
     button.textContent = result.reuse_approved ? "Rights cleared" : "Not cleared";
     showToast("Rights review saved. Event authenticity still requires separate editorial confirmation.");
+    await refresh();
   } catch (error) {
     button.disabled = false;
     button.textContent = "I reviewed these rights — clear";
@@ -546,6 +558,7 @@ $("visual-search-form").addEventListener("submit", async (event) => {
     const result = await api("/api/visual-research/search?query="+encodeURIComponent(query)+"&limit=8",{method:"POST"});
     renderVisualCandidates(result.candidates);
     showToast(result.candidate_count+" media candidates saved. None are cleared for broadcast.");
+    renderSavedVisualAssets(await api("/api/visual-assets"));
   } catch (error) {
     $("visual-results").innerHTML = '<div class="empty-state">Visual research failed. '+esc(error.message)+'</div>';
     showToast("Visual research failed: "+error.message);
