@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import CRAWL_MAX_ARTICLES_PER_SOURCE
 from app.models import Article, CrawlEvent, Source
+from app.services.dossiers import ensure_article_dossier
 from app.services.crawler import discover_and_crawl
 from app.services.dedup import canonicalize_url, content_fingerprint, syndication_key, title_signature
 
@@ -27,6 +28,7 @@ async def crawl_source(db: Session, source: Source, limit: int | None = None) ->
             existing = db.query(Article).filter(Article.canonical_url == canonical).first()
             if existing:
                 existing.retrieved_at = datetime.now(timezone.utc)
+                ensure_article_dossier(db, existing, source.category)
                 continue
 
             fingerprint = content_fingerprint(item.title, item.text)
@@ -43,7 +45,7 @@ async def crawl_source(db: Session, source: Source, limit: int | None = None) ->
             if group is None:
                 group = syndication_key(item.original_publisher_url, fingerprint, signature)
 
-            db.add(Article(
+            article = Article(
                 source_id=source.id,
                 title=item.title,
                 canonical_url=canonical,
@@ -60,7 +62,10 @@ async def crawl_source(db: Session, source: Source, limit: int | None = None) ->
                 title_signature=signature,
                 syndication_group=group,
                 original_publisher_url=item.original_publisher_url,
-            ))
+            )
+            db.add(article)
+            db.flush()
+            ensure_article_dossier(db, article, source.category)
             saved += 1
 
         source.last_success_at = datetime.now(timezone.utc)
