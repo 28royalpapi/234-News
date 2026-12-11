@@ -22,7 +22,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, SourceObservation,
+    VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
 )
 from app.services.editorial import resolve_theme
 from app.services.evidence import article_evidence_matches
@@ -30,7 +30,9 @@ from app.services.freshness import classify_freshness
 from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
-from app.services.verification import independent_article_groups, has_primary_source_evidence
+from app.services.verification import (
+    approval_allowed, independent_article_groups, has_primary_source_evidence,
+)
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
 
@@ -1100,6 +1102,9 @@ def get_dossier(story_id: str, db: Session = Depends(get_db)):
     corrections = db.query(StoryCorrection).filter(
         StoryCorrection.story_id == story_id
     ).order_by(StoryCorrection.created_at).all()
+    decisions = db.query(EditorialDecision).filter(
+        EditorialDecision.story_id == story_id
+    ).order_by(EditorialDecision.created_at).all()
     return {
         "story": {
             "id": story.id, "headline": story.headline, "summary": story.summary,
@@ -1121,6 +1126,12 @@ def get_dossier(story_id: str, db: Session = Depends(get_db)):
             "revised_summary": row.revised_summary, "reason": row.reason,
             "corrected_by": row.corrected_by,
         } for row in corrections],
+        "editorial_decisions": [{
+            "created_at": row.created_at.isoformat(),
+            "decision": row.decision,
+            "editor_name": row.editor_name,
+            "reason": row.reason,
+        } for row in decisions],
     }
 
 
@@ -1163,6 +1174,68 @@ def verify_story(story_id: str, payload: StoryVerify, db: Session = Depends(get_
     db.commit()
     return {"updated": True, "verification_status": story.verification_status,
             "evidence_records": len(evidence_rows)}
+
+
+
+
+class EditorialDecisionCreate(BaseModel):
+    decision: str = Field(pattern="^(approve|reject|hold)$")
+    editor_name: str = Field(min_length=2, max_length=180)
+    reason: str = Field(min_length=8, max_length=4000)
+
+
+@app.post("/api/stories/{story_id}/editorial-decision", dependencies=[Depends(require_operator)])
+def record_editorial_decision(
+    story_id: str,
+    payload: EditorialDecisionCreate,
+    db: Session = Depends(get_db),
+):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(404, "Story not found")
+
+    evidence_rows = db.query(Evidence).filter(Evidence.story_id == story_id).all()
+    article_ids = {item.article_id for item in evidence_rows if item.article_id}
+    articles = db.query(Article).filter(Article.id.in_(article_ids)).all() if article_ids else []
+    articles_by_id = {article.id: article for article in articles}
+    source_ids = {article.source_id for article in articles if article.source_id}
+    sources = db.query(Source).filter(Source.id.in_(source_ids)).all() if source_ids else []
+    sources_by_id = {source.id: source for source in sources}
+
+    if payload.decision == "approve" and not approval_allowed(
+        story.verification_status, evidence_rows, articles_by_id, sources_by_id
+    ):
+        raise HTTPException(
+            409,
+            "Approval is blocked. The story must first be corroborated by two independent "
+            "full-article source groups or confirmed by full-article evidence from a registered primary source.",
+        )
+
+    decision = EditorialDecision(
+        story_id=story.id,
+        decision=payload.decision,
+        editor_name=payload.editor_name,
+        reason=payload.reason,
+    )
+    db.add(decision)
+    if payload.decision == "approve":
+        story.editorial_status = "approved"
+        story.requires_editorial_review = False
+    elif payload.decision == "reject":
+        story.editorial_status = "rejected"
+        story.requires_editorial_review = True
+    else:
+        story.editorial_status = "on_hold"
+        story.requires_editorial_review = True
+    story.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {
+        "recorded": True,
+        "decision_id": decision.id,
+        "decision": decision.decision,
+        "editorial_status": story.editorial_status,
+        "requires_editorial_review": story.requires_editorial_review,
+    }
 
 
 class StoryCorrectionCreate(BaseModel):
