@@ -51,6 +51,7 @@ jobs:
           assert "/api/occurrences/{occurrence_id}/research-status" in paths
           assert "/api/visual-assets/{asset_id}" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
+          assert "/api/stories/{story_id}/editorial-decision" in paths
 
           with TestClient(app) as client:
               health = client.get("/api/health")
@@ -187,6 +188,21 @@ jobs:
               assert dossier.status_code == 200
               assert len(dossier.json()["evidence"]) == 1
               assert "commission published" in dossier.json()["evidence"][0]["evidence_excerpt"].lower()
+              blocked_approval = client.post(
+                  f"/api/stories/{dossier_id}/editorial-decision",
+                  json={"decision": "approve", "editor_name": "CI Editor",
+                        "reason": "Cannot approve an unverified story."},
+              )
+              assert blocked_approval.status_code == 409
+              held = client.post(
+                  f"/api/stories/{dossier_id}/editorial-decision",
+                  json={"decision": "hold", "editor_name": "CI Editor",
+                        "reason": "Hold pending independent verification."},
+              )
+              assert held.status_code == 200, held.text
+              updated_dossier = client.get(f"/api/dossiers/{dossier_id}")
+              assert updated_dossier.json()["editorial_decisions"][0]["decision"] == "hold"
+              assert updated_dossier.json()["story"]["editorial_status"] == "on_hold"
               repeated = client.post(f"/api/articles/{article_id}/dossier", json={})
               assert repeated.status_code == 200
               assert repeated.json()["existing"] is True
