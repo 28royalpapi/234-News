@@ -71,6 +71,7 @@ def test_breaking_news_override_reassigns_all_twelve_desks_at_high_priority():
         db.flush()
 
         created = assign_occurrence_desks(db,occurrence)
+        db.flush()
         rows = db.query(ResearchAssignment).filter(
             ResearchAssignment.occurrence_id == occurrence.id
         ).all()
