@@ -1875,6 +1875,8 @@ def source_health(db: Session = Depends(get_db)):
         "not_checked": sum(1 for r in rows if r.last_status == "not_checked"),
         "success": sum(1 for r in rows if r.last_status in {"success", "no_items"}),
         "failed": sum(1 for r in rows if r.last_status == "failed"),
+        "blocked": sum(1 for r in rows if r.last_status == "blocked"),
+        "no_items": sum(1 for r in rows if r.last_status == "no_items"),
         "sources": [{
             "id": r.id, "name": r.name, "url": r.url,
             "status": r.last_status, "active": r.active,
