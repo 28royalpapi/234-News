@@ -152,6 +152,11 @@ jobs:
                   row for row in client.get("/api/occurrences?days=8").json()
                   if row["programme"] == "Daily Sector Watch"
               )
+              initial_breaking_desks = [
+                  row for row in client.get("/api/assignments?limit=500").json()
+                  if row["occurrence_id"] == breaking_occurrence["id"]
+              ]
+              assert 1 <= len(initial_breaking_desks) <= 12
               override = client.post(
                   f"/api/occurrences/{breaking_occurrence['id']}/breaking-news",
                   json={"headline":"Major breaking public-interest development",
@@ -160,8 +165,13 @@ jobs:
               )
               assert override.status_code == 200, override.text
               assert override.json()["breaking_news_override"] is True
-              assert override.json()["desks_created"] == 9
+              assert override.json()["desks_created"] == 12 - len(initial_breaking_desks)
               assert override.json()["high_priority_desks"] == 12
+              expanded_breaking_desks = [
+                  row for row in client.get("/api/assignments?limit=500").json()
+                  if row["occurrence_id"] == breaking_occurrence["id"]
+              ]
+              assert len(expanded_breaking_desks) == 12
               breaking_tasks = [
                   row for row in client.get("/api/tasks?limit=500").json()
                   if row["occurrence_id"] == breaking_occurrence["id"]
