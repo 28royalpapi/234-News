@@ -72,6 +72,25 @@ export function parseFeedItems(xml: string, baseUrl: string, limit = 8): FeedCan
   return output;
 }
 
+export function isLikelyArticleCandidate(title: string, url: string, homepage: string): boolean {
+  const cleanTitle = stripHtml(title || "").toLowerCase();
+  const blockedTitle = /^(home|homepage|about|about us|our history|history|contact|contact us|privacy policy|terms|search|login|register)(?:\\s*[|–—:-].*)?$/i;
+  if (!cleanTitle || blockedTitle.test(cleanTitle)) return false;
+  let candidate: URL, base: URL;
+  try {
+    candidate = new URL(url, homepage);
+    base = new URL(homepage);
+  } catch { return false; }
+  if (!["http:","https:"].includes(candidate.protocol)) return false;
+  if (candidate.hostname.toLowerCase() !== base.hostname.toLowerCase()) return false;
+  if (candidate.pathname === "/" || /\\.(?:pdf|docx?|xlsx?|pptx?|zip|jpg|png|mp4|mp3)$/i.test(candidate.pathname)) return false;
+  if (/^\\/(?:about|history|contact|privacy|terms|category|tag|author|search|page|wp-admin|wp-content|wp-json|feed)(?:\\/|$)/i.test(candidate.pathname)) return false;
+  const hostBrand = base.hostname.replace(/^www\\./i,"").split(".")[0].toLowerCase();
+  if (cleanTitle.replace(/[^a-z0-9]/g,"") === hostBrand.replace(/[^a-z0-9]/g,"")) return false;
+  if (cleanTitle.includes("our history") || cleanTitle.includes("privacy policy")) return false;
+  return true;
+}
+
 export function canonicaliseUrl(raw: string): string {
   const parsed = new URL(raw);
   parsed.hash = "";
