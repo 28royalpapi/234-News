@@ -1,5 +1,6 @@
 import {
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
+  routeResearchDesks,
   scoreForDesk, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
