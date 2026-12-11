@@ -5,7 +5,7 @@ This is a research capability for a later presenter-production phase, not a subs
 ## Recommended open-source building blocks
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp): retrieve public video metadata and, where permitted, caption/subtitle files. Prefer metadata and captions; downloading audio/video must be limited to material the newsroom is authorised to download and process.
-- [youtube-transcript-api](https://github.com/jdepoix/youtube-transcript-api): retrieve available captions and timed transcript segments without a paid transcription API. It relies on an unofficial interface and can break or be rate-limited.
+- [youtube-transcript-api](https://github.com/jdepoix/youtube-transcript-api): retrieve available captions and timed transcript segments without a paid transcription API. It relies on an undocumented interface and can break or be rate-limited; its maintainers also document that YouTube blocks many cloud-provider IP ranges, so cloud retrieval must be treated as best-effort rather than guaranteed.
 - [faster-whisper](https://github.com/SYSTRAN/faster-whisper): local speech-to-text fallback when captions are unavailable and audio processing is authorised.
 - [WhisperX](https://github.com/m-bain/whisperX): optional word-level alignment and speaker diarisation for authorised recordings. Speaker labels are technical estimates, not identity verification.
 - [FFmpeg](https://github.com/FFmpeg/FFmpeg): sample frames and extract audio from authorised video for timing and production analysis.
@@ -30,7 +30,7 @@ Aggregate patterns across multiple presenters and programmes. Keep a human revie
 
 - Prefer channels and videos that the newsroom owns, has permission to analyse, or that are explicitly licensed for the intended processing.
 - Public availability does not mean permission to download, republish, train on, or reuse the footage.
-- Respect YouTube terms, copyright, privacy, access restrictions and channel-level permissions. Do not bypass membership, regional, age or bot restrictions.
+- Respect YouTube terms, copyright, privacy, access restrictions and channel-level permissions. Do not bypass membership, regional, age or bot restrictions. Do not add paid rotating proxies just to evade platform blocks; record the failure and use authorised source files or captions instead.
 - Do not clone a presenter's face or voice, impersonate them, or train a model to reproduce their identifiable delivery. Learn general presentation patterns only.
 - Keep transcripts and sampled frames linked to their source and licence/permission record. Never use a transcript as independent corroboration of the news claim made in the video.
 - Distinguish human-uploaded captions from automatic captions and local ASR. Preserve confidence/quality warnings and timestamp references.
