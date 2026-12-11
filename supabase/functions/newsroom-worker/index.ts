@@ -818,20 +818,25 @@ async function searchVisuals(occurrenceId: string, assignments: any[]): Promise<
 }
 
 async function makeRundown(occurrence:any, programme:any, assignments:any[]): Promise<boolean> {
-  const {data:existing} = await supabase.from("rundowns").select("id")
+  const {data:existing,error:existingError} = await supabase.from("rundowns")
+    .select("id,occurrence_id")
     .eq("occurrence_id",occurrence.id).maybeSingle();
-  if (existing) return false;
+  if (existingError) throw existingError;
+  const isNew = !existing;
+  const rundownId = existing?.id || crypto.randomUUID();
   const duration = Number(occurrence.duration_minutes || programme.default_duration_minutes || 30);
   const durations = segmentDurations(duration);
   const assignmentIds = assignments.map(row=>row.id);
-  const {data:findings} = assignmentIds.length
+  const {data:findings,error:findingsError} = assignmentIds.length
     ? await supabase.from("research_findings").select("article_id,relevance_score")
       .in("assignment_id",assignmentIds).order("relevance_score",{ascending:false}).limit(40)
-    : {data:[] as any[]};
+    : {data:[] as any[],error:null};
+  if (findingsError) throw findingsError;
   const candidateIds = [...new Set((findings||[]).map(row=>row.article_id))];
-  const {data:articles} = candidateIds.length
+  const {data:articles,error:articlesError} = candidateIds.length
     ? await supabase.from("articles").select("*").in("id",candidateIds)
-    : {data:[] as any[]};
+    : {data:[] as any[],error:null};
+  if (articlesError) throw articlesError;
   const {data:evidenceLinks,error:evidenceError} = candidateIds.length
     ? await supabase.from("evidence").select("article_id,story_id").in("article_id",candidateIds)
     : {data:[] as any[],error:null};
@@ -858,18 +863,33 @@ async function makeRundown(occurrence:any, programme:any, assignments:any[]): Pr
     relevance_score:(findings||[]).find(row=>row.article_id===id)?.relevance_score||0,
     story_ids:storyIdsByArticle.get(id)||[],
   })).filter(row=>row.id).slice(0,6);
-  const rundownId = crypto.randomUUID();
-  const shortage = duration; // Candidate leads are not yet verified, approved scripts.
-  const {error:rundownError} = await supabase.from("rundowns").insert({
-    id:rundownId,occurrence_id:occurrence.id,target_duration_minutes:duration,
-    shortage_minutes:shortage,status:"draft_needs_editorial_content",
-  });
-  if (rundownError) throw rundownError;
+  const shortage = duration; // Unverified source leads do not satisfy approved airtime.
+  if (isNew) {
+    const {error} = await supabase.from("rundowns").insert({
+      id:rundownId,occurrence_id:occurrence.id,target_duration_minutes:duration,
+      shortage_minutes:shortage,status:"draft_needs_editorial_content",
+    });
+    if (error) throw error;
+  } else {
+    const {error} = await supabase.from("rundowns").update({
+      target_duration_minutes:duration,
+      shortage_minutes:shortage,
+      status:"draft_needs_editorial_content",
+    }).eq("id",rundownId);
+    if (error) throw error;
+  }
   const titles = [
     "Opening and headlines","Main development","Sector report","Policy and infrastructure",
     "Data, evidence and context","Interview or discussion","Closing and next developments",
   ];
-  const segments = durations.map((minutes,index)=>{
+  const {data:existingSegments,error:segmentFetchError} = await supabase.from("rundown_segments")
+    .select("id,position,narration")
+    .eq("rundown_id",rundownId);
+  if (segmentFetchError) throw segmentFetchError;
+  const existingByPosition = new Map((existingSegments||[]).map(row=>[row.position,row]));
+  const inserts:any[] = [];
+  for (const [index,minutes] of durations.entries()) {
+    const position = index+1;
     const article = rows[index] || null;
     const facts = article ? [{
       kind:"candidate_source_lead",
@@ -884,42 +904,65 @@ async function makeRundown(occurrence:any, programme:any, assignments:any[]): Pr
       feed_summary_only:article.feed_summary,
       syndication_group:article.syndication_group,
     }] : [];
-    return {
-      id:crypto.randomUUID(),rundown_id:rundownId,position:index+1,
-      title:titles[index] || `Supporting report ${index+1}`,
+    const segmentVisuals = article
+      ? article.story_ids.flatMap((storyId:string) => assetsByStory.get(storyId)||[])
+          .map((asset:any,assetIndex:number) => buildVisualCue(asset,assetIndex+1))
+      : [];
+    const visualCues = segmentVisuals.length
+      ? segmentVisuals
+      : [{
+          cue_order:1,
+          production_action:"visual_research_required",
+          continue_presenter_audio:true,
+          return_to_presenter:true,
+          note:article
+            ? "No story-linked visual asset is stored; do not substitute unrelated media."
+            : "No source lead is assigned to this segment.",
+        }];
+    const existingSegment = existingByPosition.get(position);
+    const values = {
+      title:titles[index] || `Supporting report ${position}`,
       duration_minutes:minutes,
-      narration:"",
-      target_narration_words:Math.round(minutes*135*0.55),
-      speaking_rate_wpm:135,
-      transition_instructions:index===0 ? "Open with the confirmed programme title and editorially approved headlines." :
-        "Transition only after the editor approves the preceding segment.",
       facts,
       evidence_refs:article ? [article.id] : [],
-      visual_cues:article
-        ? article.story_ids.flatMap((storyId:string) => assetsByStory.get(storyId)||[])
-            .map((asset:any,index:number) => buildVisualCue(asset,index+1))
-            .concat((article.story_ids.flatMap((storyId:string) => assetsByStory.get(storyId)||[]).length)
-              ? []
-              : [{
-                  cue_order:1,
-                  production_action:"visual_research_required",
-                  continue_presenter_audio:true,
-                  return_to_presenter:true,
-                  note:"No story-linked visual asset is stored; do not substitute unrelated media.",
-                }])
-        : [{
-            cue_order:1,
-            production_action:"visual_research_required",
-            note:"No source lead is assigned to this segment.",
-          }],
+      visual_cues:visualCues,
       editorial_status:article ? "needs_verification" : "needs_research",
     };
-  });
-  const {error:segmentError} = await supabase.from("rundown_segments").insert(segments);
-  if (segmentError) throw segmentError;
-  return true;
+    if (existingSegment) {
+      // A later checkpoint may refresh facts and visuals, but it must never erase an editor's narration.
+      const updateValues:any = {...values};
+      if (!String(existingSegment.narration||"").trim()) {
+        updateValues.narration = "";
+        updateValues.target_narration_words = Math.round(minutes*135*0.55);
+        updateValues.speaking_rate_wpm = 135;
+        updateValues.transition_instructions = position===1
+          ? "Open with the programme title and editor-approved headlines."
+          : "Transition only after the editor approves the preceding segment.";
+      }
+      const {error} = await supabase.from("rundown_segments")
+        .update(updateValues).eq("id",existingSegment.id);
+      if (error) throw error;
+    } else {
+      inserts.push({
+        id:crypto.randomUUID(),
+        rundown_id:rundownId,
+        position,
+        narration:"",
+        target_narration_words:Math.round(minutes*135*0.55),
+        speaking_rate_wpm:135,
+        transition_instructions:position===1
+          ? "Open with the programme title and editor-approved headlines."
+          : "Transition only after the editor approves the preceding segment.",
+        ...values,
+      });
+    }
+  }
+  if (inserts.length) {
+    const {error} = await supabase.from("rundown_segments").insert(inserts);
+    if (error) throw error;
+  }
+  return isNew;
 }
-
 async function archiveOccurrence(occurrence:any, programme:any, assignments:any[]): Promise<boolean> {
   const {data:existing} = await supabase.from("programme_archives").select("id")
     .eq("occurrence_id",occurrence.id).maybeSingle();
