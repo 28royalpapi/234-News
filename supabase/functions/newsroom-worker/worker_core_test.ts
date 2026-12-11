@@ -1,5 +1,5 @@
 import {
-  canonicaliseUrl, mapCommonsLicence, parseFeedItems,
+  canonicaliseUrl, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   scoreForDesk, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
@@ -47,5 +47,19 @@ Deno.test("unknown Commons rights are not auto-cleared", () => {
   if (mapCommonsLicence("", "", "") !== "unknown") throw new Error("Unknown licence was not retained");
   if (mapCommonsLicence("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/", "true") !== "cc_by") {
     throw new Error("CC BY classification failed");
+  }
+});
+
+
+Deno.test("homepage discovery rejects institutional navigation but accepts article links", () => {
+  const { isLikelyArticleCandidate } = requireCore();
+  if (isLikelyArticleCandidate("Our History | NUPRC", "https://nuprc.gov.ng/history", "https://nuprc.gov.ng/")) {
+    throw new Error("History/navigation page should not be treated as a news article");
+  }
+  if (isLikelyArticleCandidate("NUPRC - Nigerian Upstream Petroleum Regulatory Commission", "https://nuprc.gov.ng/", "https://nuprc.gov.ng/")) {
+    throw new Error("Institution homepage should not be treated as an article");
+  }
+  if (!isLikelyArticleCandidate("2027 Elections: Coalition to Unveil Candidate", "https://www.tvcnews.tv/2027-elections-coalition-to-unveil-candidate/", "https://www.tvcnews.tv/")) {
+    throw new Error("Actual publisher story should remain eligible");
   }
 });
