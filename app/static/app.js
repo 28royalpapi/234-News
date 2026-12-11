@@ -496,18 +496,31 @@ async function refresh() {
     renderBriefs(briefs);
     renderSources(sources);
     renderSourceRegistry(registry);
+    const autonomous = health.autonomous_worker || {};
     const worker = health.worker || {};
-    if (!worker.enabled) {
-      $("engine-state").textContent = "API and database reachable · background scheduler disabled";
-      $("readiness-pill").textContent = "Scheduler disabled";
-      $("readiness-pill").className = "status-pill status-neutral";
+    if (autonomous.state === "healthy") {
+      $("engine-state").textContent =
+        "Cloud autonomous worker healthy · last run "+Number(autonomous.last_run_age_seconds)+"s ago · "+
+        Number(autonomous.tasks_completed)+" tasks completed";
+      $("readiness-pill").textContent = "Cloud worker active";
+      $("readiness-pill").className = "status-pill status-good";
+    } else if (autonomous.state === "running") {
+      $("engine-state").textContent = "Cloud autonomous worker is processing persisted research tasks.";
+      $("readiness-pill").textContent = "Cloud worker processing";
+      $("readiness-pill").className = "status-pill status-good";
+    } else if (autonomous.scheduled) {
+      $("engine-state").textContent = "Cloud worker "+String(autonomous.state || "unknown").replaceAll("_"," ")+
+        " · last run "+String(autonomous.last_run_status || "none");
+      $("readiness-pill").textContent = "Cloud worker needs attention";
+      $("readiness-pill").className = "status-pill status-warn";
     } else if (worker.state === "healthy") {
-      $("engine-state").textContent = "Background worker heartbeat active · "+Number(worker.heartbeat_age_seconds)+"s ago";
-      $("readiness-pill").textContent = "Worker heartbeat healthy";
+      $("engine-state").textContent = "Local background worker heartbeat active · "+Number(worker.heartbeat_age_seconds)+"s ago";
+      $("readiness-pill").textContent = "Local worker healthy";
       $("readiness-pill").className = "status-pill status-good";
     } else {
-      $("engine-state").textContent = "Background worker "+String(worker.state || "unknown").replaceAll("_"," ")+" · Redis "+String(worker.redis || "unknown");
-      $("readiness-pill").textContent = "Worker not healthy";
+      $("engine-state").textContent = "Cloud worker "+String(autonomous.state || "not configured").replaceAll("_"," ")+
+        " · local scheduler "+String(worker.state || "unknown").replaceAll("_"," ");
+      $("readiness-pill").textContent = "Worker status unavailable";
       $("readiness-pill").className = "status-pill status-warn";
     }
     $("llm-readiness").textContent = readiness.llm.detail;
