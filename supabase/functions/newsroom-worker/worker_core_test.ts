@@ -52,7 +52,6 @@ Deno.test("unknown Commons rights are not auto-cleared", () => {
 
 
 Deno.test("homepage discovery rejects institutional navigation but accepts article links", () => {
-  const { isLikelyArticleCandidate } = requireCore();
   if (isLikelyArticleCandidate("Our History | NUPRC", "https://nuprc.gov.ng/history", "https://nuprc.gov.ng/")) {
     throw new Error("History/navigation page should not be treated as a news article");
   }
