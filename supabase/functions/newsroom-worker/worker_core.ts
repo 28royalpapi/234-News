@@ -304,37 +304,37 @@ export function extractObservationCandidates(
     {
       metric: "headline_inflation",
       categories: ["economy", "finance", "business"],
-      pattern: /\bheadline inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      pattern: /\bheadline inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
       unit: () => "%",
     },
     {
       metric: "food_inflation",
       categories: ["economy", "finance", "business"],
-      pattern: /\bfood inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      pattern: /\bfood inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
       unit: () => "%",
     },
     {
       metric: "core_inflation",
       categories: ["economy", "finance", "business"],
-      pattern: /\bcore inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      pattern: /\bcore inflation(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
       unit: () => "%",
     },
     {
       metric: "inflation_rate",
       categories: ["economy", "finance", "business"],
-      pattern: /\binflation rate\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      pattern: /\binflation rate\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
       unit: () => "%",
     },
     {
       metric: "monetary_policy_rate",
       categories: ["finance", "economy"],
-      pattern: /(?:\bmonetary policy rate\b|\bMPR\b)[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      pattern: /(?:\bmonetary policy rate\b|\bMPR\b)[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
       unit: () => "%",
     },
     {
       metric: "gdp_growth",
       categories: ["economy", "finance", "business"],
-      pattern: /\b(?:real\s+)?GDP growth(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)\b/i,
+      pattern: /\b(?:real\s+)?GDP growth(?: rate)?\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
       unit: () => "%",
     },
     {
