@@ -505,6 +505,7 @@ async function refresh() {
     $("stat-tasks").textContent = data.counts.queued_tasks;
     $("stat-findings").textContent = data.counts.research_findings;
     $("stat-briefs").textContent = data.counts.briefs_for_editorial_review;
+    $("stat-model-briefs").textContent = data.counts.briefs_awaiting_ai_model;
     renderSchedule(data.today_schedule);
     renderWeeklyTimetable(programmes,catalogue);
     populateNewSlotOptions(catalogue);
