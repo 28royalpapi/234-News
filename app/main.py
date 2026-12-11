@@ -565,8 +565,21 @@ def list_articles(limit: int = Query(default=30, ge=1, le=100), db: Session = De
 
 
 @app.get("/api/tasks", dependencies=[Depends(require_operator)])
-def list_tasks(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
-    rows = db.query(ResearchTask).order_by(ResearchTask.scheduled_at.desc()).limit(limit).all()
+def list_tasks(
+    limit: int = Query(default=100, ge=1, le=500),
+    occurrence_id: str | None = None,
+    stage: str | None = None,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+):
+    query = db.query(ResearchTask)
+    if occurrence_id:
+        query = query.filter(ResearchTask.occurrence_id == occurrence_id)
+    if stage:
+        query = query.filter(ResearchTask.stage == stage)
+    if status:
+        query = query.filter(ResearchTask.status == status)
+    rows = query.order_by(ResearchTask.scheduled_at.desc()).limit(limit).all()
     return [{
         "id": r.id, "occurrence_id": r.occurrence_id, "stage": r.stage,
         "scheduled_at": r.scheduled_at.isoformat(), "status": r.status,
