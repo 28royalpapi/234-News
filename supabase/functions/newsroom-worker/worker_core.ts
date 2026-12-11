@@ -298,7 +298,7 @@ export function extractObservationCandidates(
 ): ObservationCandidate[] {
   const categoryKey = (category || "").toLowerCase();
   const fullText = [title || "", body || ""].join(". ").replace(/\s+/g, " ").trim();
-  if (fullText.length < 250) return [];
+  if (fullText.length < 100) return [];
 
   const specs: Array<{ metric: string; categories: string[]; pattern: RegExp; unit: (raw: string) => string }> = [
     {
