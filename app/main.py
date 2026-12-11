@@ -20,7 +20,7 @@ from app.config import (
 from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
 from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
-    Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence,
+    Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
     VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
 )
@@ -1176,6 +1176,219 @@ def verify_story(story_id: str, payload: StoryVerify, db: Session = Depends(get_
             "evidence_records": len(evidence_rows)}
 
 
+
+
+
+
+class ArchiveConfirmation(BaseModel):
+    archived_by: str = Field(min_length=2, max_length=180)
+    notes: str = Field(default="", max_length=4000)
+
+
+@app.get("/api/archives", dependencies=[Depends(require_operator)])
+def list_programme_archives(limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)):
+    rows = db.query(ProgrammeArchive).order_by(
+        ProgrammeArchive.archived_at.desc()
+    ).limit(limit).all()
+    return [{
+        "id": row.id,
+        "occurrence_id": row.occurrence_id,
+        "archived_by": row.archived_by,
+        "notes": row.notes,
+        "archived_at": row.archived_at.isoformat(),
+        "snapshot": row.archive_snapshot,
+    } for row in rows]
+
+
+@app.post("/api/occurrences/{occurrence_id}/archive", dependencies=[Depends(require_operator)])
+def archive_programme_occurrence(
+    occurrence_id: str,
+    payload: ArchiveConfirmation,
+    db: Session = Depends(get_db),
+):
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == occurrence_id
+    ).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    existing = db.query(ProgrammeArchive).filter(
+        ProgrammeArchive.occurrence_id == occurrence_id
+    ).first()
+    if existing:
+        return {
+            "archived": True, "existing": True,
+            "archive_id": existing.id, "archived_at": existing.archived_at.isoformat(),
+        }
+    if occurrence.status != "awaiting_archive_confirmation":
+        raise HTTPException(
+            409,
+            "The programme can only be archived after its after-broadcast checkpoint "
+            "has placed it in awaiting_archive_confirmation.",
+        )
+
+    slot = db.query(ProgrammeSlot).filter(ProgrammeSlot.id == occurrence.slot_id).first()
+    programme = db.query(Programme).filter(Programme.id == slot.programme_id).first() if slot else None
+    rundown = db.query(Rundown).filter(Rundown.occurrence_id == occurrence_id).first()
+    segments = db.query(RundownSegment).filter(
+        RundownSegment.rundown_id == rundown.id
+    ).order_by(RundownSegment.position).all() if rundown else []
+    assignments = db.query(ResearchAssignment).filter(
+        ResearchAssignment.occurrence_id == occurrence_id
+    ).all()
+    assignment_ids = [row.id for row in assignments]
+    findings = db.query(ResearchFinding).filter(
+        ResearchFinding.assignment_id.in_(assignment_ids)
+    ).all() if assignment_ids else []
+
+    article_ids = {row.article_id for row in findings}
+    evidence_rows = []
+    story_ids = set()
+    if programme:
+        story_ids.update(row.id for row in db.query(Story).filter(
+            Story.programme_id == programme.id
+        ).all())
+    if article_ids:
+        evidence_rows = db.query(Evidence).filter(Evidence.article_id.in_(article_ids)).all()
+        story_ids.update(row.story_id for row in evidence_rows)
+    stories = db.query(Story).filter(Story.id.in_(story_ids)).all() if story_ids else []
+    article_ids.update(row.article_id for row in evidence_rows if row.article_id)
+    for story_id in story_ids:
+        evidence_rows.extend(db.query(Evidence).filter(Evidence.story_id == story_id).all())
+    articles = db.query(Article).filter(Article.id.in_(article_ids)).all() if article_ids else []
+    correction_rows = db.query(StoryCorrection).filter(
+        StoryCorrection.story_id.in_(story_ids)
+    ).all() if story_ids else []
+    decision_rows = db.query(EditorialDecision).filter(
+        EditorialDecision.story_id.in_(story_ids)
+    ).all() if story_ids else []
+    visual_rows = db.query(VisualAsset).filter(
+        VisualAsset.story_id.in_(story_ids)
+    ).all() if story_ids else []
+    briefs = db.query(ResearchBrief).filter(
+        ResearchBrief.occurrence_id == occurrence_id
+    ).all()
+
+    snapshot = {
+        "programme": {
+            "id": programme.id if programme else None,
+            "slug": programme.slug if programme else None,
+            "name": programme.name if programme else "Unknown programme",
+            "timezone": occurrence.timezone_name,
+            "start_at": occurrence.start_at.isoformat(),
+            "end_at": occurrence.end_at.isoformat(),
+        },
+        "schedule": {
+            "weekday": slot.weekday if slot else None,
+            "start_time": slot.start_time.isoformat() if slot else None,
+            "duration_minutes": slot.duration_minutes if slot else None,
+            "presenter": slot.presenter if slot else None,
+            "format_notes": slot.format_notes if slot else "",
+        },
+        "research_tasks": [{
+            "stage": row.stage, "status": row.status,
+            "scheduled_at": row.scheduled_at.isoformat(),
+            "started_at": row.started_at.isoformat() if row.started_at else None,
+            "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+            "attempts": row.attempts, "last_error": row.last_error,
+        } for row in db.query(ResearchTask).filter(
+            ResearchTask.occurrence_id == occurrence_id
+        ).all()],
+        "assignments": [{
+            "desk_slug": row.desk_slug, "priority": row.priority,
+            "instructions": row.instructions, "due_at": row.due_at.isoformat(),
+            "status": row.status,
+        } for row in assignments],
+        "findings": [{
+            "article_id": row.article_id, "desk_slug": row.desk_slug,
+            "relevance_score": row.relevance_score,
+            "matched_terms": row.matched_terms, "disposition": row.disposition,
+        } for row in findings],
+        "articles": [{
+            "id": row.id, "title": row.title, "publisher": row.publisher,
+            "author": row.author, "canonical_url": row.canonical_url,
+            "original_url": row.original_url,
+            "published_at": row.published_at.isoformat() if row.published_at else None,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            "retrieved_at": row.retrieved_at.isoformat(), "feed_summary_only": row.feed_summary,
+            "extraction_method": row.extraction_method, "full_text": row.text,
+            "content_hash": row.content_hash, "syndication_group": row.syndication_group,
+        } for row in articles],
+        "stories": [{
+            "id": row.id, "headline": row.headline, "summary": row.summary,
+            "category": row.category, "location": row.location,
+            "event_at": row.event_at.isoformat() if row.event_at else None,
+            "verification_status": row.verification_status,
+            "editorial_status": row.editorial_status,
+            "requires_editorial_review": row.requires_editorial_review,
+        } for row in stories],
+        "evidence": [{
+            "story_id": row.story_id, "article_id": row.article_id,
+            "claim_text": row.claim_text, "evidence_excerpt": row.evidence_excerpt,
+            "source_url": row.source_url, "evidence_role": row.evidence_role,
+            "independent_source_key": row.independent_source_key,
+        } for row in evidence_rows],
+        "corrections": [{
+            "story_id": row.story_id, "previous_headline": row.previous_headline,
+            "revised_headline": row.revised_headline, "previous_summary": row.previous_summary,
+            "revised_summary": row.revised_summary, "reason": row.reason,
+            "corrected_by": row.corrected_by, "created_at": row.created_at.isoformat(),
+        } for row in correction_rows],
+        "editorial_decisions": [{
+            "story_id": row.story_id, "decision": row.decision,
+            "editor_name": row.editor_name, "reason": row.reason,
+            "created_at": row.created_at.isoformat(),
+        } for row in decision_rows],
+        "visual_assets": [{
+            "id": row.id, "story_id": row.story_id, "media_type": row.media_type,
+            "source_url": row.source_url, "source_page_url": row.source_page_url,
+            "creator": row.creator, "description": row.description,
+            "relevance": row.relevance, "licence_status": row.licence_status,
+            "license_url": row.license_url,
+            "attribution_requirements": row.attribution_requirements,
+            "reuse_approved": row.reuse_approved, "illustrative_only": row.illustrative_only,
+            "published_at": row.published_at.isoformat() if row.published_at else None,
+            "uploaded_at": row.uploaded_at.isoformat() if row.uploaded_at else None,
+        } for row in visual_rows],
+        "research_briefs": [{
+            "desk_slug": row.desk_slug, "status": row.status,
+            "model_name": row.model_name, "summary": row.summary,
+            "key_points": row.key_points, "open_questions": row.open_questions,
+            "conflicts": row.conflicts, "source_article_ids": row.source_article_ids,
+        } for row in briefs],
+        "rundown": {
+            "status": rundown.status if rundown else None,
+            "target_duration_minutes": rundown.target_duration_minutes if rundown else None,
+            "shortage_minutes": rundown.shortage_minutes if rundown else None,
+            "segments": [{
+                "position": row.position, "title": row.title,
+                "duration_minutes": row.duration_minutes, "narration": row.narration,
+                "target_narration_words": row.target_narration_words,
+                "speaking_rate_wpm": row.speaking_rate_wpm,
+                "facts": row.facts, "evidence_refs": row.evidence_refs,
+                "visual_cues": row.visual_cues,
+                "transition_instructions": row.transition_instructions,
+                "editorial_status": row.editorial_status,
+            } for row in segments],
+        },
+    }
+    archive = ProgrammeArchive(
+        occurrence_id=occurrence_id,
+        archived_by=payload.archived_by,
+        notes=payload.notes,
+        archive_snapshot=snapshot,
+    )
+    db.add(archive)
+    occurrence.status = "completed"
+    db.commit()
+    return {
+        "archived": True, "existing": False,
+        "archive_id": archive.id, "archived_at": archive.archived_at.isoformat(),
+        "snapshot_counts": {
+            "articles": len(articles), "stories": len(stories),
+            "evidence": len(evidence_rows), "visual_assets": len(visual_rows),
+            "research_briefs": len(briefs), "rundown_segments": len(segments),
+        },
+    }
 
 
 class EditorialDecisionCreate(BaseModel):
