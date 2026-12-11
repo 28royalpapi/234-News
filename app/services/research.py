@@ -4,7 +4,10 @@ import re
 
 from sqlalchemy.orm import Session
 
-from app.models import Article, ProgrammeOccurrence, ResearchAssignment, ResearchDesk, ResearchFinding
+from app.models import (
+    Article, Evidence, Programme, ProgrammeOccurrence, ProgrammeSlot,
+    ResearchAssignment, ResearchDesk, ResearchFinding, Story,
+)
 
 
 def _contains_phrase(text: str, phrase: str) -> bool:
@@ -42,6 +45,13 @@ def process_occurrence_assignments(
     ).first()
     if occurrence is None:
         return {"occurrence_id": occurrence_id, "assignments_processed": 0, "findings": 0}
+
+    slot = db.query(ProgrammeSlot).filter(
+        ProgrammeSlot.id == occurrence.slot_id
+    ).first()
+    programme = db.query(Programme).filter(
+        Programme.id == slot.programme_id
+    ).first() if slot else None
 
     assignments = db.query(ResearchAssignment).filter(
         ResearchAssignment.occurrence_id == occurrence_id
@@ -89,6 +99,19 @@ def process_occurrence_assignments(
                 finding.relevance_score = score
                 finding.matched_terms = matched_terms
                 finding.disposition = disposition
+            dossier_evidence = db.query(Evidence).filter(
+                Evidence.article_id == article.id
+            ).first()
+            story = db.query(Story).filter(
+                Story.id == dossier_evidence.story_id
+            ).first() if dossier_evidence else None
+            if story is not None:
+                if not story.programme_id and programme is not None:
+                    story.programme_id = programme.id
+                if story.category in {"general", "news"}:
+                    story.category = desk.slug
+                if story.recommended_duration_minutes is None and programme is not None:
+                    story.recommended_duration_minutes = programme.default_duration_minutes
             assignment_findings += 1
 
         assignment.status = "ready_for_review" if assignment_findings else "no_candidates"
