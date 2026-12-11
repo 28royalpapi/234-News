@@ -222,6 +222,41 @@ def apply_retry_policy(task: ResearchTask, now: datetime | None = None) -> str:
     return "failed"
 
 
+async def _process_claimed_task(task_id: str) -> None:
+    """Run one persisted task in its own session so programme tasks can overlap."""
+    with SessionLocal() as db:
+        task = db.query(ResearchTask).filter(ResearchTask.id == task_id).first()
+        if task is None or task.status != "running":
+            return
+        try:
+            await _run_task(db, task)
+        except Exception as exc:
+            db.rollback()
+            current = db.query(ResearchTask).filter(ResearchTask.id == task_id).first()
+            if current:
+                current.last_error = str(exc)[:3000]
+                apply_retry_policy(current)
+                db.commit()
+            logger.exception("Research task %s failed", task_id)
+
+
+async def run_due_tasks_concurrently(
+    task_ids: list[str],
+    processor=_process_claimed_task,
+    concurrency: int = 3,
+) -> None:
+    """Run a bounded number of independent programme jobs at the same time."""
+    if not task_ids:
+        return
+    semaphore = asyncio.Semaphore(max(1, min(concurrency, 12)))
+
+    async def guarded(task_id: str) -> None:
+        async with semaphore:
+            await processor(task_id)
+
+    await asyncio.gather(*(guarded(task_id) for task_id in task_ids))
+
+
 async def scheduler_tick() -> None:
     redis = Redis.from_url(REDIS_URL, decode_responses=True)
     lock_token = str(uuid4())
@@ -249,36 +284,47 @@ async def scheduler_tick() -> None:
             ex=SCHEDULER_HEARTBEAT_TTL_SECONDS,
         )
         heartbeat = asyncio.create_task(_renew_scheduler_lock(redis, lock_token))
+        claimed_ids = []
         with SessionLocal() as db:
             sync_upcoming_occurrences(db)
             reclaim_stale_running_tasks(db)
-            now = datetime.now(timezone.utc)
-            due = (
-                db.query(ResearchTask)
-                .filter(ResearchTask.status.in_(["queued", "retry"]),
-                        ResearchTask.scheduled_at <= now)
-                .order_by(ResearchTask.scheduled_at.asc())
-                .limit(3)
-                .all()
+            if not heartbeat.done():
+                now = datetime.now(timezone.utc)
+                due = (
+                    db.query(ResearchTask)
+                    .filter(ResearchTask.status.in_(["queued", "retry"]),
+                            ResearchTask.scheduled_at <= now)
+                    .order_by(ResearchTask.scheduled_at.asc())
+                    .limit(3)
+                    .all()
+                )
+                for task in due:
+                    if heartbeat.done():
+                        logger.error("Scheduler lease heartbeat stopped; remaining tasks are left queued.")
+                        break
+                    task.status = "running"
+                    task.started_at = datetime.now(timezone.utc)
+                    task.attempts += 1
+                    claimed_ids.append(task.id)
+                if claimed_ids:
+                    db.commit()
+
+        # Separate sessions allow the next programme's research to run while
+        # the current programme's on-air monitoring or rundown preparation runs.
+        if claimed_ids and not heartbeat.done():
+            await run_due_tasks_concurrently(
+                claimed_ids,
+                processor=_process_claimed_task,
+                concurrency=3,
             )
-            for task in due:
-                if heartbeat.done():
-                    logger.error("Scheduler lease heartbeat stopped; remaining tasks are left queued.")
-                    break
-                task.status = "running"
-                task.started_at = datetime.now(timezone.utc)
-                task.attempts += 1
+        elif claimed_ids:
+            with SessionLocal() as db:
+                for task_id in claimed_ids:
+                    task = db.query(ResearchTask).filter(ResearchTask.id == task_id).first()
+                    if task and task.status == "running":
+                        task.last_error = "Scheduler lease heartbeat stopped before task execution."
+                        apply_retry_policy(task)
                 db.commit()
-                try:
-                    await _run_task(db, task)
-                except Exception as exc:
-                    db.rollback()
-                    current = db.query(ResearchTask).filter(ResearchTask.id == task.id).first()
-                    if current:
-                        current.last_error = str(exc)[:3000]
-                        apply_retry_policy(current)
-                        db.commit()
-                    logger.exception("Research task %s failed", task.id)
     finally:
         if heartbeat:
             heartbeat.cancel()
