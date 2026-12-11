@@ -55,6 +55,9 @@ jobs:
           assert "/api/visual-assets/{asset_id}" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
           assert "/api/stories/{story_id}/editorial-decision" in paths
+          assert "/api/stories/{story_id}/verify" in paths
+          assert "/api/stories/{story_id}/corrections" in paths
+          assert "/api/rundown-segments/{segment_id}" in paths
           assert "/api/occurrences/{occurrence_id}/archive" in paths
           assert "/api/occurrences/{occurrence_id}/breaking-news" in paths
           assert "/api/archives" in paths
@@ -70,6 +73,9 @@ jobs:
           for renderer in ("renderWeeklyTimetable", "renderResearchPipeline",
                            "renderRundowns", "renderArchives", "renderSavedVisualAssets",
                            "renderSelectedDossier"):
+              assert "update-story-verification" in dashboard_js
+              assert "record-story-correction" in dashboard_js
+              assert "save-rundown-segment" in dashboard_js
               assert f"function {renderer}" in dashboard_js
 
           with TestClient(app) as client:
@@ -310,6 +316,48 @@ jobs:
               updated_dossier = client.get(f"/api/dossiers/{dossier_id}")
               assert updated_dossier.json()["editorial_decisions"][0]["decision"] == "hold"
               assert updated_dossier.json()["story"]["editorial_status"] == "on_hold"
+              verification = client.post(
+                  f"/api/stories/{dossier_id}/verify", json={"status":"developing"}
+              )
+              assert verification.status_code == 200, verification.text
+              correction = client.post(
+                  f"/api/stories/{dossier_id}/corrections",
+                  json={"revised_headline":"Commission revises infrastructure report",
+                        "revised_summary":"The commission has revised the previously retrieved report.",
+                        "reason":"The initial headline did not accurately reflect the revised source document.",
+                        "corrected_by":"CI Editor"},
+              )
+              assert correction.status_code == 200, correction.text
+              corrected_dossier = client.get(f"/api/dossiers/{dossier_id}").json()
+              assert corrected_dossier["story"]["verification_status"] == "corrected"
+              assert len(corrected_dossier["correction_history"]) == 1
+              assert corrected_dossier["correction_history"][0]["previous_headline"] == "Commission publishes a new public report"
+
+              rundown_created = client.post(
+                  f"/api/rundowns/{first_occurrence['id']}/generate"
+              )
+              assert rundown_created.status_code == 200, rundown_created.text
+              saved_rundowns = client.get("/api/rundowns?limit=10").json()
+              matching_rundown = next(
+                  row for row in saved_rundowns if row["occurrence_id"] == first_occurrence["id"]
+              )
+              first_segment = matching_rundown["segments"][0]
+              segment_update = client.patch(
+                  f"/api/rundown-segments/{first_segment['id']}",
+                  json={"narration":"This is a manually edited draft for editorial review.",
+                        "transition_instructions":"Cut to the supporting graphic, then return to the presenter."},
+              )
+              assert segment_update.status_code == 200, segment_update.text
+              assert segment_update.json()["broadcast_ready"] is False
+              rundown_after_edit = client.get("/api/rundowns?limit=10").json()
+              saved_segment = next(
+                  row for row in next(
+                      row for row in rundown_after_edit
+                      if row["occurrence_id"] == first_occurrence["id"]
+                  )["segments"] if row["id"] == first_segment["id"]
+              )
+              assert saved_segment["narration"].startswith("This is a manually edited")
+              assert saved_segment["editorial_status"] == "script_needs_editorial_review"
               repeated = client.post(f"/api/articles/{article_id}/dossier", json={})
               assert repeated.status_code == 200
               assert repeated.json()["existing"] is True
