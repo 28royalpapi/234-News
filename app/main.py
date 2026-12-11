@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from redis.asyncio import Redis
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import (
     APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ,
-    OLLAMA_BASE_URL, OLLAMA_MODEL,
+    OLLAMA_BASE_URL, OLLAMA_MODEL, REDIS_URL,
 )
 from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
 from app.db import Base, SessionLocal, engine, get_db
@@ -34,7 +35,9 @@ from app.services.verification import (
     approval_allowed, independent_article_groups, has_primary_source_evidence,
 )
 from app.services.rundown import generate_draft_rundown
-from app.services.scheduler import start_scheduler, stop_scheduler, sync_upcoming_occurrences
+from app.services.scheduler import (
+    SCHEDULER_HEARTBEAT_KEY, start_scheduler, stop_scheduler, sync_upcoming_occurrences, scheduler,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -136,14 +139,47 @@ def dashboard():
 
 
 @app.get("/api/health")
-def health(db: Session = Depends(get_db)):
+async def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
+    worker = {
+        "enabled": ENABLE_SCHEDULER,
+        "scheduler_running": bool(scheduler.running) if ENABLE_SCHEDULER else False,
+        "redis": "disabled" if not ENABLE_SCHEDULER else "unknown",
+        "state": "disabled" if not ENABLE_SCHEDULER else "starting",
+        "heartbeat_at": None,
+        "heartbeat_age_seconds": None,
+    }
+    if ENABLE_SCHEDULER:
+        redis = Redis.from_url(REDIS_URL, decode_responses=True)
+        try:
+            await redis.ping()
+            worker["redis"] = "connected"
+            heartbeat_at = await redis.get(SCHEDULER_HEARTBEAT_KEY)
+            worker["heartbeat_at"] = heartbeat_at
+            if heartbeat_at:
+                try:
+                    heartbeat = datetime.fromisoformat(heartbeat_at)
+                    if heartbeat.tzinfo is None:
+                        heartbeat = heartbeat.replace(tzinfo=timezone.utc)
+                    age = max(0, int((datetime.now(timezone.utc) - heartbeat).total_seconds()))
+                    worker["heartbeat_age_seconds"] = age
+                    worker["state"] = "healthy" if age <= 90 and scheduler.running else "stale"
+                except ValueError:
+                    worker["state"] = "invalid_heartbeat"
+            elif not scheduler.running:
+                worker["state"] = "not_running"
+        except Exception:
+            worker["redis"] = "unavailable"
+            worker["state"] = "unavailable"
+        finally:
+            await redis.aclose()
     return {
         "status": "ok",
         "database": "connected",
         "timezone": "Africa/Lagos",
         "local_time": datetime.now(NEWSROOM_TZ).isoformat(),
         "scheduler_enabled": ENABLE_SCHEDULER,
+        "worker": worker,
     }
 
 
