@@ -193,3 +193,58 @@ async def test_scheduler_prepares_the_next_programme_while_current_one_is_on_air
     finally:
         db.close()
         engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_due_programme_tasks_execute_concurrently_with_bounded_capacity():
+    import asyncio
+
+    from app.services.scheduler import run_due_tasks_concurrently
+
+    active = 0
+    max_active = 0
+    completed = []
+
+    async def processor(task_id):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.02)
+        completed.append(task_id)
+        active -= 1
+
+    await run_due_tasks_concurrently(
+        ["current-on-air", "next-programme-research", "third-programme-refresh", "fourth-task"],
+        processor=processor,
+        concurrency=3,
+    )
+
+    assert max_active == 3
+    assert set(completed) == {
+        "current-on-air", "next-programme-research",
+        "third-programme-refresh", "fourth-task",
+    }
+    assert active == 0
+
+
+@pytest.mark.asyncio
+async def test_concurrent_task_runner_respects_capacity_one():
+    import asyncio
+
+    from app.services.scheduler import run_due_tasks_concurrently
+
+    active = 0
+    max_active = 0
+
+    async def processor(_task_id):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.005)
+        active -= 1
+
+    await run_due_tasks_concurrently(
+        ["one", "two", "three"], processor=processor, concurrency=1
+    )
+    assert max_active == 1
