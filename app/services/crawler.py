@@ -215,10 +215,12 @@ async def _crawl_article(
         canonical = soup.find("link", rel=re.compile("canonical", re.I), href=True)
         original_url = urljoin(url, canonical["href"]) if canonical else None
         text = extracted
-        if len(text.split()) < 60:
-            rendered = await _browser_extract(url)
-            if rendered:
-                text, method = rendered
+
+    # Try browser retrieval even when the initial HTTP request fails or is blocked.
+    if len(text.split()) < 60:
+        rendered = await _browser_extract(url)
+        if rendered:
+            text, method = rendered
 
     entry_title = str(getattr(feed_entry, "title", "") or "").strip()
     summary = str(getattr(feed_entry, "summary", "") or "")
