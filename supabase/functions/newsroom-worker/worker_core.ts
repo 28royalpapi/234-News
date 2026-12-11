@@ -172,6 +172,34 @@ export function commonsCandidateRelevanceScore(
   return overlap;
 }
 
+export function buildVisualCue(asset: Record<string, unknown>, position: number): Record<string, unknown> {
+  const mediaType = String(asset.media_type || "image");
+  const approved = asset.reuse_approved === true &&
+    !asset.illustrative_only &&
+    ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(
+      String(asset.licence_status || ""),
+    ) &&
+    Boolean(asset.source_page_url) &&
+    Boolean(asset.attribution_requirements);
+  const credit = String(asset.attribution_requirements || "Creator/attribution not supplied");
+  return {
+    cue_order: position,
+    asset_id: asset.id,
+    media_type: mediaType,
+    production_action: approved ? "switch_to_full_screen" : "hold_pending_editorial_and_rights_review",
+    continue_presenter_audio: true,
+    source_credit: credit,
+    source_page_url: asset.source_page_url || null,
+    original_media_url: asset.source_url || null,
+    reuse_approved: approved,
+    illustrative_only: asset.illustrative_only !== false,
+    event_authenticity: asset.illustrative_only === true
+      ? "illustrative_only_not_event_evidence"
+      : "event_authenticity_unconfirmed",
+    return_to_presenter: true,
+  };
+}
+
 export function mapCommonsLicence(name: string, url: string, copyrighted: string): string {
   const value = `${name} ${url}`.toLowerCase();
   if (["false", "0", "no"].includes((copyrighted || "").toLowerCase()) ||
