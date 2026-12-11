@@ -657,6 +657,7 @@ def research_pipeline(
             "start_at": occurrence.start_at.isoformat(),
             "end_at": occurrence.end_at.isoformat(),
             "programme_status": occurrence.status,
+            "archive_ready": occurrence.status == "awaiting_archive_confirmation",
             "research_status": status,
             "assignments_total": len(assignments),
             "assignments_ready": sum(item.status == "ready_for_review" for item in assignments),
@@ -854,34 +855,74 @@ def add_evidence(story_id: str, payload: EvidenceCreate, db: Session = Depends(g
 def list_visual_assets(db: Session = Depends(get_db)):
     rows = db.query(VisualAsset).order_by(VisualAsset.created_at.desc()).limit(100).all()
     return [{
-        "id": a.id, "media_type": a.media_type, "source_url": a.source_url,
-        "source_page_url": a.source_page_url, "license_url": a.license_url,
-        "creator": a.creator, "uploaded_at": a.uploaded_at.isoformat() if a.uploaded_at else None,
-        "description": a.description, "relevance": a.relevance,
-        "location": a.location, "published_at": a.published_at.isoformat() if a.published_at else None,
+        "id": a.id,
+        "story_id": a.story_id,
+        "story_headline": db.query(Story.headline).filter(Story.id == a.story_id).scalar() if a.story_id else None,
+        "media_type": a.media_type,
+        "source_url": a.source_url,
+        "source_page_url": a.source_page_url,
+        "license_url": a.license_url,
+        "creator": a.creator,
+        "uploaded_at": a.uploaded_at.isoformat() if a.uploaded_at else None,
+        "description": a.description,
+        "relevance": a.relevance,
+        "location": a.location,
+        "published_at": a.published_at.isoformat() if a.published_at else None,
         "attribution_requirements": a.attribution_requirements,
         "licence_status": a.licence_status,
-        "reuse_approved": a.reuse_approved, "illustrative_only": a.illustrative_only,
+        "reuse_approved": a.reuse_approved,
+        "illustrative_only": a.illustrative_only,
     } for a in rows]
 
 
 @app.get("/api/rundowns", dependencies=[Depends(require_operator)])
-def list_rundowns(db: Session = Depends(get_db)):
-    rows = db.query(Rundown).order_by(Rundown.generated_at.desc()).limit(50).all()
-    return [{
-        "id": r.id, "occurrence_id": r.occurrence_id, "target_duration_minutes": r.target_duration_minutes,
-        "shortage_minutes": r.shortage_minutes, "status": r.status,
-        "generated_at": r.generated_at.isoformat(),
-        "segments": [{
-            "position": s.position, "title": s.title, "duration_minutes": s.duration_minutes,
-            "narration": s.narration,
-            "target_narration_words": s.target_narration_words,
-            "speaking_rate_wpm": s.speaking_rate_wpm,
-            "transition_instructions": s.transition_instructions,
-            "facts": s.facts, "evidence_refs": s.evidence_refs,
-            "visual_cues": s.visual_cues, "editorial_status": s.editorial_status,
-        } for s in db.query(RundownSegment).filter(RundownSegment.rundown_id == r.id).order_by(RundownSegment.position)],
-    } for r in rows]
+def list_rundowns(
+    limit: int = Query(default=30, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(Rundown).order_by(Rundown.generated_at.desc()).limit(limit).all()
+    output = []
+    for rundown in rows:
+        occurrence = db.query(ProgrammeOccurrence).filter(
+            ProgrammeOccurrence.id == rundown.occurrence_id
+        ).first()
+        slot = db.query(ProgrammeSlot).filter(
+            ProgrammeSlot.id == occurrence.slot_id
+        ).first() if occurrence else None
+        programme = db.query(Programme).filter(
+            Programme.id == slot.programme_id
+        ).first() if slot else None
+        segments = db.query(RundownSegment).filter(
+            RundownSegment.rundown_id == rundown.id
+        ).order_by(RundownSegment.position).all()
+        output.append({
+            "id": rundown.id,
+            "occurrence_id": rundown.occurrence_id,
+            "programme": programme.name if programme else "Unknown programme",
+            "programme_slug": programme.slug if programme else None,
+            "start_at": occurrence.start_at.isoformat() if occurrence else None,
+            "end_at": occurrence.end_at.isoformat() if occurrence else None,
+            "timezone": occurrence.timezone_name if occurrence else "Africa/Lagos",
+            "target_duration_minutes": rundown.target_duration_minutes,
+            "segment_total_minutes": sum(segment.duration_minutes for segment in segments),
+            "shortage_minutes": rundown.shortage_minutes,
+            "status": rundown.status,
+            "generated_at": rundown.generated_at.isoformat(),
+            "segments": [{
+                "position": segment.position,
+                "title": segment.title,
+                "duration_minutes": segment.duration_minutes,
+                "narration": segment.narration,
+                "target_narration_words": segment.target_narration_words,
+                "speaking_rate_wpm": segment.speaking_rate_wpm,
+                "transition_instructions": segment.transition_instructions,
+                "facts": segment.facts,
+                "evidence_refs": segment.evidence_refs,
+                "visual_cues": segment.visual_cues,
+                "editorial_status": segment.editorial_status,
+            } for segment in segments],
+        })
+    return output
 
 
 @app.post("/api/rundowns/{occurrence_id}/generate", dependencies=[Depends(require_operator)])
@@ -1186,18 +1227,56 @@ class ArchiveConfirmation(BaseModel):
 
 
 @app.get("/api/archives", dependencies=[Depends(require_operator)])
-def list_programme_archives(limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)):
+def list_programme_archives(
+    limit: int = Query(default=30, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
     rows = db.query(ProgrammeArchive).order_by(
         ProgrammeArchive.archived_at.desc()
     ).limit(limit).all()
-    return [{
+    output = []
+    for row in rows:
+        snapshot = row.archive_snapshot or {}
+        programme = snapshot.get("programme") or {}
+        schedule = snapshot.get("schedule") or {}
+        rundown = snapshot.get("rundown") or {}
+        output.append({
+            "id": row.id,
+            "occurrence_id": row.occurrence_id,
+            "programme": programme.get("name") or "Archived programme",
+            "start_at": programme.get("start_at"),
+            "end_at": programme.get("end_at"),
+            "archived_by": row.archived_by,
+            "notes": row.notes,
+            "archived_at": row.archived_at.isoformat(),
+            "duration_minutes": schedule.get("duration_minutes"),
+            "rundown_status": rundown.get("status"),
+            "snapshot_counts": {
+                "articles": len(snapshot.get("articles") or []),
+                "stories": len(snapshot.get("stories") or []),
+                "evidence": len(snapshot.get("evidence") or []),
+                "visual_assets": len(snapshot.get("visual_assets") or []),
+                "research_briefs": len(snapshot.get("research_briefs") or []),
+                "rundown_segments": len(rundown.get("segments") or []),
+                "corrections": len(snapshot.get("corrections") or []),
+            },
+        })
+    return output
+
+
+@app.get("/api/archives/{archive_id}", dependencies=[Depends(require_operator)])
+def get_programme_archive(archive_id: str, db: Session = Depends(get_db)):
+    row = db.query(ProgrammeArchive).filter(ProgrammeArchive.id == archive_id).first()
+    if not row:
+        raise HTTPException(404, "Programme archive not found")
+    return {
         "id": row.id,
         "occurrence_id": row.occurrence_id,
         "archived_by": row.archived_by,
         "notes": row.notes,
         "archived_at": row.archived_at.isoformat(),
         "snapshot": row.archive_snapshot,
-    } for row in rows]
+    }
 
 
 @app.post("/api/occurrences/{occurrence_id}/archive", dependencies=[Depends(require_operator)])
