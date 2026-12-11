@@ -276,7 +276,12 @@ def dashboard_data(db: Session = Depends(get_db)):
         "desk_assignments": db.query(ResearchAssignment).count(),
         "research_findings": db.query(ResearchFinding).count(),
         "research_briefs": db.query(ResearchBrief).count(),
-        "briefs_for_editorial_review": db.query(ResearchBrief).filter(ResearchBrief.status == "needs_editorial_review").count(),
+        "briefs_for_editorial_review": db.query(ResearchBrief).filter(
+            ResearchBrief.status.in_(["needs_editorial_review", "extractive_review_required"])
+        ).count(),
+        "briefs_awaiting_ai_model": db.query(ResearchBrief).filter(
+            ResearchBrief.status == "awaiting_ai_model"
+        ).count(),
         "assignments_ready": db.query(ResearchAssignment).filter(ResearchAssignment.status == "ready_for_review").count(),
         "failed_sources": db.query(Source).filter(Source.last_status == "failed").count(),
     }
