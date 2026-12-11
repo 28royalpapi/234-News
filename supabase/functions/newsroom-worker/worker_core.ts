@@ -387,3 +387,25 @@ export function extractObservationCandidates(
   }
   return results.slice(0, 20);
 }
+
+
+export function observationFreshnessWindowMinutes(metricName: string): number {
+  switch (metricName) {
+    case "electricity_generation":
+    case "ngx_all_share_index":
+      return 60;
+    case "crude_oil_production":
+    case "ngx_market_capitalisation":
+      return 1440;
+    case "headline_inflation":
+    case "food_inflation":
+    case "core_inflation":
+    case "inflation_rate":
+    case "monetary_policy_rate":
+      return 43200;
+    case "gdp_growth":
+      return 129600;
+    default:
+      return 1440;
+  }
+}
