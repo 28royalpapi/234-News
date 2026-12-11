@@ -7,6 +7,7 @@ import {
   isLikelyArticleCandidate,
   mapCommonsLicence,
   parseFeedItems,
+  routeResearchDesks,
   scoreForDesk,
   segmentDurations,
   stripHtml,
