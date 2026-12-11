@@ -1449,6 +1449,13 @@ def activate_breaking_news_override(
     occurrence.breaking_news_by = payload.editor_name.strip()
     occurrence.breaking_news_at = datetime.now(timezone.utc)
     assigned = assign_occurrence_desks(db, occurrence)
+    db.flush()
+    db.query(ResearchAssignment).filter(
+        ResearchAssignment.occurrence_id == occurrence_id
+    ).update(
+        {ResearchAssignment.priority: "high"},
+        synchronize_session=False,
+    )
     now = datetime.now(timezone.utc)
     urgent_task = db.query(ResearchTask).filter(
         ResearchTask.occurrence_id == occurrence_id,
