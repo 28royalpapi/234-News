@@ -1,5 +1,5 @@
 import {
-  buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
+  buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   scoreForDesk, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
@@ -116,4 +116,26 @@ Deno.test("rights-cleared non-illustrative assets may receive a full-screen cue"
   if (cue.production_action !== "switch_to_full_screen" || cue.reuse_approved !== true) {
     throw new Error("Approved asset did not produce an eligible production cue");
   }
+});
+
+
+Deno.test("Monday 08:00 WAT programme starts its research 24 hours earlier on Sunday", () => {
+  const rows = buildResearchTimeline("2026-12-14T07:00:00.000Z",30);
+  const advance = rows.find(row=>row.stage==="T_MINUS_24H");
+  const liveTen = rows.find(row=>row.stage==="ON_AIR_UPDATE_010");
+  const close = rows.find(row=>row.stage==="AFTER_BROADCAST");
+  if (advance?.scheduled_at !== "2026-12-13T07:00:00.000Z") throw new Error(JSON.stringify(advance));
+  if (liveTen?.scheduled_at !== "2026-12-14T07:10:00.000Z") throw new Error(JSON.stringify(liveTen));
+  if (close?.scheduled_at !== "2026-12-14T07:30:00.000Z") throw new Error(JSON.stringify(close));
+});
+
+Deno.test("programme-specific routes preserve daily themes and newsroom-wide breaking priorities", () => {
+  const monday = routeResearchDesks("daily-sector-watch",true,0);
+  const tuesday = routeResearchDesks("daily-sector-watch",true,1);
+  const sunday = routeResearchDesks("daily-sector-watch",true,6);
+  const breakingProgramme = routeResearchDesks("nigeria-today",false,0);
+  if (!monday.includes("energy-oil-gas") || monday.includes("nigerian-politics")) throw new Error("Monday theme route mismatch");
+  if (!tuesday.includes("nigerian-politics")) throw new Error("Tuesday theme route mismatch");
+  if (sunday.length !== 12) throw new Error("Sunday review should see all desks");
+  if (breakingProgramme.length !== 12) throw new Error("General news must see all desks every day");
 });
