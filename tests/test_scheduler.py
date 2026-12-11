@@ -186,7 +186,7 @@ async def test_scheduler_prepares_the_next_programme_while_current_one_is_on_air
         assert current_occurrence.status == "monitoring"
         assert current_on_air.status == "completed"
         assert next_t24.status == "queued"
-        assert next_t24.scheduled_at <= now_utc
+        assert as_utc(next_t24.scheduled_at) <= now_utc
         assert db.query(ResearchAssignment).filter(
             ResearchAssignment.occurrence_id == next_occurrence.id
         ).count() == 1
