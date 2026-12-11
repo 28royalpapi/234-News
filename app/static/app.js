@@ -164,6 +164,133 @@ function renderFindings(rows) {
       '<button class="button button-secondary create-dossier" type="button" data-article-id="'+esc(row.article_id)+'">Create unverified dossier</button></article>';
   }).join("");
 }
+function renderRundowns(rows) {
+  if (!rows.length) {
+    $("rundown-list").innerHTML = '<div class="empty-state">No programme rundown has been generated yet. Timed drafts appear here after the T-2h preparation checkpoint or an operator generation action.</div>';
+    return;
+  }
+  $("rundown-list").innerHTML = rows.map(row => {
+    const segments = (row.segments || []).map(segment => {
+      const facts = (segment.facts || []).map(fact => {
+        const url = /^https?:\/\//i.test(fact.url || "") ? fact.url : "";
+        return '<div class="article-meta">'+
+          (url ? '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(fact.title || fact.kind || "Source lead")+'</a>' : esc(fact.title || fact.note || fact.kind || "Research note"))+
+          (fact.publisher ? ' · '+esc(fact.publisher) : '')+
+          (fact.editorial_status ? ' · '+esc(fact.editorial_status.replaceAll("_"," ")) : '')+
+          (fact.feed_summary_only ? ' · feed summary only' : '')+
+          '</div>';
+      }).join("");
+      const visuals = (segment.visual_cues || []).map(cue =>
+        '<div class="article-meta">Visual: '+esc(cue.description || cue.note || cue.kind || "Visual cue")+
+        (cue.licence_status ? ' · '+esc(cue.licence_status) : '')+
+        (cue.reuse_approved ? ' · RIGHTS CLEARED' : ' · RIGHTS HOLD')+
+        (cue.source_page_url && /^https?:\/\//i.test(cue.source_page_url) ? ' · <a href="'+esc(cue.source_page_url)+'" target="_blank" rel="noopener noreferrer">file page</a>' : '')+
+        '</div>'
+      ).join("");
+      return '<details class="rundown-segment">'+
+        '<summary><strong>'+Number(segment.position)+'. '+esc(segment.title)+'</strong><span>'+Number(segment.duration_minutes)+' min · '+esc((segment.editorial_status || "").replaceAll("_"," "))+'</span></summary>'+
+        '<div class="rundown-segment-body">'+
+        (segment.narration ? '<p>'+esc(segment.narration)+'</p>' : '<p class="article-meta">Narration not generated. This segment is not a broadcast-ready script.</p>')+
+        '<div class="article-meta">Target narration: '+Number(segment.target_narration_words || 0)+' words at '+Number(segment.speaking_rate_wpm || 0)+' words/min</div>'+
+        (facts || '<div class="article-meta">No source-linked facts assigned.</div>')+
+        (visuals || '<div class="article-meta">No visual cue records attached.</div>')+
+        (segment.transition_instructions ? '<div class="article-meta">Transition: '+esc(segment.transition_instructions)+'</div>' : '')+
+        '<div class="article-meta">'+Number((segment.evidence_refs || []).length)+' article evidence references</div>'+
+        '</div></details>';
+    }).join("");
+    const start = row.start_at ? dateLabel(row.start_at)+' · '+timeLabel(row.start_at)+' WAT' : "Scheduled programme";
+    return '<article class="article-item rundown-card">'+
+      '<div class="article-meta">'+esc(row.programme)+' · '+esc(start)+' · '+Number(row.target_duration_minutes)+' minutes</div>'+
+      '<div class="article-meta">Rundown status: '+esc((row.status || "").replaceAll("_"," "))+
+      ' · segment total: '+Number(row.segment_total_minutes)+' min'+
+      ' · content shortage: '+Number(row.shortage_minutes)+' min</div>'+
+      '<div class="rundown-actions">'+
+        '<button class="button button-secondary regenerate-rundown" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Refresh timed rundown</button>'+
+        '<button class="button button-secondary generate-rundown-scripts" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Generate narration with local AI</button>'+
+      '</div>'+
+      '<div class="rundown-segments">'+segments+'</div></article>';
+  }).join("");
+}
+function renderArchives(rows) {
+  if (!rows.length) {
+    $("archive-list").innerHTML = '<div class="empty-state">No broadcast has been archived yet. An archive can be created only after the after-broadcast checkpoint and editorial confirmation.</div>';
+    return;
+  }
+  $("archive-list").innerHTML = rows.map(row => {
+    const counts = row.snapshot_counts || {};
+    return '<article class="article-item archive-card">'+
+      '<div class="article-meta">'+esc(row.programme)+' · '+esc(row.start_at ? dateLabel(row.start_at)+' '+timeLabel(row.start_at) : "Programme date unavailable")+'</div>'+
+      '<div class="article-meta">Archived '+esc(dateLabel(row.archived_at))+' · by '+esc(row.archived_by)+'</div>'+
+      '<p>'+esc(row.notes || "No archive notes.")+'</p>'+
+      '<div class="article-meta">'+Number(counts.articles || 0)+' articles · '+Number(counts.stories || 0)+' stories · '+Number(counts.evidence || 0)+' evidence records · '+Number(counts.visual_assets || 0)+' media assets · '+Number(counts.rundown_segments || 0)+' rundown segments</div>'+
+      '<button class="button button-secondary open-archive" type="button" data-archive-id="'+esc(row.id)+'">Open preserved programme record</button></article>';
+  }).join("");
+}
+function renderSelectedArchive(archive) {
+  const snapshot = archive.snapshot || {};
+  const programme = snapshot.programme || {};
+  const articles = (snapshot.articles || []).map(item =>
+    '<article class="article-item"><a href="'+esc(item.original_url || "#")+'" target="_blank" rel="noopener noreferrer">'+esc(item.title)+'</a>'+
+    '<div class="article-meta">'+esc(item.publisher || "Unknown publisher")+' · retrieved '+esc(item.retrieved_at || "timestamp unavailable")+
+    (item.feed_summary_only ? ' · feed summary only' : ' · full-text retrieval')+'</div></article>'
+  ).join("");
+  const segments = ((snapshot.rundown || {}).segments || []).map(item =>
+    '<article class="article-item"><strong>'+Number(item.position)+'. '+esc(item.title)+'</strong>'+
+    '<div class="article-meta">'+Number(item.duration_minutes)+' minutes · '+esc((item.editorial_status || "").replaceAll("_"," "))+'</div>'+
+    '<p>'+esc(item.narration || "No narration archived.")+'</p></article>'
+  ).join("");
+  const corrections = (snapshot.corrections || []).map(item =>
+    '<div class="article-meta">'+esc(item.previous_headline)+' → '+esc(item.revised_headline)+' · '+esc(item.reason)+'</div>'
+  ).join("");
+  const media = (snapshot.visual_assets || []).map(item =>
+    '<div class="article-meta">'+esc(item.description || item.source_url)+' · '+esc(item.licence_status || "unknown")+
+    (item.reuse_approved ? ' · approved' : ' · not cleared')+'</div>'
+  ).join("");
+  $("selected-archive").innerHTML =
+    '<div class="selected-dossier-card"><div class="eyebrow">IMMUTABLE ARCHIVE SNAPSHOT</div>'+
+    '<h3>'+esc(programme.name || "Archived programme")+'</h3>'+
+    '<div class="article-meta">'+esc(programme.start_at || "")+' – '+esc(programme.end_at || "")+' · '+esc(programme.timezone || "Africa/Lagos")+'</div>'+
+    '<h4>Preserved source articles</h4>'+(articles || '<div class="empty-state">No source articles in this archive.</div>')+
+    '<h4>Timed rundown and scripts</h4>'+(segments || '<div class="empty-state">No rundown in this archive.</div>')+
+    '<h4>Correction history</h4>'+(corrections || '<div class="article-meta">No corrections archived.</div>')+
+    '<h4>Visual media rights</h4>'+(media || '<div class="article-meta">No visual assets archived.</div>')+
+    '<details><summary>Show full archive JSON</summary><pre class="archive-json">'+esc(JSON.stringify(snapshot,null,2))+'</pre></details></div>';
+}
+function renderSavedVisualAssets(rows) {
+  if (!rows.length) {
+    $("saved-visual-assets").innerHTML = '<div class="empty-state compact">No saved media candidates yet.</div>';
+    return;
+  }
+  $("saved-visual-assets").innerHTML = rows.map(row => {
+    const page = /^https?:\/\//i.test(row.source_page_url || "") ? row.source_page_url : "#";
+    const file = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
+    const isStill = ["bitmap","drawing","image"].includes((row.media_type || "").toLowerCase());
+    const preview = isStill && file.startsWith("https://upload.wikimedia.org/")
+      ? '<img loading="lazy" src="'+esc(file)+'" alt="'+esc(row.description || "Media candidate")+'">'
+      : '<div class="media-type-label">'+esc(row.media_type || "media")+'</div>';
+    const canReview = Boolean(
+      row.source_page_url && row.attribution_requirements &&
+      (row.license_url || row.licence_status === "permission_granted") &&
+      ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status)
+    );
+    return '<article class="media-candidate">'+preview+
+      '<div class="media-candidate-body">'+
+      '<a href="'+esc(page)+'" target="_blank" rel="noopener noreferrer">'+esc(row.story_headline || row.description || "Visual candidate")+'</a>'+
+      '<p>'+esc(row.creator || "Creator not supplied")+' · '+esc(row.media_type || "media")+
+      (row.uploaded_at ? ' · file uploaded '+esc(dateLabel(row.uploaded_at)) : '')+'</p>'+
+      '<div class="media-meta">'+esc(row.licence_status || "licence unknown")+
+      ' · '+(row.reuse_approved ? "RIGHTS CLEARED" : "NOT CLEARED")+
+      (row.illustrative_only ? " · ILLUSTRATIVE" : " · event authenticity unconfirmed")+'</div>'+
+      '<p>'+esc(row.relevance || "")+'</p>'+
+      '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">Licence details</a></p>'+
+      (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
+        (canReview ? '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.id)+'">I reviewed these rights — clear</button>' :
+          '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
+      '</div></article>';
+  }).join("");
+}
+
+
 function renderResearchPipeline(rows) {
   if (!rows.length) {
     $("research-pipeline").innerHTML = '<div class="empty-state">No upcoming programme occurrences are scheduled.</div>';
@@ -193,7 +320,11 @@ function renderResearchPipeline(rows) {
       '<div class="pipeline-meta"><span>'+Number(row.assignments_ready)+'/'+Number(row.assignments_total)+' desk assignments ready</span>'+
       '<span>'+Number(row.findings)+' findings · '+Number(row.briefs)+' briefs</span>'+
       '<span>'+esc(due)+'</span></div>'+
-      '<span class="status-pill status-neutral">Not approved</span></article>';
+      (row.archive_ready ?
+        '<div class="archive-confirm-form"><label>Archived by<input class="archive-editor-name" type="text" maxlength="180" placeholder="Editor name"></label>'+
+        '<label>Archive notes<textarea class="archive-editor-notes" rows="2" maxlength="4000" placeholder="Broadcast outcome, corrections or archive notes"></textarea></label>'+
+        '<button class="button button-primary archive-programme" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Confirm archive snapshot</button></div>' :
+        '<span class="status-pill status-neutral">'+(row.programme_status === "completed" ? "Archived" : "Not approved")+'</span>')+'</article>';
   }).join("");
 }
 function renderStoryDossiers(rows) {
@@ -298,9 +429,10 @@ async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
-      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources")
+      api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -313,6 +445,9 @@ async function refresh() {
     renderWeeklyTimetable(programmes,catalogue);
     populateNewSlotOptions(catalogue);
     renderResearchPipeline(pipeline);
+    renderRundowns(rundowns);
+    renderArchives(archives);
+    renderSavedVisualAssets(visualAssets);
     renderStoryDossiers(stories);
     const d = new Date(data.local_time);
     renderThemes(themes,(d.getDay()+6)%7);
@@ -535,6 +670,78 @@ document.addEventListener("click", async (event) => {
     showToast("Unable to save slot: "+error.message);
   } finally {
     button.disabled = false;
+  }
+});
+
+
+document.addEventListener("click", async (event) => {
+  const archiveButton = event.target.closest(".archive-programme");
+  const openArchiveButton = event.target.closest(".open-archive");
+  const refreshRundownButton = event.target.closest(".regenerate-rundown");
+  const scriptRundownButton = event.target.closest(".generate-rundown-scripts");
+
+  if (archiveButton) {
+    const card = archiveButton.closest(".pipeline-item");
+    const occurrenceId = archiveButton.dataset.occurrenceId;
+    const archivedBy = card?.querySelector(".archive-editor-name")?.value.trim();
+    const notes = card?.querySelector(".archive-editor-notes")?.value.trim() || "";
+    if (!archivedBy || archivedBy.length < 2) {
+      showToast("Enter the editor name before archiving.");
+      return;
+    }
+    archiveButton.disabled = true;
+    try {
+      const result = await api("/api/occurrences/"+encodeURIComponent(occurrenceId)+"/archive",{
+        method:"POST",
+        body:JSON.stringify({archived_by:archivedBy,notes})
+      });
+      showToast("Programme archive preserved with "+Number(result.snapshot_counts?.articles || 0)+" source articles.");
+      await refresh();
+    } catch(error) {
+      showToast("Archive not recorded: "+error.message);
+      archiveButton.disabled = false;
+    }
+    return;
+  }
+
+  if (openArchiveButton) {
+    openArchiveButton.disabled = true;
+    try {
+      const archive = await api("/api/archives/"+encodeURIComponent(openArchiveButton.dataset.archiveId));
+      renderSelectedArchive(archive);
+    } catch(error) {
+      showToast("Unable to open archive: "+error.message);
+    } finally {
+      openArchiveButton.disabled = false;
+    }
+    return;
+  }
+
+  if (refreshRundownButton) {
+    refreshRundownButton.disabled = true;
+    try {
+      await api("/api/rundowns/"+encodeURIComponent(refreshRundownButton.dataset.occurrenceId)+"/generate",{method:"POST"});
+      showToast("Timed rundown refreshed. Any remaining content shortage is preserved.");
+      await refresh();
+    } catch(error) {
+      showToast("Rundown generation failed: "+error.message);
+    } finally {
+      refreshRundownButton.disabled = false;
+    }
+    return;
+  }
+
+  if (scriptRundownButton) {
+    scriptRundownButton.disabled = true;
+    try {
+      const result = await api("/api/rundowns/"+encodeURIComponent(scriptRundownButton.dataset.occurrenceId)+"/generate-scripts",{method:"POST"});
+      showToast("Local research narration returned status: "+String(result.status || "completed"));
+      await refresh();
+    } catch(error) {
+      showToast("Narration not generated: "+error.message);
+    } finally {
+      scriptRundownButton.disabled = false;
+    }
   }
 });
 
