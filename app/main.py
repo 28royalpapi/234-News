@@ -26,6 +26,7 @@ from app.models import (
     VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
 )
 from app.services.editorial import resolve_theme
+from app.services.director import assign_occurrence_desks
 from app.services.evidence import article_evidence_matches
 from app.services.freshness import classify_freshness
 from app.services.media_research import search_commons
