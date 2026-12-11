@@ -2,6 +2,7 @@ import {
   boundedRetryDelayMs,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
+  observationRecordIdFromHash,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk, segmentDurations, stripHtml,
@@ -213,4 +214,18 @@ Deno.test("observation freshness windows reflect the reporting cadence of each m
   if (observationFreshnessWindowMinutes("crude_oil_production") !== 1440) throw new Error("Oil production should have a daily window");
   if (observationFreshnessWindowMinutes("headline_inflation") !== 43200) throw new Error("Inflation should have a monthly window");
   if (observationFreshnessWindowMinutes("gdp_growth") !== 129600) throw new Error("GDP should have a quarterly window");
+});
+
+
+Deno.test("observation record identifiers are stable and fit the database UUID column", () => {
+  const hash = "3a03de1648e41c3c620bd5ea0aa5e9439751ef0bde8f264fd960101cb4fb998b";
+  const first = observationRecordIdFromHash(hash);
+  const second = observationRecordIdFromHash(hash);
+  if (first !== second || first.length !== 36 ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(first)) {
+    throw new Error("Observation ID is not stable or is not 36 characters: " + first);
+  }
+  let rejected = false;
+  try { observationRecordIdFromHash("abc123"); } catch { rejected = true; }
+  if (!rejected) throw new Error("Short hashes must be rejected");
 });
