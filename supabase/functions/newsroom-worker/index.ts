@@ -330,18 +330,69 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
   if (!title || text.trim().length < 40) return {id: "", saved: false};
 
   const canonical = page.canonicalUrl || canonicaliseUrl(candidate.url);
-  const existingResult = await supabase.from("articles").select("id,syndication_group").eq("canonical_url", canonical).maybeSingle();
+  const existingResult = await supabase.from("articles")
+    .select("id,syndication_group,feed_summary")
+    .eq("canonical_url", canonical).maybeSingle();
   if (existingResult.error) throw existingResult.error;
   if (existingResult.data) {
+    if (existingResult.data.feed_summary && isFullArticle) {
+      const upgraded = await supabase.from("articles").update({
+        title,
+        author:page.author,
+        published_at:page.publishedAt || validDate(candidate.publishedAt),
+        updated_at:page.updatedAt,
+        retrieved_at:fetchedAt,
+        text,
+        feed_summary:false,
+        extraction_method:"edge_http_article",
+      }).eq("id",existingResult.data.id);
+      if (upgraded.error) throw upgraded.error;
+      const priorEvidence = await supabase.from("evidence").select("story_id")
+        .eq("article_id",existingResult.data.id).limit(1).maybeSingle();
+      if (priorEvidence.error) throw priorEvidence.error;
+      if (!priorEvidence.data) {
+        const storyId = crypto.randomUUID();
+        const story = await supabase.from("stories").insert({
+          id:storyId,headline:title,
+          summary:"Unverified source-derived candidate. Confirm material claims against the original source and independent evidence.",
+          category:source.category || "general",
+          verification_status:"unverified",
+          editorial_status:"needs_review",
+          requires_editorial_review:true,
+        });
+        if (story.error) throw story.error;
+        const evidence = await supabase.from("evidence").insert({
+          id:crypto.randomUUID(),story_id:storyId,article_id:existingResult.data.id,
+          claim_text:`Source-reported headline: ${title}`,
+          evidence_excerpt:text.slice(0,4000),
+          source_url:candidate.url,
+          evidence_role:"supporting",
+          independent_source_key:existingResult.data.syndication_group || titleSignature,
+        });
+        if (evidence.error) throw evidence.error;
+      }
+      return {id:existingResult.data.id,saved:true};
+    }
     await supabase.from("articles").update({retrieved_at:fetchedAt}).eq("id",existingResult.data.id);
     return {id:existingResult.data.id, saved:false};
   }
 
   const titleSignature = await sha256(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim());
   const contentHash = await sha256(text.toLowerCase().replace(/\s+/g," ").trim());
-  const sameHeadline = await supabase.from("articles").select("id,syndication_group,content_hash")
-    .eq("title_signature",titleSignature).limit(1).maybeSingle();
-  const syndicationGroup = sameHeadline.data?.syndication_group || sameHeadline.data?.content_hash || titleSignature;
+  const [sameHeadline,sameContent] = await Promise.all([
+    supabase.from("articles").select("id,syndication_group,content_hash")
+      .eq("title_signature",titleSignature).limit(1).maybeSingle(),
+    supabase.from("articles").select("id,syndication_group,content_hash")
+      .eq("content_hash",contentHash).limit(1).maybeSingle(),
+  ]);
+  if (sameHeadline.error) throw sameHeadline.error;
+  if (sameContent.error) throw sameContent.error;
+  const syndicationGroup =
+    sameHeadline.data?.syndication_group ||
+    sameContent.data?.syndication_group ||
+    sameHeadline.data?.content_hash ||
+    sameContent.data?.content_hash ||
+    titleSignature;
   const article: ArticleItem = {
     id: crypto.randomUUID(),
     source_id:source.id,
