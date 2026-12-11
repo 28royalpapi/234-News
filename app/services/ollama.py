@@ -8,7 +8,8 @@ from typing import Any
 import httpx
 from sqlalchemy.orm import Session
 
-from app.config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_TIMEOUT_SECONDS
+from app.config import OLLAMA_MODEL, OLLAMA_TIMEOUT_SECONDS
+from app.services.llm_provider import get_structured_provider
 from app.models import (
     Article, Programme, ProgrammeOccurrence, ProgrammeSlot, ResearchAssignment,
     ResearchBrief, ResearchDesk, ResearchFinding, Rundown, RundownSegment,
@@ -167,20 +168,12 @@ async def _synthesise_one(
 
     async with semaphore:
         try:
-            response = await client.post(
-                f"{OLLAMA_BASE_URL}/api/chat",
-                json={
-                    "model": OLLAMA_MODEL,
-                    "messages": _messages(desk, programme_name, sources),
-                    "stream": False,
-                    "format": "json",
-                    "options": {"temperature": 0.1},
-                    "keep_alive": "5m",
-                },
+            provider = get_structured_provider()
+            if provider is None:
+                raise RuntimeError("No structured local LLM provider is configured")
+            parsed = await provider.complete_json(
+                client, _messages(desk, programme_name, sources), temperature=0.1
             )
-            response.raise_for_status()
-            content = response.json().get("message", {}).get("content", "")
-            parsed = json.loads(content)
             validated = validate_brief_payload(parsed, allowed_ids)
             return {
                 "assignment_id": assignment.id,
@@ -353,22 +346,17 @@ async def _generate_segment_script(
     }
     async with semaphore:
         try:
-            response = await client.post(
-                f"{OLLAMA_BASE_URL}/api/chat",
-                json={
-                    "model": OLLAMA_MODEL,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
-                    ],
-                    "stream": False,
-                    "format": "json",
-                    "options": {"temperature": 0.1},
-                    "keep_alive": "5m",
-                },
+            provider = get_structured_provider()
+            if provider is None:
+                raise RuntimeError("No structured local LLM provider is configured")
+            parsed = await provider.complete_json(
+                client,
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+                ],
+                temperature=0.1,
             )
-            response.raise_for_status()
-            parsed = json.loads(response.json().get("message", {}).get("content", ""))
             validated = validate_rundown_script(
                 parsed, allowed_ids, segment.target_narration_words
             )
