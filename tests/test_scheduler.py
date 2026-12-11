@@ -248,3 +248,78 @@ async def test_concurrent_task_runner_respects_capacity_one():
         ["one", "two", "three"], processor=processor, concurrency=1
     )
     assert max_active == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stage", "expected_limit"),
+    [
+        ("T_MINUS_2H", 6),
+        ("T_MINUS_30M", 6),
+        ("ON_AIR", 6),
+        ("ON_AIR_UPDATE_010", 6),
+    ],
+)
+async def test_prebroadcast_and_onair_stages_force_bounded_source_refresh(
+    monkeypatch, stage, expected_limit
+):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    calls = []
+
+    async def fake_ingestion(db, limit_sources=6, source_ids=None, force=False):
+        calls.append({"limit_sources": limit_sources, "force": force})
+        return {"sources_attempted": 0, "articles_saved": 0}
+
+    async def fake_async(*args, **kwargs):
+        return {"status": "mocked"}
+
+    def fake_sync(*args, **kwargs):
+        return {"status": "mocked"}
+
+    try:
+        programme = Programme(
+            slug="nigeria-morning-brief", name="Nigeria Morning Brief",
+            default_duration_minutes=30,
+        )
+        db.add(programme)
+        db.flush()
+        slot = ProgrammeSlot(
+            programme_id=programme.id, weekday=0,
+            start_time=time(8, 0), duration_minutes=30, active=True,
+        )
+        db.add(slot)
+        db.flush()
+        occurrence = ProgrammeOccurrence(
+            slot_id=slot.id,
+            start_at=datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc),
+            end_at=datetime(2026, 12, 14, 7, 30, tzinfo=timezone.utc),
+        )
+        db.add(occurrence)
+        db.flush()
+        task = ResearchTask(
+            occurrence_id=occurrence.id,
+            stage=stage,
+            scheduled_at=datetime(2026, 12, 14, 6, 30, tzinfo=timezone.utc),
+            status="running",
+            attempts=1,
+        )
+        db.add(task)
+        db.commit()
+
+        monkeypatch.setattr(scheduler, "run_ingestion", fake_ingestion)
+        monkeypatch.setattr(scheduler, "process_occurrence_assignments", fake_sync)
+        monkeypatch.setattr(scheduler, "generate_occurrence_briefs", fake_async)
+        monkeypatch.setattr(scheduler, "research_occurrence_visuals", fake_async)
+        monkeypatch.setattr(scheduler, "generate_draft_rundown", fake_sync)
+        monkeypatch.setattr(scheduler, "generate_rundown_narration", fake_async)
+
+        await scheduler._run_task(db, task)
+
+        assert calls == [{"limit_sources": expected_limit, "force": True}]
+        assert task.status == "completed"
+    finally:
+        db.close()
+        engine.dispose()
