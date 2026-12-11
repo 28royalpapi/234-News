@@ -139,17 +139,11 @@ jobs:
               assert observation_response.status_code == 200, observation_response.text
               assert observation_response.json()["freshness_classification"] == "stale"
               observation_rows = client.get("/api/observations?limit=5").json()
-              assert observation_rows[0]["freshness_classification"] == "stale"
-              from app.db import SessionLocal as ObservationSession
-              from app.models import SourceObservation
-              observation_db = ObservationSession()
-              try:
-                  saved_observation = observation_db.query(SourceObservation).filter(
-                      SourceObservation.id == observation_response.json()["id"]
-                  ).one()
-                  assert saved_observation.freshness_classification == "stale"
-              finally:
-                  observation_db.close()
+              persisted_observation = next(
+                  row for row in observation_rows if row["id"] == observation_response.json()["id"]
+              )
+              assert persisted_observation["freshness_classification"] == "stale"
+              assert persisted_observation["freshness"]["classification"] == "stale"
               occurrence_rows = client.get("/api/occurrences?days=8").json()
               task_rows = client.get("/api/tasks?limit=500").json()
               assignment_rows = client.get("/api/assignments?limit=500").json()
