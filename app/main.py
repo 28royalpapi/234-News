@@ -1356,6 +1356,25 @@ def activate_breaking_news_override(
     occurrence.breaking_news_by = payload.editor_name.strip()
     occurrence.breaking_news_at = datetime.now(timezone.utc)
     assigned = assign_occurrence_desks(db, occurrence)
+    now = datetime.now(timezone.utc)
+    urgent_task = db.query(ResearchTask).filter(
+        ResearchTask.occurrence_id == occurrence_id,
+        ResearchTask.stage == "BREAKING_NEWS_OVERRIDE",
+    ).first()
+    if urgent_task is None:
+        db.add(ResearchTask(
+            occurrence_id=occurrence_id,
+            stage="BREAKING_NEWS_OVERRIDE",
+            scheduled_at=now,
+            status="queued",
+        ))
+    else:
+        urgent_task.scheduled_at = now
+        urgent_task.status = "queued"
+        urgent_task.attempts = 0
+        urgent_task.started_at = None
+        urgent_task.completed_at = None
+        urgent_task.last_error = None
     db.commit()
     active_assignments = db.query(ResearchAssignment).filter(
         ResearchAssignment.occurrence_id == occurrence_id,
