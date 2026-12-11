@@ -11,7 +11,7 @@ from redis.asyncio import Redis
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import func, text
+from sqlalchemy import case, func, or_, text
 from sqlalchemy.orm import Session
 
 from app.config import (
@@ -566,6 +566,8 @@ def occurrence_research_status(occurrence_id: str, db: Session = Depends(get_db)
     running = next((task for task in tasks if task.status == "running"), None)
     if occurrence.status == "completed":
         research_status = "completed"
+    elif occurrence.status == "awaiting_archive_confirmation":
+        research_status = "awaiting_archive_confirmation"
     elif occurrence.status == "ready_for_editorial_review":
         research_status = "ready_for_editorial_review"
     elif occurrence.status == "monitoring":
@@ -639,9 +641,17 @@ def research_pipeline(
     now = datetime.now(timezone.utc)
     end = now + timedelta(days=7)
     rows = db.query(ProgrammeOccurrence).filter(
-        ProgrammeOccurrence.end_at >= now,
-        ProgrammeOccurrence.start_at < end,
-    ).order_by(ProgrammeOccurrence.start_at).limit(limit).all()
+        or_(
+            (ProgrammeOccurrence.end_at >= now) & (ProgrammeOccurrence.start_at < end),
+            ProgrammeOccurrence.status == "awaiting_archive_confirmation",
+        )
+    ).order_by(
+        case(
+            (ProgrammeOccurrence.status == "awaiting_archive_confirmation", 0),
+            else_=1,
+        ),
+        ProgrammeOccurrence.start_at.asc(),
+    ).limit(limit).all()
     output = []
     for occurrence in rows:
         slot = db.query(ProgrammeSlot).filter(
@@ -666,6 +676,8 @@ def research_pipeline(
         running = next((task for task in tasks if task.status == "running"), None)
         if occurrence.status == "completed":
             status = "completed"
+        elif occurrence.status == "awaiting_archive_confirmation":
+            status = "awaiting_archive_confirmation"
         elif occurrence.status == "ready_for_editorial_review":
             status = "ready_for_editorial_review"
         elif occurrence.status == "monitoring":
