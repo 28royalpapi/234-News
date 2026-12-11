@@ -52,6 +52,8 @@ jobs:
           assert "/api/visual-assets/{asset_id}" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
           assert "/api/stories/{story_id}/editorial-decision" in paths
+          assert "/api/occurrences/{occurrence_id}/archive" in paths
+          assert "/api/archives" in paths
 
           with TestClient(app) as client:
               health = client.get("/api/health")
@@ -99,6 +101,30 @@ jobs:
               )
               assert status.status_code == 200
               assert status.json()["approved"] is False
+              from app.db import SessionLocal
+              from app.models import ProgrammeOccurrence
+              archive_db = SessionLocal()
+              try:
+                  occurrence_row = archive_db.query(ProgrammeOccurrence).filter(
+                      ProgrammeOccurrence.id == first_occurrence["id"]
+                  ).one()
+                  occurrence_row.status = "awaiting_archive_confirmation"
+                  archive_db.commit()
+              finally:
+                  archive_db.close()
+              archived = client.post(
+                  f"/api/occurrences/{first_occurrence['id']}/archive",
+                  json={"archived_by": "CI Editor", "notes": "Archive endpoint smoke test."},
+              )
+              assert archived.status_code == 200, archived.text
+              assert archived.json()["archived"] is True
+              repeated_archive = client.post(
+                  f"/api/occurrences/{first_occurrence['id']}/archive",
+                  json={"archived_by": "CI Editor", "notes": "Idempotency check."},
+              )
+              assert repeated_archive.status_code == 200
+              assert repeated_archive.json()["existing"] is True
+              assert client.get("/api/archives").status_code == 200
               slot_id = programmes[0]["slot_id"]
               edited = client.patch(
                   f"/api/slots/{slot_id}",
