@@ -163,6 +163,8 @@ async def _run_task(db, task: ResearchTask) -> None:
 
 
 SCHEDULER_LOCK_KEY = "234-newsroom:scheduler-lock"
+SCHEDULER_HEARTBEAT_KEY = "234-newsroom:scheduler-heartbeat"
+SCHEDULER_HEARTBEAT_TTL_SECONDS = 120
 SCHEDULER_LOCK_TTL_SECONDS = 300
 SCHEDULER_LOCK_RENEW_SECONDS = 30
 STALE_TASK_MINUTES = 15
@@ -182,6 +184,11 @@ async def _renew_scheduler_lock(redis: Redis, token: str) -> None:
         if not renewed:
             logger.error("Scheduler lease was lost; this worker must not claim additional tasks.")
             return
+        await redis.set(
+            SCHEDULER_HEARTBEAT_KEY,
+            datetime.now(timezone.utc).isoformat(),
+            ex=SCHEDULER_HEARTBEAT_TTL_SECONDS,
+        )
 
 
 def reclaim_stale_running_tasks(db, now: datetime | None = None) -> int:
@@ -236,6 +243,11 @@ async def scheduler_tick() -> None:
         if not lock_acquired:
             return
 
+        await redis.set(
+            SCHEDULER_HEARTBEAT_KEY,
+            datetime.now(timezone.utc).isoformat(),
+            ex=SCHEDULER_HEARTBEAT_TTL_SECONDS,
+        )
         heartbeat = asyncio.create_task(_renew_scheduler_lock(redis, lock_token))
         with SessionLocal() as db:
             sync_upcoming_occurrences(db)
