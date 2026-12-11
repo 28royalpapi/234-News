@@ -196,6 +196,19 @@ class EditorialDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ProgrammeArchive(Base):
+    __tablename__ = "programme_archives"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    occurrence_id: Mapped[str] = mapped_column(
+        ForeignKey("programme_occurrences.id", ondelete="CASCADE"), unique=True
+    )
+    archived_by: Mapped[str] = mapped_column(String(180))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    archive_snapshot: Mapped[dict] = mapped_column(JSON)
+    archived_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ProgrammeOccurrence(Base):
     __tablename__ = "programme_occurrences"
     __table_args__ = (UniqueConstraint("slot_id", "start_at"),)
