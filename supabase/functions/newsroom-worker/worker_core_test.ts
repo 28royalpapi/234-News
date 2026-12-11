@@ -1,6 +1,7 @@
 import {
   boundedRetryDelayMs,
   extractObservationCandidates,
+  observationFreshnessWindowMinutes,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk, segmentDurations, stripHtml,
@@ -192,4 +193,24 @@ Deno.test("structured observations reject snippets and unrelated numbers", () =>
     "The government approved a programme with 500 billion naira in funding. Several agencies will participate in the national project.",
   );
   if (unrelated.length !== 0) throw new Error(JSON.stringify(unrelated));
+});
+
+
+Deno.test("NGX market-capitalisation observations preserve currency and scale", () => {
+  const rows = extractObservationCandidates(
+    "markets",
+    "Dangote Refinery Listing Boosts NGX Capitalisation",
+    "The shares were listed at ₦525 per share, representing a market capitalisation of approximately ₦65.87 trillion. The listing was completed on the Main Board of Nigerian Exchange Limited.",
+  );
+  if (rows.length !== 1 || rows[0].metric_name !== "ngx_market_capitalisation" ||
+      rows[0].value_text !== "65.87" || rows[0].unit !== "NGN trillion" ||
+      rows[0].reference_period !== null) throw new Error(JSON.stringify(rows));
+});
+
+Deno.test("observation freshness windows reflect the reporting cadence of each metric", () => {
+  if (observationFreshnessWindowMinutes("ngx_all_share_index") !== 60) throw new Error("Market index should have an hourly window");
+  if (observationFreshnessWindowMinutes("electricity_generation") !== 60) throw new Error("Grid generation should have an hourly window");
+  if (observationFreshnessWindowMinutes("crude_oil_production") !== 1440) throw new Error("Oil production should have a daily window");
+  if (observationFreshnessWindowMinutes("headline_inflation") !== 43200) throw new Error("Inflation should have a monthly window");
+  if (observationFreshnessWindowMinutes("gdp_growth") !== 129600) throw new Error("GDP should have a quarterly window");
 });
