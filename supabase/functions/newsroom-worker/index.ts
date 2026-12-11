@@ -330,6 +330,8 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
   if (!title || text.trim().length < 40) return {id: "", saved: false};
 
   const canonical = page.canonicalUrl || canonicaliseUrl(candidate.url);
+  const titleSignature = await sha256(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim());
+  const contentHash = await sha256(text.toLowerCase().replace(/\s+/g," ").trim());
   const existingResult = await supabase.from("articles")
     .select("id,syndication_group,feed_summary")
     .eq("canonical_url", canonical).maybeSingle();
@@ -377,8 +379,6 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
     return {id:existingResult.data.id, saved:false};
   }
 
-  const titleSignature = await sha256(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim());
-  const contentHash = await sha256(text.toLowerCase().replace(/\s+/g," ").trim());
   const [sameHeadline,sameContent] = await Promise.all([
     supabase.from("articles").select("id,syndication_group,content_hash")
       .eq("title_signature",titleSignature).limit(1).maybeSingle(),
