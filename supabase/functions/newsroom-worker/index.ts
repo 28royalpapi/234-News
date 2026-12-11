@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
+  buildResearchTimeline,
   buildVisualCue,
   canonicaliseUrl,
   commonsCandidateRelevanceScore,
@@ -43,6 +44,15 @@ type Source = {
   crawl_interval_minutes: number;
   last_checked_at: string | null;
   last_success_at: string | null;
+};
+
+type ProgrammeSlot = {
+  id: string;
+  programme_id: string;
+  weekday: number;
+  start_time: string;
+  duration_minutes: number;
+  active: boolean;
 };
 
 type ArticleItem = {
@@ -950,6 +960,173 @@ async function archiveOccurrence(occurrence:any, programme:any, assignments:any[
   return !error;
 }
 
+async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
+  occurrences_created:number;
+  tasks_scheduled:number;
+  assignments_created:number;
+}> {
+  const now = new Date();
+  const nowMs = now.getTime();
+  const watNow = new Date(nowMs + 60*60_000);
+  const rangeStart = new Date(Date.UTC(
+    watNow.getUTCFullYear(),watNow.getUTCMonth(),watNow.getUTCDate(),
+  ) - 60*60_000);
+  const rangeEnd = new Date(rangeStart.getTime()+(horizonDays+1)*24*60*60_000);
+
+  const [slotResult,programmeResult,deskResult] = await Promise.all([
+    supabase.from("programme_slots").select("*").eq("active",true),
+    supabase.from("programmes").select("id,slug,name,theme_aware,default_duration_minutes,active").eq("active",true),
+    supabase.from("research_desks").select("slug,active").eq("active",true),
+  ]);
+  if (slotResult.error) throw slotResult.error;
+  if (programmeResult.error) throw programmeResult.error;
+  if (deskResult.error) throw deskResult.error;
+  const programmes = new Map((programmeResult.data||[]).map(row=>[row.id,row]));
+  const activeDesks = new Set((deskResult.data||[]).map(row=>row.slug));
+  const candidateOccurrences:any[] = [];
+
+  for (let offset=0; offset<=horizonDays; offset++) {
+    const day = new Date(Date.UTC(
+      watNow.getUTCFullYear(),watNow.getUTCMonth(),watNow.getUTCDate()+offset,
+    ));
+    const weekday = (day.getUTCDay()+6)%7;
+    const localDate = [
+      day.getUTCFullYear().toString().padStart(4,"0"),
+      String(day.getUTCMonth()+1).padStart(2,"0"),
+      String(day.getUTCDate()).padStart(2,"0"),
+    ].join("-");
+    for (const slot of (slotResult.data||[]) as ProgrammeSlot[]) {
+      if (slot.weekday !== weekday) continue;
+      const programme = programmes.get(slot.programme_id);
+      if (!programme) continue;
+      const [hourRaw,minuteRaw] = String(slot.start_time).split(":");
+      const hour = Number(hourRaw), minute = Number(minuteRaw);
+      if (!Number.isInteger(hour) || !Number.isInteger(minute)) continue;
+      const startMs = Date.UTC(
+        day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate(),hour,minute,
+      ) - 60*60_000;
+      const duration = Number(slot.duration_minutes || programme.default_duration_minutes || 30);
+      const endMs = startMs + duration*60_000;
+      if (endMs < nowMs || startMs >= rangeEnd.getTime()) continue;
+      candidateOccurrences.push({
+        id:crypto.randomUUID(),
+        slot_id:slot.id,
+        start_at:new Date(startMs).toISOString(),
+        end_at:new Date(endMs).toISOString(),
+        timezone_name:"Africa/Lagos",
+        status:"scheduled",
+      });
+    }
+  }
+
+  const existingOccurrences = await supabase.from("programme_occurrences")
+    .select("id,slot_id,start_at,end_at")
+    .gte("start_at",rangeStart.toISOString())
+    .lt("start_at",rangeEnd.toISOString());
+  if (existingOccurrences.error) throw existingOccurrences.error;
+  const existingKeys = new Set((existingOccurrences.data||[]).map(row=>`${row.slot_id}|${new Date(row.start_at).toISOString()}`));
+  const missingOccurrences = candidateOccurrences.filter(row=>
+    !existingKeys.has(`${row.slot_id}|${row.start_at}`)
+  );
+  if (missingOccurrences.length) {
+    const inserted = await supabase.from("programme_occurrences")
+      .upsert(missingOccurrences,{onConflict:"slot_id,start_at",ignoreDuplicates:true})
+      .select("id,slot_id,start_at,end_at");
+    if (inserted.error) throw inserted.error;
+  }
+
+  const {data:allOccurrences,error:allError} = await supabase.from("programme_occurrences")
+    .select("id,slot_id,start_at,end_at")
+    .gte("start_at",rangeStart.toISOString())
+    .lt("start_at",rangeEnd.toISOString());
+  if (allError) throw allError;
+  const occurrences = allOccurrences||[];
+  const occurrenceIds = occurrences.map(row=>row.id);
+  if (!occurrenceIds.length) {
+    return {occurrences_created:missingOccurrences.length,tasks_scheduled:0,assignments_created:0};
+  }
+
+  const [taskResult,assignmentResult,slotsResult] = await Promise.all([
+    supabase.from("research_tasks").select("occurrence_id,stage").in("occurrence_id",occurrenceIds),
+    supabase.from("research_assignments").select("occurrence_id,desk_slug").in("occurrence_id",occurrenceIds),
+    supabase.from("programme_slots").select("id,programme_id,weekday,start_time,duration_minutes").in(
+      "id",[...new Set(occurrences.map(row=>row.slot_id))],
+    ),
+  ]);
+  if (taskResult.error) throw taskResult.error;
+  if (assignmentResult.error) throw assignmentResult.error;
+  if (slotsResult.error) throw slotsResult.error;
+  const slots = new Map((slotsResult.data||[]).map(row=>[row.id,row]));
+  const existingTaskKeys = new Set((taskResult.data||[]).map(row=>`${row.occurrence_id}|${row.stage}`));
+  const existingAssignmentKeys = new Set((assignmentResult.data||[]).map(row=>`${row.occurrence_id}|${row.desk_slug}`));
+  const missingTasks:any[] = [];
+  const missingAssignments:any[] = [];
+
+  for (const occurrence of occurrences) {
+    const slot = slots.get(occurrence.slot_id);
+    const programme = slot ? programmes.get(slot.programme_id) : null;
+    if (!slot || !programme) continue;
+    const timeline = buildResearchTimeline(occurrence.start_at,Number(slot.duration_minutes||programme.default_duration_minutes||30));
+    for (const item of timeline) {
+      const key = `${occurrence.id}|${item.stage}`;
+      if (existingTaskKeys.has(key)) continue;
+      existingTaskKeys.add(key);
+      missingTasks.push({
+        id:crypto.randomUUID(),
+        occurrence_id:occurrence.id,
+        stage:item.stage,
+        scheduled_at:item.scheduled_at,
+        status:"queued",
+        attempts:0,
+      });
+    }
+
+    const weekday = (new Date(new Date(occurrence.start_at).getTime()+60*60_000).getUTCDay()+6)%7;
+    const route = routeResearchDesks(programme.slug,Boolean(programme.theme_aware),weekday)
+      .filter(slug=>activeDesks.has(slug));
+    const themeNames = [
+      "Energy Africa","Nigeria Politics & Governance","Business, Economy & Markets",
+      "Technology & Innovation","Africa & Global Affairs","People & Communities","The Week in Review",
+    ];
+    const theme = themeNames[weekday] || "General newsroom";
+    for (const deskSlug of route) {
+      const key = `${occurrence.id}|${deskSlug}`;
+      if (existingAssignmentKeys.has(key)) continue;
+      existingAssignmentKeys.add(key);
+      const weekendMarkets = programme.slug === "markets-money" && weekday >= 5;
+      const instructions = weekendMarkets
+        ? `Weekend edition: prepare a weekly market wrap, macroeconomic indicators, corporate announcements and the coming week's outlook. Clearly label closed-market periods and do not present the last traded price as a live quote. Editorial focus: ${theme}.`
+        : `Prepare evidence-led research for ${programme.name}. Editorial priority: ${theme}. This theme is a priority, not a restriction; surface material breaking developments outside it.`;
+      missingAssignments.push({
+        id:crypto.randomUUID(),
+        occurrence_id:occurrence.id,
+        desk_slug:deskSlug,
+        priority:programme.theme_aware || ["nigeria-morning-brief","nigeria-today","midday-news-update","evening-headlines","late-brief"].includes(programme.slug)
+          ? "high" : "normal",
+        instructions,
+        due_at:new Date(new Date(occurrence.start_at).getTime()-30*60_000).toISOString(),
+        status:"assigned",
+      });
+    }
+  }
+
+  if (missingTasks.length) {
+    const insertedTasks = await supabase.from("research_tasks")
+      .upsert(missingTasks,{onConflict:"occurrence_id,stage",ignoreDuplicates:true});
+    if (insertedTasks.error) throw insertedTasks.error;
+  }
+  if (missingAssignments.length) {
+    const insertedAssignments = await supabase.from("research_assignments")
+      .upsert(missingAssignments,{onConflict:"occurrence_id,desk_slug",ignoreDuplicates:true});
+    if (insertedAssignments.error) throw insertedAssignments.error;
+  }
+  return {
+    occurrences_created:missingOccurrences.length,
+    tasks_scheduled:missingTasks.length,
+    assignments_created:missingAssignments.length,
+  };
+}
+
 async function runTask(task: Task): Promise<{sources:number;articles:number;findings:number;briefs:number;visuals:number;rundown:boolean;archive:boolean}> {
   const {data:occurrence,error:occError} = await supabase.from("programme_occurrences")
     .select("*").eq("id",task.occurrence_id).maybeSingle();
@@ -1010,12 +1187,27 @@ Deno.serve(async (request: Request) => {
   await supabase.from("newsroom_worker_runs").insert({
     id:runId,started_at:started,status:"running",tasks_claimed:0,tasks_completed:0,
     tasks_failed:0,sources_attempted:0,articles_saved:0,findings_created:0,
-    briefs_written:0,visual_assets_saved:0,
+    briefs_written:0,visual_assets_saved:0,occurrences_created:0,
+    tasks_scheduled:0,assignments_created:0,
   });
 
-  const totals = {tasks_claimed:0,tasks_completed:0,tasks_failed:0,sources_attempted:0,
+  let scheduleStats = {occurrences_created:0,tasks_scheduled:0,assignments_created:0};
+  try {
+    scheduleStats = await ensureUpcomingSchedule(8);
+  } catch (error) {
+    const message = String(error).slice(0,3000);
+    await supabase.from("newsroom_worker_runs").update({
+      status:"failed",completed_at:new Date().toISOString(),error:`schedule_maintenance: ${message}`,
+    }).eq("id",runId);
+    return json(500,{error:"Could not maintain the upcoming programme schedule",detail:message});
+  }
+
+  const totals = {
+    ...scheduleStats,
+    tasks_claimed:0,tasks_completed:0,tasks_failed:0,sources_attempted:0,
     articles_saved:0,findings_created:0,briefs_written:0,visual_assets_saved:0,
-    rundowns_created:0,archives_created:0};
+    rundowns_created:0,archives_created:0,
+  };
   const claimed = await supabase.rpc("claim_newsroom_tasks",{p_limit:3});
   if (claimed.error) {
     await supabase.from("newsroom_worker_runs").update({
@@ -1060,7 +1252,7 @@ Deno.serve(async (request: Request) => {
   const status = totals.tasks_failed ? (totals.tasks_completed ? "completed_with_errors" : "failed") : "healthy";
   const finished = new Date().toISOString();
   await supabase.from("newsroom_worker_runs").update({
-    completed_at:finished,status,...totals,
+    completed_at:finished,status,...scheduleStats,...totals,
   }).eq("id",runId);
 
   return json(200,{
