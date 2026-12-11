@@ -128,6 +128,14 @@ jobs:
                   archive_db.commit()
               finally:
                   archive_db.close()
+              pre_archive_pipeline = client.get("/api/research-pipeline?limit=40")
+              assert pre_archive_pipeline.status_code == 200
+              pending_archive_row = next(
+                  row for row in pre_archive_pipeline.json()
+                  if row["occurrence_id"] == first_occurrence["id"]
+              )
+              assert pending_archive_row["archive_ready"] is True
+              assert pending_archive_row["research_status"] == "awaiting_archive_confirmation"
               archived = client.post(
                   f"/api/occurrences/{first_occurrence['id']}/archive",
                   json={"archived_by": "CI Editor", "notes": "Archive endpoint smoke test."},
@@ -136,12 +144,12 @@ jobs:
               assert archived.json()["archived"] is True
               archive_pipeline = client.get("/api/research-pipeline?limit=40")
               assert archive_pipeline.status_code == 200
-              archive_row = next(
+              completed_row = next(
                   row for row in archive_pipeline.json()
                   if row["occurrence_id"] == first_occurrence["id"]
               )
-              assert archive_row["archive_ready"] is True
-              assert archive_row["research_status"] == "awaiting_archive_confirmation"
+              assert completed_row["archive_ready"] is False
+              assert completed_row["research_status"] == "completed"
               archive_detail = client.get(f"/api/archives/{archived.json()['archive_id']}")
               assert archive_detail.status_code == 200
               assert archive_detail.json()["snapshot"]["programme"]["timezone"] == "Africa/Lagos"
