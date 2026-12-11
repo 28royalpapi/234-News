@@ -129,6 +129,64 @@ export function scoreForDesk(title: string, body: string, keywords: unknown): {
   return {score: Math.min(100, titleHits * 25 + bodyHits * 8), matched};
 }
 
+export function buildResearchTimeline(startAtIso: string, durationMinutes: number): Array<{stage:string;scheduled_at:string}> {
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 240) {
+    throw new Error("Programme duration must be between 1 and 240 minutes");
+  }
+  const start = new Date(startAtIso);
+  if (Number.isNaN(start.getTime())) throw new Error("Invalid programme start timestamp");
+  const result = [
+    {stage:"T_MINUS_24H",scheduled_at:new Date(start.getTime()-24*60*60_000).toISOString()},
+    {stage:"T_MINUS_6H",scheduled_at:new Date(start.getTime()-6*60*60_000).toISOString()},
+    {stage:"T_MINUS_2H",scheduled_at:new Date(start.getTime()-2*60*60_000).toISOString()},
+    {stage:"T_MINUS_30M",scheduled_at:new Date(start.getTime()-30*60_000).toISOString()},
+    {stage:"ON_AIR",scheduled_at:start.toISOString()},
+  ];
+  for (let minute=10; minute<durationMinutes; minute+=10) {
+    result.push({
+      stage:`ON_AIR_UPDATE_${String(minute).padStart(3,"0")}`,
+      scheduled_at:new Date(start.getTime()+minute*60_000).toISOString(),
+    });
+  }
+  result.push({
+    stage:"AFTER_BROADCAST",
+    scheduled_at:new Date(start.getTime()+durationMinutes*60_000).toISOString(),
+  });
+  return result;
+}
+
+export function routeResearchDesks(programmeSlug: string, themeAware: boolean, weekday: number): string[] {
+  const all = [
+    "nigerian-politics","african-international","energy-oil-gas","electricity-infrastructure",
+    "business-corporate","financial-markets","technology-ai","science-innovation",
+    "education-health","agriculture-environment","sports","entertainment-culture",
+  ];
+  if (["nigeria-morning-brief","nigeria-today","midday-news-update","evening-headlines","late-brief"].includes(programmeSlug)) return all;
+  if (programmeSlug === "markets-money") return ["business-corporate","financial-markets"];
+  if (programmeSlug === "the-agenda") return [
+    "nigerian-politics","african-international","business-corporate",
+    "energy-oil-gas","electricity-infrastructure",
+  ];
+  if (programmeSlug === "africa-world-brief") return [
+    "african-international","business-corporate","agriculture-environment","energy-oil-gas",
+  ];
+  if (programmeSlug === "sports-culture") return ["sports","entertainment-culture"];
+  if (programmeSlug === "visual-report") return ["science-innovation","technology-ai","agriculture-environment"];
+  if (themeAware) {
+    const routes = [
+      ["energy-oil-gas","electricity-infrastructure","agriculture-environment"],
+      ["nigerian-politics","african-international"],
+      ["business-corporate","financial-markets"],
+      ["technology-ai","science-innovation"],
+      ["african-international","nigerian-politics","business-corporate","agriculture-environment"],
+      ["education-health","agriculture-environment","entertainment-culture","sports"],
+      all,
+    ];
+    return routes[weekday] || all;
+  }
+  return all;
+}
+
 export function segmentDurations(totalMinutes: number): number[] {
   if (!Number.isInteger(totalMinutes) || totalMinutes < 1 || totalMinutes > 240) {
     throw new Error("Programme duration must be an integer between 1 and 240 minutes");
