@@ -71,3 +71,30 @@ def test_browser_extraction_is_attempted_when_static_http_retrieval_fails(monkey
     assert article.title == "Browser-retrieved report title"
     assert article.extraction_method == "crawl4ai"
     assert len(article.text.split()) >= 60
+
+
+
+def test_transient_source_failure_is_retried(monkeypatch):
+    import asyncio
+    import httpx
+    import app.services.crawler as crawler
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = 0
+
+        async def get(self, url, follow_redirects=True):
+            self.calls += 1
+            request = httpx.Request("GET", url)
+            if self.calls == 1:
+                return httpx.Response(503, headers={"Retry-After": "0"}, request=request)
+            return httpx.Response(200, text="ok", request=request)
+
+    async def no_wait(_seconds):
+        return None
+
+    client = FakeClient()
+    monkeypatch.setattr(crawler.asyncio, "sleep", no_wait)
+    response = asyncio.run(crawler._get(client, "https://publisher.example/feed.xml"))
+    assert response.status_code == 200
+    assert client.calls == 2
