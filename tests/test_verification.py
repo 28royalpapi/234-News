@@ -32,8 +32,8 @@ def test_primary_confirmation_rejects_feed_summary_only():
 def test_primary_confirmation_requires_primary_role_and_registered_primary_source():
     article = SimpleNamespace(source_id="agency", feed_summary=False)
     sources = {
-        "agency": SimpleNamespace(authority_level="primary"),
-        "publisher": SimpleNamespace(authority_level="secondary"),
+        "agency": SimpleNamespace(authority_level="regulator", source_type="regulator"),
+        "publisher": SimpleNamespace(authority_level="secondary", source_type="news_publisher"),
     }
     assert has_primary_source_evidence(
         [SimpleNamespace(article_id="article-1", evidence_role="primary")],
@@ -44,4 +44,16 @@ def test_primary_confirmation_requires_primary_role_and_registered_primary_sourc
         [SimpleNamespace(article_id="article-1", evidence_role="supporting")],
         {"article-1": article},
         sources,
+    )
+
+
+
+def test_registered_primary_institution_source_type_qualifies_for_primary_confirmation():
+    evidence = [SimpleNamespace(article_id="institution-report", evidence_role="primary")]
+    article = SimpleNamespace(source_id="agency", feed_summary=False)
+    source = SimpleNamespace(authority_level="secondary", source_type="primary_institution")
+    assert has_primary_source_evidence(
+        evidence,
+        {"institution-report": article},
+        {"agency": source},
     )
