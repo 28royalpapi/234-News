@@ -185,9 +185,9 @@ jobs:
               assert source_update.status_code == 200
               observation_response = client.post("/api/observations", json={
                   "source_id": source["id"],
-                  "metric_name": "CI source freshness observation",
-                  "value_text": "Test observation",
-                  "unit": "sample",
+                  "metric_name": "exchange_rate_ngn_usd",
+                  "value_text": "1455",
+                  "unit": "NGN per USD",
                   "reference_period": "2026-12-10",
                   "source_url": source["url"],
                   "published_at": "2026-12-10T07:00:00+00:00",
