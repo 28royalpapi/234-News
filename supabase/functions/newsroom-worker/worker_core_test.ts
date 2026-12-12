@@ -6,7 +6,8 @@ import {
   syndicationTextSimilarity,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
-  scoreForDesk, segmentDurations, stripHtml,
+  scoreForDesk,
+  scoreRelatedStoryTitles, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
 Deno.test("RSS and Atom items preserve link, title and publication timestamp", () => {
@@ -271,4 +272,18 @@ Deno.test("observation record identifiers are stable and fit the database UUID c
   let rejected = false;
   try { observationRecordIdFromHash("abc123"); } catch { rejected = true; }
   if (!rejected) throw new Error("Short hashes must be rejected");
+});
+
+
+Deno.test("independent story title matching is conservative and rejects broad topic overlap", () => {
+  const matching = scoreRelatedStoryTitles(
+    "CBN raises monetary policy rate after inflation review",
+    "Central Bank of Nigeria raises monetary policy rate following review",
+  );
+  const unrelated = scoreRelatedStoryTitles(
+    "Nigeria launches new national security strategy",
+    "Nigeria announces education reform and school funding",
+  );
+  if (matching < 0.65) throw new Error("A closely related report was not matched: " + matching);
+  if (unrelated >= 0.5) throw new Error("Unrelated headlines were linked: " + unrelated);
 });
