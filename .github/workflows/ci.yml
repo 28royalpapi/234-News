@@ -341,7 +341,8 @@ jobs:
                   f"/api/visual-assets/{asset_id}",
                   json={"reuse_approved": True}
               )
-              assert denied.status_code == 409
+              # A clearance attempt without a named reviewer and audit note must be rejected.
+              assert denied.status_code == 422
               cleared = client.patch(
                   f"/api/visual-assets/{asset_id}",
                   json={
@@ -349,6 +350,8 @@ jobs:
                       "license_url": "https://creativecommons.org/licenses/by/4.0/",
                       "attribution_requirements": "Credit the creator; retain CC BY 4.0 attribution.",
                       "reuse_approved": True,
+                      "reviewed_by": "CI Rights Editor",
+                      "review_note": "Verified the supplied source page, CC BY terms and attribution text for this test asset.",
                   },
               )
               assert cleared.status_code == 200
