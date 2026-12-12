@@ -36,6 +36,7 @@ from app.services.verification import (
     approval_allowed, independent_article_groups, has_primary_source_evidence,
 )
 from app.services.rundown import generate_draft_rundown
+from app.guest_relations import router as guest_relations_router
 from app.services.scheduler import (
     SCHEDULER_HEARTBEAT_KEY, start_scheduler, stop_scheduler, sync_upcoming_occurrences, scheduler,
 )
@@ -132,6 +133,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(guest_relations_router)
 
 
 @app.get("/")
