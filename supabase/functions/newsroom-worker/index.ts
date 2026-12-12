@@ -908,7 +908,9 @@ async function searchVisuals(occurrenceId: string, assignments: any[]): Promise<
     if (seen.has(finding.article_id)) continue;
     seen.add(finding.article_id);
     const {data:evidence} = await supabase.from("evidence").select("story_id")
-      .eq("article_id",finding.article_id).limit(1).maybeSingle();
+      .eq("article_id",finding.article_id)
+      .in("evidence_role",["supporting","primary"])
+      .limit(1).maybeSingle();
     if (!evidence?.story_id) continue;
     const {data:article} = await supabase.from("articles").select("title,text,feed_summary")
       .eq("id",finding.article_id).maybeSingle();
@@ -999,7 +1001,8 @@ async function makeRundown(occurrence:any, programme:any, assignments:any[]): Pr
     : {data:[] as any[],error:null};
   if (articlesError) throw articlesError;
   const {data:evidenceLinks,error:evidenceError} = candidateIds.length
-    ? await supabase.from("evidence").select("article_id,story_id").in("article_id",candidateIds)
+    ? await supabase.from("evidence").select("article_id,story_id")
+      .in("article_id",candidateIds).in("evidence_role",["supporting","primary"])
     : {data:[] as any[],error:null};
   if (evidenceError) throw evidenceError;
   const storyIds = [...new Set((evidenceLinks||[]).map(row=>row.story_id).filter(Boolean))];
