@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import uuid4
 from urllib.parse import urlsplit
 
@@ -380,13 +381,18 @@ def list_guest_responses(limit: int = 100, db: Session = Depends(get_db)):
 def list_interviews(limit: int = 100, db: Session = Depends(get_db)):
     limit = max(1, min(limit, 250))
     rows = db.execute(text("""
-        select i.id,i.topic,i.status,i.attendance_status,i.proposed_start_at,
-               i.confirmed_start_at,i.end_at,i.format,i.recording_consent_status,
-               p.name as programme,g.full_name
+        select i.id,i.topic,i.status,i.attendance_status,i.editorial_approved,
+               i.proposed_start_at,i.confirmed_start_at,i.end_at,i.format,
+               i.recording_consent_status,p.name as programme,g.full_name,
+               mr.id as meeting_room_id,mr.status as meeting_room_status
         from public.interviews i
         left join public.programmes p on p.id=i.programme_id
         left join public.interview_guests ig on ig.interview_id=i.id
         left join public.guests g on g.id=ig.guest_id
+        left join lateral (
+          select id,status from public.meeting_rooms
+          where interview_id=i.id order by created_at desc limit 1
+        ) mr on true
         order by coalesce(i.confirmed_start_at,i.proposed_start_at) desc nulls last
         limit :lim
     """), {"lim": limit}).mappings().all()
@@ -809,7 +815,7 @@ async def create_interview_meeting_room(
             guest_links.append({
                 "guest_id": guest["guest_id"],
                 "guest_name": guest["full_name"],
-                "join_url": APP_PUBLIC_URL.rstrip("/") + "/guest/interview/" + raw_code,
+                "join_url": APP_PUBLIC_URL.rstrip("/") + "/api/guest-relations/guest/interview/" + raw_code,
                 "expires_at": room_expiry.isoformat(),
                 "admission": "waiting_for_producer",
             })
@@ -961,31 +967,23 @@ def guest_interview_page(access_code: str, db: Session = Depends(get_db)):
     """), {"hash": code_hash}).scalar()
     if not valid:
         raise HTTPException(404, "Meeting access link is invalid or expired.")
-    page = """
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>234 News — Guest Interview</title>
-<style>
-body{margin:0;background:#10161f;color:#eef3f8;font:16px system-ui,sans-serif}
-main{max-width:1100px;margin:auto;padding:22px}h1{font-size:22px}.notice{color:#b6c6d9}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-.tile{background:#202b38;border-radius:12px;min-height:220px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
-.tile video{width:100%;height:100%;object-fit:cover;position:absolute}
-.controls{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
-button{border:0;border-radius:8px;padding:12px 16px;background:#edf3fa;color:#111827;font-weight:600}
-button:disabled{opacity:.45}.status{padding:12px;background:#202b38;border-radius:9px}
-</style></head><body data-access-code="__ACCESS_CODE__"><main>
-<h1>234 News — Remote Guest Interview</h1>
-<p class="notice">You are joining a conversation with 234 News. The interview uses a virtual meeting system. Recording is disabled in this meeting. Do not share this private join link.</p>
-<div id="meeting-status" class="status" role="status">Checking your secure invitation…</div>
-<div class="grid"><div id="local-video" class="tile">Your camera</div><div id="remote-video" class="tile">Presenter / producer</div></div>
-<div class="controls"><button id="mic-toggle" disabled>Mute microphone</button><button id="camera-toggle" disabled>Turn camera off</button><button id="leave-call" disabled>Leave interview</button></div>
-<p id="recording-status" class="notice">Recording: OFF. Recording consent has not been requested by this meeting interface.</p>
-</main>
-<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.min.js"></script>
-<script src="/static/guest-meeting.js"></script></body></html>
-"""
-    return HTMLResponse(page.replace("__ACCESS_CODE__", access_code), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    page_path = Path(__file__).resolve().parent / "static" / "guest-meeting.html"
+    if not page_path.is_file():
+        raise HTTPException(503, "Guest meeting page is not installed on this host.")
+    page = page_path.read_text(encoding="utf-8").replace("__ACCESS_CODE__", access_code)
+    return HTMLResponse(page, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
+@router.get("/meeting-rooms/{room_id}/guests", dependencies=[Depends(require_guest_operator)])
+def list_meeting_room_guests(room_id: str, db: Session = Depends(get_db)):
+    rows = db.execute(text("""
+        select a.guest_id,g.full_name,a.admitted_at,a.admitted_by,a.expires_at,
+               a.last_used_at,a.use_count,a.revoked_at
+        from public.meeting_room_guest_access a
+        join public.guests g on g.id=a.guest_id
+        where a.meeting_room_id=:room
+        order by g.full_name
+    """), {"room": room_id}).mappings().all()
+    return [dict(row) for row in rows]
 
 @router.post("/webhooks/livekit")
 async def receive_livekit_webhook(request: Request, authorization: str | None = Header(default=None), db: Session = Depends(get_db)):
