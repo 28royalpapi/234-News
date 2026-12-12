@@ -7,7 +7,8 @@ import {
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk,
-  scoreRelatedStoryTitles, segmentDurations, stripHtml,
+  scoreRelatedStoryTitles,
+  minimumStoryCandidateScore, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
 Deno.test("RSS and Atom items preserve link, title and publication timestamp", () => {
@@ -317,4 +318,25 @@ Deno.test("independent story title matching is conservative and rejects broad to
   );
   if (matching < 0.65) throw new Error("A closely related report was not matched: " + matching);
   if (unrelated >= 0.5) throw new Error("Unrelated headlines were linked: " + unrelated);
+});
+
+
+Deno.test("general newsroom articles accept only explicit labelled metrics and use a review-only story threshold", () => {
+  const body = [
+    "The exchange rate stood at NGN 1,455 per USD on 11 December 2026.",
+    "Petrol pump price reached N890 per litre in December 2026.",
+    "Gross external reserves rose to $42.8 billion in November 2026.",
+    "A crowd gathered in Abuja and officials made several statements.",
+  ].join(" ");
+  const rows = extractObservationCandidates("general", "Nigeria economic and energy update", body);
+  const names = new Set(rows.map(row => row.metric_name));
+  for (const name of ["exchange_rate_ngn_usd","petrol_pump_price","external_reserves_usd"]) {
+    if (!names.has(name)) throw new Error("General desk missed explicitly labelled metric: "+name);
+  }
+  if (minimumStoryCandidateScore("general") !== 0.64) {
+    throw new Error("General desk story matches must remain candidate-only at the stricter review threshold");
+  }
+  if (minimumStoryCandidateScore("energy") !== 0.72) {
+    throw new Error("Specialist desk story threshold changed unexpectedly");
+  }
 });
