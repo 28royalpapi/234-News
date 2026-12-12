@@ -754,7 +754,7 @@ async function runArticleEditorialBackfill(limit = 20): Promise<{
     try {
       const source = sourceById.get(row.source_id);
       if (!source) throw new Error("Registered source not found for article " + row.id);
-      const wordCount = String(row.text || "").trim().split(/\\s+/).filter(Boolean).length;
+      const wordCount = String(row.text || "").trim().split(/\s+/).filter(Boolean).length;
       const consistent = wordCount >= 60 &&
         isHeadlineBodyConsistent(String(row.title || ""),String(row.text || ""));
       if (!consistent) {
