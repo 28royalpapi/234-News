@@ -125,7 +125,7 @@ class InterviewCreate(BaseModel):
     guest_id: str
     programme_id: str
     occurrence_id: str | None = None
-    invitation_id: str | None = None
+    invitation_id: str
     topic: str = Field(min_length=10, max_length=3000)
     proposed_start_at: datetime
     duration_minutes: int = Field(default=20, ge=5, le=240)
@@ -369,7 +369,7 @@ async def create_guest(payload: GuestCreate, db: Session = Depends(get_db)):
 def list_invitations(limit: int = 100, db: Session = Depends(get_db)):
     limit = max(1, min(limit, 250))
     rows = db.execute(text("""
-        select i.id,i.topic,i.subject,i.status,i.proposed_start_at,i.duration_minutes,
+        select i.id,i.guest_id,i.topic,i.subject,i.status,i.proposed_start_at,i.duration_minutes,
                i.format,i.created_at,g.full_name,p.name as programme
         from public.guest_invitations i
         join public.guests g on g.id=i.guest_id
@@ -663,6 +663,10 @@ def record_guest_time_options(response_id: str, payload: GuestTimeOptions, db: S
            "invitation": response["invitation_id"]}).mappings().first()
     if not interview:
         raise HTTPException(404, "The interview is not linked to this guest and invitation.")
+    if interview["proposed_start_at"] is None or interview["end_at"] is None:
+        raise HTTPException(409, "Interview start and duration must be defined before collecting availability.")
+    if interview["proposed_start_at"] <= datetime.now(timezone.utc):
+        raise HTTPException(409, "A past interview proposal cannot collect availability.")
     duration = max(5, int((interview["end_at"] - interview["proposed_start_at"]).total_seconds() // 60))
     options = []
     for starts_at in payload.available_starts:
@@ -757,6 +761,14 @@ def create_interview(payload: InterviewCreate, db: Session = Depends(get_db)):
         raise HTTPException(404, "Guest not found")
     if not db.execute(text("select id from public.programmes where id=:id and active"), {"id": payload.programme_id}).scalar():
         raise HTTPException(404, "Active programme not found")
+    invitation = db.execute(text("""
+        select id,status,programme_id from public.guest_invitations
+        where id=:id and guest_id=:guest
+    """), {"id": payload.invitation_id, "guest": payload.guest_id}).mappings().first()
+    if not invitation:
+        raise HTTPException(404, "The related invitation does not belong to this guest.")
+    if invitation["status"] not in ("sent","delivered","awaiting_response","interested","requested_information","reschedule_requested"):
+        raise HTTPException(409, "Only an invitation already sent to the guest can be linked to an interview proposal.")
     if payload.proposed_start_at.tzinfo is None:
         raise HTTPException(422, "Interview time must contain an explicit timezone.")
     end_at = payload.proposed_start_at + timedelta(minutes=payload.duration_minutes)
@@ -801,6 +813,8 @@ def confirm_interview(interview_id: str, payload: GuestConfirmation, db: Session
     interview = db.execute(text("select * from public.interviews where id=:id"), {"id": interview_id}).mappings().first()
     if not interview:
         raise HTTPException(404, "Interview not found")
+    if interview["status"] not in ("awaiting_guest_confirmation","proposed"):
+        raise HTTPException(409, "Only an unconfirmed interview proposal can be confirmed.")
     response = db.execute(text("""
         select r.*,i.guest_id from public.guest_responses r
         join public.guest_invitations i on i.id=r.invitation_id
