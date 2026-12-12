@@ -206,6 +206,22 @@
           <div class="panel"><h3>Guest profiles</h3><div id="guest-list" class="article-list"><div class="empty-state">No guest profiles.</div></div></div>
           <div class="panel"><h3>Invitation history</h3><div id="guest-invitations" class="article-list"><div class="empty-state">No invitations.</div></div></div>
         </div>
+        <div class="panel">
+          <h3>Propose an interview and prepare its fallback</h3>
+          <p class="muted small">A proposal is not a booking. The guest must explicitly agree on a precise time before the interview can be confirmed.</p>
+          <form id="interview-proposal-form" class="visual-search-form">
+            <label>Guest<select id="interview-guest" required><option value="">Choose a guest</option></select></label>
+            <label>Related invitation<select id="interview-invitation" required><option value="">Choose the related invitation</option></select></label>
+            <label>Programme<select id="interview-programme" required><option value="">Loading programmes…</option></select></label>
+            <label>Discussion topic<textarea id="interview-topic" required minlength="10" rows="2"></textarea></label>
+            <label>Proposed date/time (WAT)<input id="interview-proposed-start" type="datetime-local" required></label>
+            <label>Duration in minutes<input id="interview-duration" type="number" min="5" max="240" value="20" required></label>
+            <label>Format<select id="interview-format"><option value="remote">Remote video</option><option value="in_person">In person</option><option value="pre_recorded">Pre-recorded</option><option value="panel">Panel</option></select></label>
+            <label>Backup programme segment title<input id="interview-backup-title" required minlength="5" maxlength="300" value="Prepared evidence-led analysis"></label>
+            <label>Guest waiting period before fallback (minutes)<input id="interview-fallback-minutes" type="number" min="1" max="60" value="5" required></label>
+            <button class="button button-primary" type="submit">Create interview proposal and fallback</button>
+          </form>
+        </div>
         <div class="panel"><h3>Guest replies and response intelligence</h3><div id="guest-responses" class="article-list"><div class="empty-state">No guest responses.</div></div><p class="muted small">Replies are classified for triage, not automatically accepted as a booking. Review the original message and agree an exact time before confirming.</p></div>
         <div class="panel"><h3>Interview calendar and attendance</h3><div id="guest-interviews" class="article-list"><div class="empty-state">No interviews.</div></div></div>
         <div class="panel"><h3>Meeting rooms and waiting-room admission</h3><div id="guest-meeting-rooms" class="article-list"><div class="empty-state">No meeting rooms have been provisioned.</div></div><div id="meeting-room-links" class="article-meta"></div></div>
