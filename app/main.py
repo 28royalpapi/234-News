@@ -834,6 +834,13 @@ class EvidenceCreate(BaseModel):
     article_id: str | None = None
 
 
+class EvidenceCandidateReview(BaseModel):
+    decision: str = Field(pattern=r"^(accept|reject)$")
+    evidence_role: str = Field(default="supporting", pattern=r"^(primary|supporting|context|contradictory)$")
+    editor_name: str = Field(min_length=2, max_length=180)
+    reason: str = Field(min_length=8, max_length=2000)
+
+
 class StoryLinkCandidateReview(BaseModel):
     decision: str = Field(pattern=r"^(accept|reject)$")
     reviewed_by: str = Field(min_length=2, max_length=180)
@@ -1131,6 +1138,98 @@ def add_evidence(story_id: str, payload: EvidenceCreate, db: Session = Depends(g
     story.editorial_status = "needs_review"
     db.commit()
     return {"id": evidence.id, "evidence_linked": True}
+
+
+@app.post("/api/evidence/{evidence_id}/review", dependencies=[Depends(require_operator)])
+def review_candidate_evidence(
+    evidence_id: str,
+    payload: EvidenceCandidateReview,
+    db: Session = Depends(get_db),
+):
+    evidence = db.query(Evidence).filter(Evidence.id == evidence_id).first()
+    if not evidence:
+        raise HTTPException(404, "Evidence record not found")
+    if evidence.evidence_role != "candidate_link":
+        raise HTTPException(409, "This evidence record is not awaiting candidate-link review")
+    if payload.decision not in {"accept", "reject"}:
+        raise HTTPException(422, "Decision must be accept or reject")
+    if len(payload.editor_name.strip()) < 2 or len(payload.reason.strip()) < 8:
+        raise HTTPException(422, "Provide an editor name and a meaningful review reason")
+
+    separate_dossier_story_id = None
+    if payload.decision == "accept":
+        allowed_roles = {"supporting", "primary", "context", "contradictory"}
+        if payload.evidence_role not in allowed_roles:
+            raise HTTPException(422, "Unsupported accepted evidence role")
+        if payload.evidence_role == "primary":
+            article = db.query(Article).filter(Article.id == evidence.article_id).first()
+            source = db.query(Source).filter(Source.id == article.source_id).first() if article else None
+            if source is None or not (
+                source.authority_level in {"primary", "regulator"}
+                or source.source_type in {"primary_institution", "regulator"}
+            ):
+                raise HTTPException(422, "Primary evidence requires a registered primary institution or regulator")
+        evidence.evidence_role = payload.evidence_role
+        evidence.claim_text = "EDITOR ACCEPTED CANDIDATE LINK: " + evidence.claim_text
+        if evidence.evidence_role in {"supporting", "primary"}:
+            story = db.query(Story).filter(Story.id == evidence.story_id).first()
+            if story and story.verification_status == "unverified":
+                story.verification_status = "developing"
+    else:
+        evidence.evidence_role = "rejected_candidate"
+        evidence.claim_text = "EDITOR REJECTED CANDIDATE LINK: " + evidence.claim_text
+        article = db.query(Article).filter(Article.id == evidence.article_id).first() if evidence.article_id else None
+        if article and not article.feed_summary and len((article.text or "").split()) >= 60:
+            already_dossier_evidence = db.query(Evidence).filter(
+                Evidence.article_id == article.id,
+                Evidence.evidence_role.in_(["supporting", "primary"]),
+            ).first()
+            if already_dossier_evidence:
+                separate_dossier_story_id = already_dossier_evidence.story_id
+            else:
+                source = db.query(Source).filter(Source.id == article.source_id).first()
+                new_story = Story(
+                    headline=article.title,
+                    summary=(
+                        "Unverified source-derived candidate. An editor rejected an earlier "
+                        "association with another dossier; this report is retained separately "
+                        "for independent review."
+                    ),
+                    category=source.category if source and source.category else "general",
+                    verification_status="unverified",
+                    editorial_status="needs_review",
+                    requires_editorial_review=True,
+                )
+                db.add(new_story)
+                db.flush()
+                db.add(Evidence(
+                    story_id=new_story.id,
+                    article_id=article.id,
+                    claim_text="Source-reported headline: " + article.title,
+                    evidence_excerpt=(article.text or "")[:4000],
+                    source_url=article.original_url,
+                    evidence_role="supporting",
+                    independent_source_key=article.syndication_group or article.content_hash,
+                ))
+                separate_dossier_story_id = new_story.id
+
+    audit = EditorialDecision(
+        story_id=evidence.story_id,
+        decision="evidence_accept" if payload.decision == "accept" else "evidence_reject",
+        editor_name=payload.editor_name.strip(),
+        reason="Evidence " + evidence.id + ": " + payload.reason.strip(),
+    )
+    db.add(audit)
+    db.commit()
+    db.refresh(evidence)
+    return {
+        "evidence_id": evidence.id,
+        "decision": payload.decision,
+        "evidence_role": evidence.evidence_role,
+        "story_verification_status": db.query(Story.verification_status)
+            .filter(Story.id == evidence.story_id).scalar(),
+        "separate_dossier_story_id": separate_dossier_story_id,
+    }
 
 
 @app.get("/api/visual-assets", dependencies=[Depends(require_operator)])
