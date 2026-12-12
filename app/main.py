@@ -1135,6 +1135,14 @@ def list_visual_assets(db: Session = Depends(get_db)):
             "decision": review.decision,
             "created_at": review.created_at.isoformat(),
             "notes": review.notes,
+            "source_page_checked": review.source_page_checked,
+            "licence_checked": review.licence_checked,
+            "attribution_checked": review.attribution_checked,
+            "event_relevance_checked": review.event_relevance_checked,
+            "event_date_checked_or_unavailable": review.event_date_checked_or_unavailable,
+            "event_date_confirmed": review.event_date_confirmed,
+            "event_location_confirmed": review.event_location_confirmed,
+            "depicts_reported_event": review.depicts_reported_event,
         } if review else None)(
             db.query(VisualAssetReview).filter(
                 VisualAssetReview.visual_asset_id == a.id
