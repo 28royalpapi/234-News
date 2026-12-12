@@ -237,8 +237,8 @@ export function commonsCandidateRelevanceScore(
 export function syndicationTextSimilarity(left: string, right: string): number {
   const shingles = (value: string): Set<string> => {
     const tokens = (value || "").toLowerCase().normalize("NFKC")
-      .replace(/[^\\p{L}\\p{N}]+/gu, " ")
-      .trim().split(/\\s+/)
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim().split(/\s+/)
       .filter(Boolean)
       .slice(0, 1800);
     const result = new Set<string>();
@@ -423,13 +423,13 @@ export function extractObservationCandidates(
     {
       metric: "petrol_retail_price",
       categories: ["energy", "economy", "business"],
-      pattern: /\b(?:petrol|PMS) (?:pump )?price\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:per|\/)\s*(?:litre|liter|l)\b/i,
+      pattern: /\b(?:petrol|PMS) (?:pump )?price\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*((?:per|\/)\s*(?:litre|liter|l))\b/i,
       unit: () => "NGN per litre",
     },
     {
       metric: "electricity_tariff",
       categories: ["electricity", "finance", "business"],
-      pattern: /\b(?:electricity )?tariff\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:per|\/)\s*(?:kWh|kilowatt[- ]hour)\b/i,
+      pattern: /\b(?:electricity )?tariff\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*((?:per|\/)\s*(?:kWh|kilowatt[- ]hour))\b/i,
       unit: () => "NGN per kWh",
     },
     {
