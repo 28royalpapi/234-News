@@ -468,7 +468,7 @@ export function extractObservationCandidates(
       if (!match?.[1]) continue;
       // Do not store forecasts, policy promises, campaign pledges or targets as
       // observed values. Those require a distinct projection/policy dataset.
-      if (/\\b(?:promised?|pledged?|proposed?|proposal|would|could|should|target(?:ed|s|ing)?|goal|aim(?:ed|s)?|forecast(?:ed)?|projected|estimated?|expected to|if elected|campaign)\\b/i.test(sentence)) continue;
+      if (/\b(?:promised?|pledged?|proposed?|proposal|would|could|should|target(?:ed|s|ing)?|goal|aim(?:ed|s)?|forecast(?:ed)?|projected|estimated?|expected to|if elected|campaign)\b/i.test(sentence)) continue;
       if (spec.metric === "inflation_rate" &&
           /\b(?:headline|food|core)\s+inflation\b/i.test(sentence)) continue;
       matched.push({
