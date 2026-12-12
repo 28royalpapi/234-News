@@ -14,6 +14,8 @@ PROFILE_LIST_FIELDS = (
 
 
 def _validated_ids(value: Any, allowed: set[str], *, required: bool) -> list[str]:
+    if value is None:
+        value = []
     if not isinstance(value, list):
         raise ValueError("Source references must be an array of article/profile source IDs.")
     ids = list(dict.fromkeys(str(item) for item in value))
