@@ -40,7 +40,7 @@ def classify_guest_reply(subject: str, body: str) -> tuple[str, float]:
         ("unsubscribe", r"\b(unsubscribe|remove me|do not contact|don't contact|stop emailing)\b", 0.99),
         ("bounce", r"\b(undeliverable|delivery status notification|mailbox unavailable|address not found)\b", 0.98),
         ("decline", r"\b(unable to participate|cannot participate|can't participate|not available|decline|regret to inform|won't be able)\b", 0.94),
-        ("reschedule", r"\b(reschedule|move the interview|change the date|another day|different time|postpone)\b", 0.92),
+        ("reschedule", r"\b(reschedule|move (?:this|it|the interview|our conversation)|change the date|another day|different time|postpone)\b", 0.92),
         ("delegate", r"\b(colleague|representative|someone from our organisation|someone from our organization|delegate|instead of me)\b", 0.88),
         ("meeting_format_question", r"\b(zoom|teams|meet link|video call|phone call|in person|in-person)\b", 0.84),
         ("request_information", r"\b(more information|send more details|what are the questions|agenda|format|recorded|recording)\b", 0.86),
