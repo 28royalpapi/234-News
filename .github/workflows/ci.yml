@@ -409,7 +409,7 @@ jobs:
 
               from datetime import datetime, timezone
               from app.db import SessionLocal
-              from app.models import Article, Source
+              from app.models import Article, Evidence, Source
               db = SessionLocal()
               try:
                   source = Source(
@@ -444,12 +444,102 @@ jobs:
               assert dossier.status_code == 200
               assert len(dossier.json()["evidence"]) == 1
               assert "commission published" in dossier.json()["evidence"][0]["evidence_excerpt"].lower()
+
+              # Candidate-link rejection must retain the source as a separate,
+              # unverified dossier rather than merge unrelated reporting.
+              db = SessionLocal()
+              try:
+                  rejected_source = Source(
+                      name="Candidate Reject CI Source", url="https://candidate-reject.example/",
+                      source_type="news_publisher", category="general",
+                      authority_level="secondary",
+                  )
+                  accepted_source = Source(
+                      name="Candidate Accept CI Source", url="https://candidate-accept.example/",
+                      source_type="news_publisher", category="general",
+                      authority_level="secondary",
+                  )
+                  db.add_all([rejected_source, accepted_source])
+                  db.flush()
+                  rejected_article = Article(
+                      source_id=rejected_source.id,
+                      title="Separate report on an unrelated public works dispute",
+                      canonical_url="https://candidate-reject.example/unrelated",
+                      original_url="https://candidate-reject.example/unrelated",
+                      publisher=rejected_source.name,
+                      retrieved_at=datetime.now(timezone.utc),
+                      text="A full report on a separate public works dispute with distinct facts and sources.",
+                      content_hash="e" * 64,
+                      title_signature="f" * 64,
+                  )
+                  accepted_article = Article(
+                      source_id=accepted_source.id,
+                      title="Independent follow-up report on the commission's infrastructure report",
+                      canonical_url="https://candidate-accept.example/independent",
+                      original_url="https://candidate-accept.example/independent",
+                      publisher=accepted_source.name,
+                      retrieved_at=datetime.now(timezone.utc),
+                      text="An independently reported full-text follow-up to the same commission infrastructure report.",
+                      content_hash="a" * 64,
+                      title_signature="b" * 64,
+                  )
+                  db.add_all([rejected_article, accepted_article])
+                  db.flush()
+                  rejected_candidate = Evidence(
+                      story_id=dossier_id, article_id=rejected_article.id,
+                      claim_text="POTENTIAL RELATED REPORT — editor decision required.",
+                      evidence_excerpt=rejected_article.text,
+                      source_url=rejected_article.original_url,
+                      evidence_role="candidate_link",
+                      independent_source_key="candidate-reject-independent",
+                  )
+                  accepted_candidate = Evidence(
+                      story_id=dossier_id, article_id=accepted_article.id,
+                      claim_text="POTENTIAL RELATED REPORT — editor decision required.",
+                      evidence_excerpt=accepted_article.text,
+                      source_url=accepted_article.original_url,
+                      evidence_role="candidate_link",
+                      independent_source_key="candidate-accept-independent",
+                  )
+                  db.add_all([rejected_candidate, accepted_candidate])
+                  db.commit()
+                  rejected_candidate_id = rejected_candidate.id
+                  accepted_candidate_id = accepted_candidate.id
+              finally:
+                  db.close()
+
+              rejected = client.post(
+                  f"/api/evidence/{rejected_candidate_id}/review",
+                  json={"decision":"reject","editor_name":"CI Editor",
+                        "reason":"The reports concern different events and must remain separate."},
+              )
+              assert rejected.status_code == 200, rejected.text
+              assert rejected.json()["evidence_role"] == "rejected_candidate"
+              separate_story_id = rejected.json()["separate_dossier_story_id"]
+              assert separate_story_id and separate_story_id != dossier_id
+              separate_dossier = client.get(f"/api/dossiers/{separate_story_id}")
+              assert separate_dossier.status_code == 200
+              assert separate_dossier.json()["verification_status"] == "unverified"
+
               blocked_approval = client.post(
                   f"/api/stories/{dossier_id}/editorial-decision",
                   json={"decision": "approve", "editor_name": "CI Editor",
                         "reason": "Cannot approve an unverified story."},
               )
               assert blocked_approval.status_code == 409
+              accepted = client.post(
+                  f"/api/evidence/{accepted_candidate_id}/review",
+                  json={"decision":"accept","evidence_role":"supporting",
+                        "editor_name":"CI Editor",
+                        "reason":"The full text independently reports the same commission action."},
+              )
+              assert accepted.status_code == 200, accepted.text
+              assert accepted.json()["evidence_role"] == "supporting"
+              assert accepted.json()["story_verification_status"] == "developing"
+              accepted_dossier = client.get(f"/api/dossiers/{dossier_id}")
+              assert accepted_dossier.status_code == 200
+              assert any(row["id"] == accepted_candidate_id and row["evidence_role"] == "supporting"
+                         for row in accepted_dossier.json()["evidence"])
               held = client.post(
                   f"/api/stories/{dossier_id}/editorial-decision",
                   json={"decision": "hold", "editor_name": "CI Editor",
