@@ -258,31 +258,42 @@ function extractPage(html: string, pageUrl: string): {
 }
 
 async function linkArticleToRelatedStory(article: ArticleItem, source: Source): Promise<boolean> {
-  // Broad "general" categories generate too many false matches. Keep this
-  // automatic association limited to same-desk category and high title overlap.
-  if (!source.category || source.category.toLowerCase() === "general") return false;
+  if (!source.category) return false;
+  const category = source.category.toLowerCase();
+  // General-news candidates are allowed only at a stricter title threshold.
+  // They remain candidate_link records and cannot count as corroboration until
+  // an editor accepts them after comparing the underlying event and claims.
+  const minimumScore = category === "general" ? 0.64 : 0.72;
+
+  const {data:articleEvidence,error:articleEvidenceError} = await supabase.from("evidence")
+    .select("id,story_id,evidence_role").eq("article_id",article.id);
+  if (articleEvidenceError) throw articleEvidenceError;
+  // Do not repeatedly resuggest an already reviewed link or create duplicate candidates.
+  if ((articleEvidence||[]).some(row =>
+    row.evidence_role === "candidate_link" || row.evidence_role === "rejected_candidate"
+  )) return true;
+  const ownStoryIds = new Set((articleEvidence||[])
+    .filter(row => ["supporting","primary"].includes(row.evidence_role))
+    .map(row => row.story_id).filter(Boolean));
+
   const {data:candidates,error} = await supabase.from("stories")
     .select("id,headline,category")
     .eq("category",source.category)
     .order("updated_at",{ascending:false})
-    .limit(150);
+    .limit(200);
   if (error) throw error;
   const ranked = (candidates||[])
-    .map(story=>({
+    .filter(story => !ownStoryIds.has(story.id))
+    .map(story => ({
       story,
       score:scoreRelatedStoryTitles(article.title,story.headline),
     }))
-    .filter(row=>row.score >= 0.72)
+    .filter(row=>row.score >= minimumScore)
     .sort((a,b)=>b.score-a.score);
   if (!ranked.length) return false;
   // Ambiguous matches are left as separate dossiers for editorial judgement.
   if (ranked.length > 1 && ranked[0].score-ranked[1].score < 0.06) return false;
   const best = ranked[0];
-
-  const {data:alreadyLinked,error:alreadyError} = await supabase.from("evidence")
-    .select("id").eq("article_id",article.id).limit(1);
-  if (alreadyError) throw alreadyError;
-  if (alreadyLinked?.length) return true;
 
   const {data:existingEvidence,error:evidenceError} = await supabase.from("evidence")
     .select("article_id,evidence_role").eq("story_id",best.story.id)
@@ -296,8 +307,8 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
       .in("id",linkedArticleIds);
     if (linkedError) throw linkedError;
     const currentGroup = article.syndication_group || article.content_hash;
-    // A repeated story from the same publisher or the same wire/syndication
-    // family is not an independent report and is not attached as corroboration.
+    // A repeated story from the same publisher or same syndication family is
+    // not independent reporting and must not be offered as corroboration.
     if ((linkedArticles||[]).some(row =>
       row.source_id === article.source_id ||
       (currentGroup && (row.syndication_group || row.content_hash) === currentGroup)
@@ -317,6 +328,36 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
   });
   if (insertError) throw insertError;
   return true;
+}
+
+async function ensureStandaloneDossier(article: ArticleItem, source: Source): Promise<void> {
+  const {data:existing,error:existingError} = await supabase.from("evidence")
+    .select("id").eq("article_id",article.id)
+    .in("evidence_role",["supporting","primary"]).limit(1);
+  if (existingError) throw existingError;
+  if (existing?.length) return;
+  const storyId = crypto.randomUUID();
+  const story = await supabase.from("stories").insert({
+    id:storyId,
+    headline:article.title,
+    summary:"Unverified source-derived candidate. Confirm material claims against the original source and independent evidence.",
+    category:source.category || "general",
+    verification_status:"unverified",
+    editorial_status:"needs_review",
+    requires_editorial_review:true,
+  });
+  if (story.error) throw story.error;
+  const evidence = await supabase.from("evidence").insert({
+    id:crypto.randomUUID(),
+    story_id:storyId,
+    article_id:article.id,
+    claim_text:"Source-reported headline: " + article.title,
+    evidence_excerpt:String(article.text||"").slice(0,4000),
+    source_url:article.original_url,
+    evidence_role:"supporting",
+    independent_source_key:article.syndication_group || article.content_hash,
+  });
+  if (evidence.error) throw evidence.error;
 }
 
 function validDate(value: string | null | undefined): string | null {
@@ -503,52 +544,27 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
         extraction_method:"edge_http_article",
       }).eq("id",existingResult.data.id);
       if (upgraded.error) throw upgraded.error;
-      const priorEvidence = await supabase.from("evidence").select("story_id")
-        .eq("article_id",existingResult.data.id).limit(1).maybeSingle();
-      if (priorEvidence.error) throw priorEvidence.error;
-      if (!priorEvidence.data) {
-        const upgradedArticle: ArticleItem = {
-          id:existingResult.data.id,
-          source_id:source.id,
-          title,
-          canonical_url:canonical,
-          original_url:candidate.url,
-          author:page.author,
-          publisher:source.name,
-          published_at:page.publishedAt || validDate(candidate.publishedAt),
-          updated_at:page.updatedAt,
-          retrieved_at:fetchedAt,
-          text,
-          feed_summary:false,
-          extraction_method:"edge_http_article",
-          content_hash:existingResult.data.content_hash || contentHash,
-          title_signature:titleSignature,
-          syndication_group:existingResult.data.syndication_group || existingResult.data.content_hash || contentHash,
-          original_publisher_url:null,
-        };
-        const relatedStoryLinked = await linkArticleToRelatedStory(upgradedArticle,source);
-        if (!relatedStoryLinked) {
-          const storyId = crypto.randomUUID();
-          const story = await supabase.from("stories").insert({
-            id:storyId,headline:title,
-            summary:"Unverified source-derived candidate. Confirm material claims against the original source and independent evidence.",
-            category:source.category || "general",
-            verification_status:"unverified",
-            editorial_status:"needs_review",
-            requires_editorial_review:true,
-          });
-          if (story.error) throw story.error;
-          const evidence = await supabase.from("evidence").insert({
-            id:crypto.randomUUID(),story_id:storyId,article_id:existingResult.data.id,
-            claim_text:`Source-reported headline: ${title}`,
-            evidence_excerpt:text.slice(0,4000),
-            source_url:candidate.url,
-            evidence_role:"supporting",
-            independent_source_key:upgradedArticle.syndication_group,
-          });
-          if (evidence.error) throw evidence.error;
-        }
-      }
+      const upgradedArticle: ArticleItem = {
+        id:existingResult.data.id,
+        source_id:source.id,
+        title,
+        canonical_url:canonical,
+        original_url:candidate.url,
+        author:page.author,
+        publisher:source.name,
+        published_at:page.publishedAt || validDate(candidate.publishedAt),
+        updated_at:page.updatedAt,
+        retrieved_at:fetchedAt,
+        text,
+        feed_summary:false,
+        extraction_method:"edge_http_article",
+        content_hash:existingResult.data.content_hash || contentHash,
+        title_signature:titleSignature,
+        syndication_group:existingResult.data.syndication_group || existingResult.data.content_hash || contentHash,
+        original_publisher_url:null,
+      };
+      const relatedStoryLinked = await linkArticleToRelatedStory(upgradedArticle,source);
+      if (!relatedStoryLinked) await ensureStandaloneDossier(upgradedArticle,source);
       await storeStructuredObservations(
         source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
       );
@@ -556,6 +572,27 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
     }
     await supabase.from("articles").update({retrieved_at:fetchedAt}).eq("id",existingResult.data.id);
     if (isFullArticle) {
+      const existingArticle: ArticleItem = {
+        id:existingResult.data.id,
+        source_id:source.id,
+        title,
+        canonical_url:canonical,
+        original_url:candidate.url,
+        author:page.author,
+        publisher:source.name,
+        published_at:page.publishedAt || validDate(candidate.publishedAt),
+        updated_at:page.updatedAt,
+        retrieved_at:fetchedAt,
+        text,
+        feed_summary:false,
+        extraction_method:"edge_http_article",
+        content_hash:existingResult.data.content_hash || contentHash,
+        title_signature:titleSignature,
+        syndication_group:existingResult.data.syndication_group || existingResult.data.content_hash || contentHash,
+        original_publisher_url:null,
+      };
+      const relatedStoryLinked = await linkArticleToRelatedStory(existingArticle,source);
+      if (!relatedStoryLinked) await ensureStandaloneDossier(existingArticle,source);
       await storeStructuredObservations(
         source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
       );
@@ -613,30 +650,7 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
   // Only full article text is promoted into a dossier; feed summaries remain preliminary leads.
   if (isFullArticle) {
     const relatedStoryLinked = await linkArticleToRelatedStory(article,source);
-    if (!relatedStoryLinked) {
-      const storyId = crypto.randomUUID();
-      const story = await supabase.from("stories").insert({
-        id:storyId,
-        headline:title,
-        summary:"Unverified source-derived candidate. Confirm material claims against the original source and independent evidence.",
-        category:source.category || "general",
-        verification_status:"unverified",
-        editorial_status:"needs_review",
-        requires_editorial_review:true,
-      });
-      if (story.error) throw story.error;
-      const evidence = await supabase.from("evidence").insert({
-        id:crypto.randomUUID(),
-        story_id:storyId,
-        article_id:article.id,
-        claim_text:"Source-reported headline: " + title,
-        evidence_excerpt:text.slice(0,4000),
-        source_url:candidate.url,
-        evidence_role:"supporting",
-        independent_source_key:syndicationGroup,
-      });
-      if (evidence.error) throw evidence.error;
-    }
+    if (!relatedStoryLinked) await ensureStandaloneDossier(article,source);
   }
   if (isFullArticle) {
     await storeStructuredObservations(
