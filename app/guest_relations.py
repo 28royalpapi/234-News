@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -130,7 +131,11 @@ def guest_summary(db: Session = Depends(get_db)):
         "guests": {row["relationship_status"]: row["n"] for row in guests},
         "invitations": {row["status"]: row["n"] for row in invitations},
         "interviews": {row["status"]: row["n"] for row in interviews},
-        "email": {"provider": "SMTP/IMAP adapter", "configured": False},
+        "email": {
+            "provider": "SMTP/IMAP adapter",
+            "smtp_configured": all(os.getenv(key) for key in ("GUEST_SMTP_HOST","GUEST_SMTP_USER","GUEST_SMTP_PASSWORD","GUEST_SMTP_FROM")),
+            "imap_configured": all(os.getenv(key) for key in ("GUEST_IMAP_HOST","GUEST_IMAP_USER","GUEST_IMAP_PASSWORD")),
+        },
         "meetings": {"provider": "LiveKit/Jitsi abstraction", "configured": False},
         "automation_boundary": "Discovery and drafting are not outreach. Invitations are sent only after individual editorial approval and an explicitly configured SMTP connection.",
     }
