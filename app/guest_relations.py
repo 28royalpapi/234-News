@@ -384,8 +384,10 @@ def list_guest_responses(limit: int = 100, db: Session = Depends(get_db)):
     rows = db.execute(text("""
         select r.id,r.invitation_id,r.provider_message_id,r.thread_id,r.subject,
                r.received_at,r.body_excerpt,r.intent,r.proposed_times,r.confidence,
-               r.requires_human_review,r.processed_at,g.id as guest_id,g.full_name,
-               i.topic,i.status as invitation_status,p.name as programme
+               r.requires_human_review,r.reviewed_by,r.reviewed_at,r.review_note,r.processed_at,
+               g.id as guest_id,g.full_name,i.topic,i.status as invitation_status,p.name as programme,
+               (select min(ig.interview_id) from public.interview_guests ig
+                where ig.invitation_id=r.invitation_id and ig.guest_id=g.id) as interview_id
         from public.guest_responses r
         join public.guest_invitations i on i.id=r.invitation_id
         join public.guests g on g.id=i.guest_id
