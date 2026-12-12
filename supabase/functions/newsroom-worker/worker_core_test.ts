@@ -176,7 +176,7 @@ Deno.test("structured Nigerian macroeconomic and utility observations preserve u
     "Downstream retail update",
     "The regulator said the petrol pump price was ₦1,045 per litre in November 2026. The agency also discussed refinery operations, consumer access and distribution logistics across the country.",
   );
-  if (energy.length !== 1 || energy[0].metric_name !== "petrol_retail_price" ||
+  if (energy.length !== 1 || energy[0].metric_name !== "petrol_pump_price" ||
       energy[0].unit !== "NGN per litre" || energy[0].value_text !== "1,045" ||
       energy[0].reference_period !== "November 2026") throw new Error(JSON.stringify(energy));
 
@@ -185,7 +185,7 @@ Deno.test("structured Nigerian macroeconomic and utility observations preserve u
     "Tariff order",
     "The electricity tariff was ₦225 per kWh under the approved tariff schedule in July 2026. The order also explains customer bands, billing rules and implementation responsibilities.",
   );
-  if (power.length !== 1 || power[0].metric_name !== "electricity_tariff" ||
+  if (power.length !== 1 || power[0].metric_name !== "electricity_tariff_ngn_kwh" ||
       power[0].unit !== "NGN per kWh" || power[0].value_text !== "225") throw new Error(JSON.stringify(power));
 });
 
