@@ -1697,7 +1697,9 @@ Deno.serve(async (request: Request) => {
     }
   }
 
-  const status = totals.tasks_failed ? (totals.tasks_completed ? "completed_with_errors" : "failed") : "healthy";
+  const hasExecutionErrors = totals.tasks_failed > 0 || totals.backfill_failures > 0;
+  const hasCompletedWork = totals.tasks_completed > 0 || totals.backfill_articles_checked > 0;
+  const status = hasExecutionErrors ? (hasCompletedWork ? "completed_with_errors" : "failed") : "healthy";
   const finished = new Date().toISOString();
   await supabase.from("newsroom_worker_runs").update({
     completed_at:finished,status,...scheduleStats,...totals,
