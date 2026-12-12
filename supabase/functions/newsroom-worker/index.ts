@@ -561,7 +561,7 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
   const titleSignature = await sha256(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim());
   const contentHash = await sha256(text.toLowerCase().replace(/\s+/g," ").trim());
   const existingResult = await supabase.from("articles")
-    .select("id,source_id,syndication_group,feed_summary,content_hash")
+    .select("id,source_id,syndication_group,feed_summary,content_hash,structured_observations_processed_at,story_link_checked_at")
     .eq("canonical_url", canonical).maybeSingle();
   if (existingResult.error) throw existingResult.error;
   if (existingResult.data) {
@@ -598,12 +598,21 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
       };
       const relatedStoryLinked = await linkArticleToRelatedStory(upgradedArticle,source);
       if (!relatedStoryLinked) await ensureStandaloneDossier(upgradedArticle,source);
+      const linkStamp = await supabase.from("articles").update({
+        story_link_checked_at:new Date().toISOString(),
+      }).eq("id",existingResult.data.id);
+      if (linkStamp.error) throw linkStamp.error;
       await storeStructuredObservations(
         source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
       );
+      const observationStamp = await supabase.from("articles").update({
+        structured_observations_processed_at:new Date().toISOString(),
+      }).eq("id",existingResult.data.id);
+      if (observationStamp.error) throw observationStamp.error;
       return {id:existingResult.data.id,saved:true};
     }
-    await supabase.from("articles").update({retrieved_at:fetchedAt}).eq("id",existingResult.data.id);
+    const retrievalUpdate = await supabase.from("articles").update({retrieved_at:fetchedAt}).eq("id",existingResult.data.id);
+    if (retrievalUpdate.error) throw retrievalUpdate.error;
     if (isFullArticle) {
       const existingArticle: ArticleItem = {
         id:existingResult.data.id,
@@ -624,11 +633,23 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
         syndication_group:existingResult.data.syndication_group || existingResult.data.content_hash || contentHash,
         original_publisher_url:null,
       };
-      const relatedStoryLinked = await linkArticleToRelatedStory(existingArticle,source);
-      if (!relatedStoryLinked) await ensureStandaloneDossier(existingArticle,source);
-      await storeStructuredObservations(
-        source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
-      );
+      if (!existingResult.data.story_link_checked_at) {
+        const relatedStoryLinked = await linkArticleToRelatedStory(existingArticle,source);
+        if (!relatedStoryLinked) await ensureStandaloneDossier(existingArticle,source);
+        const linkStamp = await supabase.from("articles").update({
+          story_link_checked_at:new Date().toISOString(),
+        }).eq("id",existingResult.data.id);
+        if (linkStamp.error) throw linkStamp.error;
+      }
+      if (!existingResult.data.structured_observations_processed_at) {
+        await storeStructuredObservations(
+          source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
+        );
+        const observationStamp = await supabase.from("articles").update({
+          structured_observations_processed_at:new Date().toISOString(),
+        }).eq("id",existingResult.data.id);
+        if (observationStamp.error) throw observationStamp.error;
+      }
     }
     return {id:existingResult.data.id, saved:false};
   }
@@ -684,14 +705,120 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
   if (isFullArticle) {
     const relatedStoryLinked = await linkArticleToRelatedStory(article,source);
     if (!relatedStoryLinked) await ensureStandaloneDossier(article,source);
-  }
-  if (isFullArticle) {
     await storeStructuredObservations(
       source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
     );
+    const stamp = new Date().toISOString();
+    const stamped = await supabase.from("articles").update({
+      story_link_checked_at:stamp,
+      structured_observations_processed_at:stamp,
+    }).eq("id",article.id);
+    if (stamped.error) throw stamped.error;
   }
   return {id:article.id,saved:true};
 }
+
+async function runArticleEditorialBackfill(limit = 20): Promise<{
+  articles_checked:number;
+  story_links_processed:number;
+  observations_processed:number;
+  skipped_inconsistent:number;
+  failures:number;
+}> {
+  const stats = {
+    articles_checked:0,
+    story_links_processed:0,
+    observations_processed:0,
+    skipped_inconsistent:0,
+    failures:0,
+  };
+  const {data:articles,error:articleError} = await supabase.from("articles")
+    .select("id,source_id,title,canonical_url,original_url,author,publisher,published_at,updated_at,retrieved_at,text,feed_summary,extraction_method,content_hash,title_signature,syndication_group,original_publisher_url,structured_observations_processed_at,story_link_checked_at")
+    .eq("feed_summary",false)
+    .or("structured_observations_processed_at.is.null,story_link_checked_at.is.null")
+    .order("retrieved_at",{ascending:true})
+    .limit(Math.max(1,Math.min(limit,50)));
+  if (articleError) throw articleError;
+  const rows = articles || [];
+  if (!rows.length) return stats;
+
+  const sourceIds = [...new Set(rows.map(row=>row.source_id).filter(Boolean))];
+  const {data:sources,error:sourceError} = await supabase.from("sources")
+    .select("id,name,url,source_type,category,authority_level,active,feed_url,crawl_interval_minutes,last_checked_at,last_success_at")
+    .in("id",sourceIds);
+  if (sourceError) throw sourceError;
+  const sourceById = new Map((sources||[]).map(source=>[source.id,source as Source]));
+
+  for (const row of rows) {
+    stats.articles_checked++;
+    try {
+      const source = sourceById.get(row.source_id);
+      if (!source) throw new Error("Registered source not found for article " + row.id);
+      const wordCount = String(row.text || "").trim().split(/\\s+/).filter(Boolean).length;
+      const consistent = wordCount >= 60 &&
+        isHeadlineBodyConsistent(String(row.title || ""),String(row.text || ""));
+      if (!consistent) {
+        // A mismatched or too-short body is deliberately held out of both
+        // editorial evidence and observations. Stamp the hold so it is not
+        // retried every minute; later content corrections can clear the stamps.
+        const held = await supabase.from("articles").update({
+          story_link_checked_at:new Date().toISOString(),
+          structured_observations_processed_at:new Date().toISOString(),
+        }).eq("id",row.id);
+        if (held.error) throw held.error;
+        stats.skipped_inconsistent++;
+        continue;
+      }
+
+      const article: ArticleItem = {
+        id:row.id,
+        source_id:row.source_id,
+        title:row.title,
+        canonical_url:row.canonical_url,
+        original_url:row.original_url,
+        author:row.author,
+        publisher:row.publisher || source.name,
+        published_at:row.published_at,
+        updated_at:row.updated_at,
+        retrieved_at:row.retrieved_at,
+        text:row.text,
+        feed_summary:Boolean(row.feed_summary),
+        extraction_method:row.extraction_method,
+        content_hash:row.content_hash,
+        title_signature:row.title_signature,
+        syndication_group:row.syndication_group || row.content_hash,
+        original_publisher_url:row.original_publisher_url,
+      };
+
+      if (!row.story_link_checked_at) {
+        const related = await linkArticleToRelatedStory(article,source);
+        if (!related) await ensureStandaloneDossier(article,source);
+        const stamped = await supabase.from("articles").update({
+          story_link_checked_at:new Date().toISOString(),
+        }).eq("id",row.id);
+        if (stamped.error) throw stamped.error;
+        stats.story_links_processed++;
+      }
+      if (!row.structured_observations_processed_at) {
+        await storeStructuredObservations(
+          source,row.title,row.text,row.original_url,row.published_at,
+        );
+        const stamped = await supabase.from("articles").update({
+          structured_observations_processed_at:new Date().toISOString(),
+        }).eq("id",row.id);
+        if (stamped.error) throw stamped.error;
+        stats.observations_processed++;
+      }
+    } catch (error) {
+      stats.failures++;
+      // Leave unfinished timestamp(s) null so the next bounded worker batch
+      // can retry this article without duplicating completed sub-operations.
+      console.error("article_editorial_backfill_failed",row.id,String(error).slice(0,1000));
+    }
+  }
+  return stats;
+}
+
 
 async function crawlSource(source: Source, limit = 4): Promise<{saved:number; found:number; status:string}> {
   const started = new Date().toISOString();
@@ -1495,6 +1622,8 @@ Deno.serve(async (request: Request) => {
     tasks_failed:0,sources_attempted:0,articles_saved:0,findings_created:0,
     briefs_written:0,visual_assets_saved:0,occurrences_created:0,
     tasks_scheduled:0,assignments_created:0,
+    backfill_articles_checked:0,backfill_story_links_processed:0,
+    backfill_observations_processed:0,backfill_failures:0,
   });
 
   let scheduleStats = {occurrences_created:0,tasks_scheduled:0,assignments_created:0};
@@ -1513,7 +1642,19 @@ Deno.serve(async (request: Request) => {
     tasks_claimed:0,tasks_completed:0,tasks_failed:0,sources_attempted:0,
     articles_saved:0,findings_created:0,briefs_written:0,visual_assets_saved:0,
     rundowns_created:0,archives_created:0,
+    backfill_articles_checked:0,backfill_story_links_processed:0,
+    backfill_observations_processed:0,backfill_failures:0,
   };
+  try {
+    const backfill = await runArticleEditorialBackfill(20);
+    totals.backfill_articles_checked = backfill.articles_checked;
+    totals.backfill_story_links_processed = backfill.story_links_processed;
+    totals.backfill_observations_processed = backfill.observations_processed;
+    totals.backfill_failures = backfill.failures;
+  } catch (error) {
+    totals.backfill_failures = 1;
+    console.error("article_editorial_backfill_batch_failed",String(error).slice(0,1000));
+  }
   const claimed = await supabase.rpc("claim_newsroom_tasks",{p_limit:3});
   if (claimed.error) {
     await supabase.from("newsroom_worker_runs").update({
