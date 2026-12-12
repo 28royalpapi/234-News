@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.config import APP_ENV, APP_PUBLIC_URL, LIVEKIT_PUBLIC_URL, NEWSROOM_API_KEY
+from app.config import APP_ENV, APP_PUBLIC_URL, LIVEKIT_PUBLIC_URL, MEETING_PROVIDER, NEWSROOM_API_KEY
 from app.db import get_db
 from app.services.guest_discovery import discover_professional_candidates, verify_public_professional_email_on_source
 from app.services.guest_mailbox import fetch_unread_guest_replies, mark_guest_reply_seen
@@ -143,6 +143,13 @@ def guest_summary(db: Session = Depends(get_db)):
     guests = db.execute(text("select relationship_status, count(*)::int as n from public.guests group by relationship_status")).mappings().all()
     invitations = db.execute(text("select status, count(*)::int as n from public.guest_invitations group by status")).mappings().all()
     interviews = db.execute(text("select status, count(*)::int as n from public.interviews group by status")).mappings().all()
+    try:
+        provider = get_meeting_provider()
+        meeting_configured = bool(provider and getattr(provider, "configured", True))
+        meeting_provider_name = provider.name if provider else "disabled"
+    except RuntimeError:
+        meeting_configured = False
+        meeting_provider_name = MEETING_PROVIDER or "unsupported"
     return {
         "guests": {row["relationship_status"]: row["n"] for row in guests},
         "invitations": {row["status"]: row["n"] for row in invitations},
@@ -152,7 +159,7 @@ def guest_summary(db: Session = Depends(get_db)):
             "smtp_configured": all(os.getenv(key) for key in ("GUEST_SMTP_HOST","GUEST_SMTP_USER","GUEST_SMTP_PASSWORD","GUEST_SMTP_FROM")),
             "imap_configured": all(os.getenv(key) for key in ("GUEST_IMAP_HOST","GUEST_IMAP_USER","GUEST_IMAP_PASSWORD")),
         },
-        "meetings": {"provider": "LiveKit/Jitsi abstraction", "configured": False},
+        "meetings": {"provider": meeting_provider_name, "configured": meeting_configured, "public_app_url_configured": bool(APP_PUBLIC_URL)},
         "automation_boundary": "Discovery and drafting are not outreach. Invitations are sent only after individual editorial approval and an explicitly configured SMTP connection.",
     }
 
