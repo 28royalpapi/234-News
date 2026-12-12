@@ -229,6 +229,37 @@ Deno.test("structured observations capture only explicitly labelled full-text me
       power[0].value_text !== "4,250" || power[0].unit !== "MW") throw new Error(JSON.stringify(power));
 });
 
+Deno.test("structured observations capture official Nigerian indicators with units and reference periods", () => {
+  const body = [
+    "The unemployment rate stood at 5.3 per cent in Q3 2026.",
+    "Gross external reserves rose to $42.8 billion in November 2026.",
+    "The exchange rate stood at NGN 1,455 per USD on 11 December 2026.",
+    "Petrol pump price reached N890 per litre in December 2026.",
+    "Natural gas production was 7.2 bscf/d in October 2026.",
+    "Electricity tariff was N225.50 per kWh in November 2026.",
+  ].join(" ");
+  const rows = [
+    ...extractObservationCandidates("economy", "Economic data", body),
+    ...extractObservationCandidates("finance", "Financial indicators", body),
+    ...extractObservationCandidates("energy", "Energy output", body),
+    ...extractObservationCandidates("electricity", "Power tariff", body),
+  ];
+  for (const metric of [
+    "unemployment_rate", "external_reserves_usd", "exchange_rate_ngn_usd",
+    "petrol_pump_price", "natural_gas_production", "electricity_tariff_ngn_kwh",
+  ]) {
+    if (!rows.some(row => row.metric_name === metric && row.unit)) {
+      throw new Error("Missing structured observation: " + metric + " :: " + JSON.stringify(rows));
+    }
+  }
+  if (observationFreshnessWindowMinutes("exchange_rate_ngn_usd") !== 1440) {
+    throw new Error("Exchange rate should use a daily freshness window");
+  }
+  if (observationFreshnessWindowMinutes("natural_gas_production") !== 1440) {
+    throw new Error("Natural gas production should use a daily freshness window");
+  }
+});
+
 Deno.test("structured observations reject snippets and unrelated numbers", () => {
   const short = extractObservationCandidates("economy", "NBS", "Headline inflation was 18.6%.");
   if (short.length !== 0) throw new Error("Short snippet was treated as a full article");
