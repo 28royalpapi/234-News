@@ -1084,6 +1084,16 @@ def list_visual_assets(db: Session = Depends(get_db)):
         "licence_status": a.licence_status,
         "reuse_approved": a.reuse_approved,
         "illustrative_only": a.illustrative_only,
+        "latest_review": (lambda review: {
+            "reviewer_name": review.reviewer_name,
+            "decision": review.decision,
+            "created_at": review.created_at.isoformat(),
+            "notes": review.notes,
+        } if review else None)(
+            db.query(VisualAssetReview).filter(
+                VisualAssetReview.visual_asset_id == a.id
+            ).order_by(VisualAssetReview.created_at.desc()).first()
+        ),
     } for a in rows]
 
 
