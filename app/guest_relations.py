@@ -5,13 +5,14 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import APP_ENV, NEWSROOM_API_KEY
 from app.db import get_db
+from app.services.guest_discovery import discover_professional_candidates
 from app.services.guest_relations import (
     build_invitation_body, canonical_contact_hash, classify_guest_reply,
     is_public_https_source, send_smtp_message, validate_public_professional_email,
@@ -132,6 +133,19 @@ def guest_summary(db: Session = Depends(get_db)):
         "meetings": {"provider": "LiveKit/Jitsi abstraction", "configured": False},
         "automation_boundary": "Discovery and drafting are not outreach. Invitations are sent only after individual editorial approval and an explicitly configured SMTP connection.",
     }
+
+@router.get("/discover", dependencies=[Depends(require_guest_operator)])
+async def discover_guests(
+    topic: str = Query(min_length=3, max_length=500),
+    expertise: str = Query(min_length=3, max_length=300),
+    limit: int = Query(default=8, ge=1, le=12),
+):
+    try:
+        return await discover_professional_candidates(topic, expertise, limit)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"Guest discovery search failed: {exc}") from exc
 
 @router.get("/guests", dependencies=[Depends(require_guest_operator)])
 def list_guests(limit: int = 100, db: Session = Depends(get_db)):
