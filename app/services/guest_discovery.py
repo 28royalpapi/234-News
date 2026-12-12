@@ -49,6 +49,32 @@ async def _robots_allows(client: httpx.AsyncClient, url: str) -> bool:
     except httpx.HTTPError:
         return False
 
+async def verify_public_professional_email_on_source(email: str, source_url: str) -> bool:
+    if not _public_candidate_url(source_url):
+        return False
+    host = (urlsplit(source_url).hostname or "").casefold()
+    timeout = httpx.Timeout(15, connect=5)
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        if not await _robots_allows(client, source_url):
+            return False
+        try:
+            response = await client.get(
+                source_url,
+                headers={"User-Agent": USER_AGENT, "Accept": "text/html"},
+            )
+        except httpx.HTTPError:
+            return False
+        if not response.is_success or "text/html" not in response.headers.get("content-type", "").casefold():
+            return False
+        if len(response.content) > 2_000_000:
+            return False
+        final_host = (urlsplit(str(response.url)).hostname or "").casefold()
+        if final_host != host:
+            return False
+        visible = (response.text + " " + (trafilatura.extract(response.text) or "")).casefold()
+        return email.strip().casefold() in visible
+
+
 def _relevance(text: str, query: str) -> tuple[int, list[str]]:
     terms = {t for t in re.findall(r"[\w'-]{3,}", query.casefold()) if t not in {"the", "and", "for", "with", "nigeria"}}
     haystack = (text or "").casefold()
