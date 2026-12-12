@@ -1,23 +1,28 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 import httpx
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.config import APP_ENV, NEWSROOM_API_KEY
+from app.config import APP_ENV, APP_PUBLIC_URL, LIVEKIT_PUBLIC_URL, NEWSROOM_API_KEY
 from app.db import get_db
 from app.services.guest_discovery import discover_professional_candidates, verify_public_professional_email_on_source
 from app.services.guest_mailbox import fetch_unread_guest_replies, mark_guest_reply_seen
 from app.services.guest_research import guest_research_messages, validate_guest_profile_payload
 from app.services.llm_provider import get_structured_provider
+from app.services.meeting_provider import get_meeting_provider
 from app.config import OLLAMA_TIMEOUT_SECONDS
 from app.services.guest_relations import (
     build_invitation_body, canonical_contact_hash, classify_guest_reply,
@@ -121,6 +126,12 @@ class InterviewCreate(BaseModel):
 class GuestConfirmation(BaseModel):
     response_id: str
     accepted_start_at: datetime
+
+class InterviewApproval(BaseModel):
+    approved_by: str = Field(min_length=2, max_length=180)
+
+class MeetingRoomRequest(BaseModel):
+    max_participants: int = Field(default=6, ge=2, le=20)
 
 class AttendanceUpdate(BaseModel):
     status: str = Field(pattern=r"^(waiting_for_guest|joined|connection_problems|temporarily_disconnected|absent|cancelled|in_progress|completed)$")
@@ -699,6 +710,348 @@ def confirm_interview(interview_id: str, payload: GuestConfirmation, db: Session
     db.commit()
     return {"confirmed": True, "status": "confirmed", "start_at": payload.accepted_start_at.isoformat(),
             "end_at": end_at.isoformat()}
+
+
+@router.post("/interviews/{interview_id}/editorial-approval", dependencies=[Depends(require_guest_operator)])
+def approve_interview_editorially(interview_id: str, payload: InterviewApproval, db: Session = Depends(get_db)):
+    interview = db.execute(text("select id,status,editorial_approved from public.interviews where id=:id"),
+                           {"id": interview_id}).mappings().first()
+    if not interview:
+        raise HTTPException(404, "Interview not found")
+    if interview["status"] != "confirmed":
+        raise HTTPException(409, "The guest must have an explicitly confirmed time before editorial approval.")
+    db.execute(text("""
+        update public.interviews set editorial_approved=true,updated_at=now() where id=:id
+    """), {"id": interview_id})
+    db.execute(text("""
+        insert into public.meeting_events(id,meeting_room_id,event_type,event_payload,occurred_at)
+        select :id,m.id,'interview_editorially_approved',cast(:payload as jsonb),now()
+        from public.meeting_rooms m where m.interview_id=:interview
+    """), {"id": str(uuid4()), "payload": json.dumps({"approved_by": payload.approved_by}), "interview": interview_id})
+    db.commit()
+    return {"approved": True, "approved_by": payload.approved_by, "meeting_room_creation_unlocked": True}
+
+
+@router.post("/interviews/{interview_id}/meeting-room", dependencies=[Depends(require_guest_operator)])
+async def create_interview_meeting_room(
+    interview_id: str,
+    payload: MeetingRoomRequest,
+    db: Session = Depends(get_db),
+):
+    interview = db.execute(text("select * from public.interviews where id=:id"),
+                           {"id": interview_id}).mappings().first()
+    if not interview:
+        raise HTTPException(404, "Interview not found")
+    if interview["status"] != "confirmed" or not interview["confirmed_start_at"]:
+        raise HTTPException(409, "Only an interview with an explicitly agreed date and time can receive a meeting room.")
+    if not interview["editorial_approved"]:
+        raise HTTPException(409, "An editor must approve this interview before a meeting room is created.")
+    if not APP_PUBLIC_URL or not APP_PUBLIC_URL.startswith("https://"):
+        raise HTTPException(503, "APP_PUBLIC_URL must be a trusted HTTPS operator/guest domain before secure links can be issued.")
+    provider = get_meeting_provider()
+    if provider is None:
+        raise HTTPException(503, "No self-hosted meeting provider is configured.")
+    if getattr(provider, "configured", True) is False:
+        raise HTTPException(503, "The selected meeting provider is not configured with server-side credentials.")
+    existing = db.execute(text("""
+        select id,status,provider_room_name from public.meeting_rooms
+        where interview_id=:interview and status in ('provisioning','ready','active')
+        order by created_at desc limit 1
+    """), {"interview": interview_id}).mappings().first()
+    if existing:
+        raise HTTPException(409, "An active meeting room already exists for this interview. Reissue a guest access link instead of creating another room.")
+    guest_rows = db.execute(text("""
+        select g.id as guest_id,g.full_name
+        from public.interview_guests ig join public.guests g on g.id=ig.guest_id
+        where ig.interview_id=:id and ig.confirmation_status='confirmed'
+        order by g.full_name
+    """), {"id": interview_id}).mappings().all()
+    if not guest_rows:
+        raise HTTPException(409, "There are no explicitly confirmed guests assigned to this interview.")
+    room_id = str(uuid4())
+    room_name = "234news-" + uuid4().hex
+    room_expiry = interview["end_at"] + timedelta(hours=1)
+    try:
+        details = await provider.create_room(
+            room_name,
+            max_participants=payload.max_participants,
+            metadata={"interview_id": interview_id, "room_id": room_id, "organisation": "234 News"},
+        )
+        db.execute(text("""
+            insert into public.meeting_rooms
+              (id,interview_id,provider,provider_room_name,join_url,status,
+               waiting_room_enabled,host_controls_enabled,expires_at)
+            values (:id,:interview,:provider,:room,:url,'ready',true,true,:expires)
+        """), {
+            "id": room_id, "interview": interview_id, "provider": details.provider,
+            "room": details.room_name, "url": details.public_url, "expires": room_expiry,
+        })
+        guest_links = []
+        for guest in guest_rows:
+            raw_code = secrets.token_urlsafe(32)
+            code_hash = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
+            db.execute(text("""
+                insert into public.meeting_room_guest_access
+                  (id,meeting_room_id,guest_id,token_hash,expires_at)
+                values (:id,:room,:guest,:hash,:expires)
+            """), {
+                "id": str(uuid4()), "room": room_id, "guest": guest["guest_id"],
+                "hash": code_hash, "expires": room_expiry,
+            })
+            identity = "guest-" + guest["guest_id"]
+            db.execute(text("""
+                insert into public.meeting_participants
+                  (id,meeting_room_id,guest_id,participant_identity,participant_role,connection_state)
+                values (:id,:room,:guest,:identity,'guest','waiting_for_host_admission')
+            """), {
+                "id": str(uuid4()), "room": room_id, "guest": guest["guest_id"], "identity": identity,
+            })
+            guest_links.append({
+                "guest_id": guest["guest_id"],
+                "guest_name": guest["full_name"],
+                "join_url": APP_PUBLIC_URL.rstrip("/") + "/guest/interview/" + raw_code,
+                "expires_at": room_expiry.isoformat(),
+                "admission": "waiting_for_producer",
+            })
+        db.execute(text("""
+            insert into public.meeting_events(id,meeting_room_id,event_type,event_payload)
+            values (:id,:room,'meeting_room_created',cast(:payload as jsonb))
+        """), {"id": str(uuid4()), "room": room_id,
+               "payload": json.dumps({"provider": details.provider, "guest_count": len(guest_links)})})
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        try:
+            await provider.delete_room(room_name)
+        except Exception:
+            pass
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(502, f"Meeting room could not be provisioned: {str(exc)[:600]}") from exc
+    return {
+        "meeting_room_id": room_id,
+        "provider": details.provider,
+        "status": "ready",
+        "server_url": details.public_url,
+        "expires_at": room_expiry.isoformat(),
+        "guest_links": guest_links,
+        "recording": "disabled",
+        "waiting_room": "guest tokens are withheld until the producer admits each guest",
+        "warning": "Send these private access links only to their named guests. They are shown once and are not stored in plain text.",
+    }
+
+
+@router.post("/meeting-rooms/{room_id}/admit/{guest_id}", dependencies=[Depends(require_guest_operator)])
+def admit_meeting_guest(room_id: str, guest_id: str, payload: InterviewApproval, db: Session = Depends(get_db)):
+    access = db.execute(text("""
+        select a.id,a.expires_at,a.admitted_at,m.status
+        from public.meeting_room_guest_access a
+        join public.meeting_rooms m on m.id=a.meeting_room_id
+        where a.meeting_room_id=:room and a.guest_id=:guest
+          and a.revoked_at is null and a.expires_at>now()
+    """), {"room": room_id, "guest": guest_id}).mappings().first()
+    if not access:
+        raise HTTPException(404, "Active guest access link not found")
+    if access["status"] not in ("ready", "active"):
+        raise HTTPException(409, "Meeting room is not ready for admission.")
+    db.execute(text("""
+        update public.meeting_room_guest_access set admitted_at=coalesce(admitted_at,now()),
+        admitted_by=:editor where id=:id
+    """), {"editor": payload.approved_by, "id": access["id"]})
+    db.execute(text("""
+        insert into public.meeting_events(id,meeting_room_id,event_type,event_payload)
+        values (:id,:room,'guest_admitted_by_producer',cast(:payload as jsonb))
+    """), {"id": str(uuid4()), "room": room_id,
+           "payload": json.dumps({"guest_id": guest_id, "approved_by": payload.approved_by})})
+    db.commit()
+    return {"admitted": True, "guest_id": guest_id, "room_id": room_id}
+
+
+@router.post("/public/meeting-access/{access_code}/token")
+def exchange_guest_meeting_access(access_code: str, db: Session = Depends(get_db)):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{35,100}", access_code):
+        raise HTTPException(404, "Meeting access link is invalid or expired.")
+    code_hash = hashlib.sha256(access_code.encode("utf-8")).hexdigest()
+    row = db.execute(text("""
+        select a.id as access_id,a.guest_id,a.expires_at,a.admitted_at,
+               m.id as meeting_room_id,m.provider,m.provider_room_name,m.join_url,m.status as room_status,
+               i.id as interview_id,i.status as interview_status,i.confirmed_start_at,i.end_at,
+               g.full_name
+        from public.meeting_room_guest_access a
+        join public.meeting_rooms m on m.id=a.meeting_room_id
+        join public.interviews i on i.id=m.interview_id
+        join public.guests g on g.id=a.guest_id
+        where a.token_hash=:hash and a.revoked_at is null
+    """), {"hash": code_hash}).mappings().first()
+    if not row or row["expires_at"] <= datetime.now(timezone.utc):
+        raise HTTPException(404, "Meeting access link is invalid or expired.")
+    if row["room_status"] not in ("ready", "active") or row["interview_status"] not in ("confirmed", "in_progress", "guest_joined", "guest_disconnected"):
+        raise HTTPException(409, "This interview is not currently available.")
+    now = datetime.now(timezone.utc)
+    earliest = row["confirmed_start_at"] - timedelta(minutes=20)
+    latest = row["end_at"] + timedelta(hours=1)
+    if now < earliest:
+        raise HTTPException(425, "The meeting room is not open yet.")
+    if now > latest:
+        raise HTTPException(410, "The meeting room has expired.")
+    if row["admitted_at"] is None:
+        return {"status": "waiting_for_host", "message": "The producer has not admitted you yet."}
+    provider = get_meeting_provider()
+    if provider is None or provider.name != row["provider"]:
+        raise HTTPException(503, "The interview meeting provider is unavailable.")
+    if getattr(provider, "configured", True) is False:
+        raise HTTPException(503, "The meeting service is not configured.")
+    identity = "guest-" + row["guest_id"]
+    try:
+        token = provider.create_participant_token(
+            row["provider_room_name"],
+            identity=identity,
+            display_name=row["full_name"],
+            ttl_minutes=15,
+            can_publish=True,
+        )
+    except Exception as exc:
+        raise HTTPException(502, f"A secure meeting token could not be created: {str(exc)[:500]}") from exc
+    db.execute(text("""
+        update public.meeting_room_guest_access set last_used_at=now(),use_count=use_count+1
+        where id=:id
+    """), {"id": row["access_id"]})
+    db.execute(text("""
+        insert into public.meeting_events(id,meeting_room_id,event_type,event_payload)
+        values (:id,:room,'guest_meeting_token_issued',cast(:payload as jsonb))
+    """), {"id": str(uuid4()), "room": row["meeting_room_id"],
+           "payload": json.dumps({"guest_id": row["guest_id"]})})
+    db.commit()
+    return {
+        "status": "admitted",
+        "server_url": row["join_url"],
+        "token": token,
+        "expires_in_seconds": 900,
+        "recording": False,
+        "notice": "This interview is not being recorded by this meeting service.",
+    }
+
+
+@router.get("/meeting-rooms", dependencies=[Depends(require_guest_operator)])
+def list_meeting_rooms(limit: int = 100, db: Session = Depends(get_db)):
+    limit = max(1, min(limit, 250))
+    rows = db.execute(text("""
+        select m.id,m.interview_id,m.provider,m.provider_room_name,m.join_url,m.status,
+               m.expires_at,m.created_at,i.topic,i.confirmed_start_at,i.attendance_status,
+               (select count(*) from public.meeting_room_guest_access a
+                where a.meeting_room_id=m.id and a.revoked_at is null) as guest_access_count,
+               (select count(*) from public.meeting_room_guest_access a
+                where a.meeting_room_id=m.id and a.admitted_at is not null and a.revoked_at is null) as admitted_count
+        from public.meeting_rooms m join public.interviews i on i.id=m.interview_id
+        order by m.created_at desc limit :lim
+    """), {"lim": limit}).mappings().all()
+    return [dict(row) for row in rows]
+
+
+@router.get("/guest/interview/{access_code}", response_class=HTMLResponse)
+def guest_interview_page(access_code: str, db: Session = Depends(get_db)):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{35,100}", access_code):
+        raise HTTPException(404, "Meeting access link is invalid or expired.")
+    code_hash = hashlib.sha256(access_code.encode("utf-8")).hexdigest()
+    valid = db.execute(text("""
+        select 1 from public.meeting_room_guest_access a
+        join public.meeting_rooms m on m.id=a.meeting_room_id
+        where a.token_hash=:hash and a.revoked_at is null and a.expires_at>now()
+          and m.status in ('ready','active')
+    """), {"hash": code_hash}).scalar()
+    if not valid:
+        raise HTTPException(404, "Meeting access link is invalid or expired.")
+    page = """
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>234 News — Guest Interview</title>
+<style>
+body{margin:0;background:#10161f;color:#eef3f8;font:16px system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:22px}h1{font-size:22px}.notice{color:#b6c6d9}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.tile{background:#202b38;border-radius:12px;min-height:220px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+.tile video{width:100%;height:100%;object-fit:cover;position:absolute}
+.controls{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
+button{border:0;border-radius:8px;padding:12px 16px;background:#edf3fa;color:#111827;font-weight:600}
+button:disabled{opacity:.45}.status{padding:12px;background:#202b38;border-radius:9px}
+</style></head><body data-access-code="__ACCESS_CODE__"><main>
+<h1>234 News — Remote Guest Interview</h1>
+<p class="notice">You are joining a conversation with 234 News. The interview uses a virtual meeting system. Recording is disabled in this meeting. Do not share this private join link.</p>
+<div id="meeting-status" class="status" role="status">Checking your secure invitation…</div>
+<div class="grid"><div id="local-video" class="tile">Your camera</div><div id="remote-video" class="tile">Presenter / producer</div></div>
+<div class="controls"><button id="mic-toggle" disabled>Mute microphone</button><button id="camera-toggle" disabled>Turn camera off</button><button id="leave-call" disabled>Leave interview</button></div>
+<p id="recording-status" class="notice">Recording: OFF. Recording consent has not been requested by this meeting interface.</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.min.js"></script>
+<script src="/static/guest-meeting.js"></script></body></html>
+"""
+    return HTMLResponse(page.replace("__ACCESS_CODE__", access_code), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/webhooks/livekit")
+async def receive_livekit_webhook(request: Request, authorization: str | None = Header(default=None), db: Session = Depends(get_db)):
+    try:
+        from livekit import api
+    except ImportError as exc:
+        raise HTTPException(503, "LiveKit SDK is not installed on this host.") from exc
+    from app.config import LIVEKIT_API_KEY, LIVEKIT_API_SECRET
+    if not LIVEKIT_API_KEY or not LIVEKIT_API_SECRET:
+        raise HTTPException(503, "LiveKit webhook verification is not configured.")
+    body = await request.body()
+    bearer = (authorization or "").removeprefix("Bearer ").strip()
+    if not bearer:
+        raise HTTPException(401, "LiveKit webhook signature is required.")
+    try:
+        verified = api.WebhookReceiver(api.TokenVerifier(LIVEKIT_API_KEY, LIVEKIT_API_SECRET))
+        event = verified.receive(body.decode("utf-8"), bearer)
+    except Exception as exc:
+        raise HTTPException(401, "LiveKit webhook signature verification failed.") from exc
+    payload = json.loads(body.decode("utf-8"))
+    event_type = str(payload.get("event") or "")
+    room_name = str((payload.get("room") or {}).get("name") or "")
+    identity = str((payload.get("participant") or {}).get("identity") or "")
+    room = db.execute(text("select id,interview_id from public.meeting_rooms where provider='livekit' and provider_room_name=:name"),
+                      {"name": room_name}).mappings().first()
+    if not room:
+        return {"accepted": True, "matched": False}
+    participant = None
+    if identity:
+        participant = db.execute(text("""
+            select id,guest_id,participant_role from public.meeting_participants
+            where meeting_room_id=:room and participant_identity=:identity
+        """), {"room": room["id"], "identity": identity}).mappings().first()
+    if event_type == "participant_joined" and participant:
+        db.execute(text("""
+            update public.meeting_participants set joined_at=coalesce(joined_at,now()),
+            left_at=null,connection_state='joined' where id=:id
+        """), {"id": participant["id"]})
+        db.execute(text("update public.meeting_rooms set status='active' where id=:id"), {"id": room["id"]})
+        if participant["participant_role"] == "guest":
+            db.execute(text("""
+                update public.interviews set status='guest_joined',attendance_status='joined',updated_at=now()
+                where id=:id
+            """), {"id": room["interview_id"]})
+    elif event_type == "participant_left" and participant:
+        db.execute(text("""
+            update public.meeting_participants set left_at=now(),connection_state='disconnected'
+            where id=:id
+        """), {"id": participant["id"]})
+        if participant["participant_role"] == "guest":
+            db.execute(text("""
+                update public.interviews set status='guest_disconnected',
+                attendance_status='temporarily_disconnected',updated_at=now() where id=:id
+            """), {"id": room["interview_id"]})
+    elif event_type == "room_finished":
+        db.execute(text("update public.meeting_rooms set status='ended',ended_at=now() where id=:id"),
+                   {"id": room["id"]})
+    db.execute(text("""
+        insert into public.meeting_events(id,meeting_room_id,participant_id,event_type,event_payload)
+        values (:id,:room,:participant,:type,cast(:payload as jsonb))
+    """), {"id": str(uuid4()), "room": room["id"], "participant": participant["id"] if participant else None,
+           "type": event_type or "unknown", "payload": json.dumps({
+               "event_id": getattr(event, "id", None), "participant_identity": identity
+           })})
+    db.commit()
+    return {"accepted": True, "matched": True, "event": event_type}
 
 @router.post("/interviews/{interview_id}/attendance", dependencies=[Depends(require_guest_operator)])
 def update_interview_attendance(interview_id: str, payload: AttendanceUpdate, db: Session = Depends(get_db)):
