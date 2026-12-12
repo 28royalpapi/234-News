@@ -57,3 +57,25 @@ def test_registered_primary_institution_source_type_qualifies_for_primary_confir
         {"institution-report": article},
         {"agency": source},
     )
+
+
+def test_candidate_links_and_contradictions_do_not_count_as_corroboration():
+    evidence = [
+        SimpleNamespace(article_id="a1", evidence_role="supporting"),
+        SimpleNamespace(article_id="a2", evidence_role="candidate_link"),
+        SimpleNamespace(article_id="a3", evidence_role="contradictory"),
+        SimpleNamespace(article_id="a4", evidence_role="context"),
+    ]
+    articles = {
+        "a1": SimpleNamespace(syndication_group="publisher-1", content_hash="h1", feed_summary=False),
+        "a2": SimpleNamespace(syndication_group="publisher-2", content_hash="h2", feed_summary=False),
+        "a3": SimpleNamespace(syndication_group="publisher-3", content_hash="h3", feed_summary=False),
+        "a4": SimpleNamespace(syndication_group="publisher-4", content_hash="h4", feed_summary=False),
+    }
+    assert independent_article_groups(evidence, articles) == {"publisher-1"}
+
+
+def test_accepted_candidate_link_can_count_only_after_role_changes_to_supporting():
+    evidence = [SimpleNamespace(article_id="a1", evidence_role="supporting")]
+    articles = {"a1": SimpleNamespace(syndication_group="publisher-2", content_hash="h2", feed_summary=False)}
+    assert independent_article_groups(evidence, articles) == {"publisher-2"}
