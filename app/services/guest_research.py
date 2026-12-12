@@ -34,9 +34,13 @@ def validate_guest_profile_payload(payload: Any, allowed_source_ids: set[str]) -
     biography_source_ids = _validated_ids(
         payload.get("biography_source_ids"), allowed_source_ids, required=True
     )
+    relevance_source_ids = _validated_ids(
+        payload.get("relevance_source_ids"), allowed_source_ids, required=True
+    )
     output = {
         "biography": biography,
         "biography_source_ids": biography_source_ids,
+        "relevance_source_ids": relevance_source_ids,
         "relevance_explanation": str(payload.get("relevance_explanation") or "").strip()[:4000],
     }
     if len(output["relevance_explanation"]) < 10:
@@ -78,7 +82,7 @@ def guest_research_messages(guest: dict, sources: list[dict]) -> list[dict[str, 
         "Every factual biography sentence and every qualification, experience, published work or "
         "previous interview must cite one or more exact source_id values from the supplied records. "
         "Do not mark credentials verified. Return JSON with biography, biography_source_ids, "
-        "relevance_explanation, qualifications, professional_experience, published_work, "
+        "relevance_explanation, relevance_source_ids, qualifications, professional_experience, published_work, "
         "previous_public_interviews, recommended_questions and reporting_gaps. Each list entry "
         "must be an object with text, source_ids and evidence_note; questions and reporting gaps "
         "may have an empty source_ids array. Keep the biography neutral and suitable for an editor."
