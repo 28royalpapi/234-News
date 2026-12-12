@@ -527,7 +527,7 @@ jobs:
 
               from datetime import datetime, timezone
               from app.db import SessionLocal
-              from app.models import Article, Evidence, Source
+              from app.models import Article, Evidence, Source, StoryLinkCandidate
               db = SessionLocal()
               try:
                   source = Source(
@@ -619,21 +619,49 @@ jobs:
                       evidence_role="candidate_link",
                       independent_source_key="candidate-accept-independent",
                   )
-                  db.add_all([rejected_candidate, accepted_candidate])
+                  rejected_link = StoryLinkCandidate(
+                      candidate_story_id=dossier_id,
+                      candidate_article_id=rejected_article.id,
+                      match_score=82,
+                      match_reason="Synthetic candidate for CI queue review.",
+                      status="pending_review",
+                  )
+                  accepted_link = StoryLinkCandidate(
+                      candidate_story_id=dossier_id,
+                      candidate_article_id=accepted_article.id,
+                      match_score=86,
+                      match_reason="Synthetic candidate for CI queue review.",
+                      status="pending_review",
+                  )
+                  db.add_all([rejected_candidate, accepted_candidate, rejected_link, accepted_link])
                   db.commit()
                   rejected_candidate_id = rejected_candidate.id
                   accepted_candidate_id = accepted_candidate.id
+                  rejected_link_id = rejected_link.id
+                  accepted_link_id = accepted_link.id
               finally:
                   db.close()
 
+              queued_candidates = client.get("/api/story-link-candidates?status=pending_review")
+              assert queued_candidates.status_code == 200
+              assert any(row["id"] == rejected_link_id for row in queued_candidates.json())
               rejected = client.post(
-                  f"/api/evidence/{rejected_candidate_id}/review",
-                  json={"decision":"reject","editor_name":"CI Editor",
-                        "reason":"The reports concern different events and must remain separate."},
+                  f"/api/story-link-candidates/{rejected_link_id}/review",
+                  json={"decision":"reject","reviewed_by":"CI Editor",
+                        "review_note":"The reports concern different events and must remain separate."},
               )
               assert rejected.status_code == 200, rejected.text
-              assert rejected.json()["evidence_role"] == "rejected_candidate"
+              assert rejected.json()["decision"] == "rejected"
+              assert rejected.json()["verification_status_unchanged"] is True
               separate_story_id = rejected.json()["separate_dossier_story_id"]
+              rejected_queue_row = next(
+                  row for row in client.get("/api/story-link-candidates?status=all").json()
+                  if row["id"] == rejected_link_id
+              )
+              assert rejected_queue_row["status"] == "rejected"
+              rejected_evidence = client.get(f"/api/dossiers/{dossier_id}").json()
+              assert any(row["id"] == rejected_candidate_id and row["evidence_role"] == "rejected_candidate"
+                         for row in rejected_evidence["evidence"])
               assert separate_story_id and separate_story_id != dossier_id
               separate_dossier = client.get(f"/api/dossiers/{separate_story_id}")
               assert separate_dossier.status_code == 200
@@ -658,6 +686,11 @@ jobs:
               assert accepted_dossier.status_code == 200
               assert any(row["id"] == accepted_candidate_id and row["evidence_role"] == "supporting"
                          for row in accepted_dossier.json()["evidence"])
+              accepted_queue_row = next(
+                  row for row in client.get("/api/story-link-candidates?status=all").json()
+                  if row["id"] == accepted_link_id
+              )
+              assert accepted_queue_row["status"] == "accepted"
               held = client.post(
                   f"/api/stories/{dossier_id}/editorial-decision",
                   json={"decision": "hold", "editor_name": "CI Editor",
