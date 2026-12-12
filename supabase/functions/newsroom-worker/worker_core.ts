@@ -499,6 +499,13 @@ const STORY_TITLE_STOPWORDS = new Set([
  * dossier evidence, never a verification decision. It deliberately favours
  * precision over recall to avoid merging unrelated reports.
  */
+export function isHeadlineBodyConsistent(headline: string, body: string): boolean {
+  if (!headline || !body) return false;
+  // At least two meaningful title terms must be present in the extracted body.
+  // This catches wrong-page/cache contamination without relying on the LLM.
+  return scoreRelatedStoryTitles(headline, body.slice(0, 12000)) >= 0.18;
+}
+
 export function minimumStoryCandidateScore(category: string): number {
   return String(category || "").toLowerCase() === "general" ? 0.64 : 0.72;
 }
