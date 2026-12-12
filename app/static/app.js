@@ -365,7 +365,14 @@ function renderSelectedDossier(dossier) {
       '<p>'+esc(item.evidence_excerpt)+'</p>'+
       '<div class="article-meta">'+metadata+'</div>'+
       '<div class="article-meta">'+esc(item.evidence_role)+' · independent group '+esc(item.independent_source_key || "not recorded")+'</div>'+
-      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a></article>';
+      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a>'+
+      (item.evidence_role === "candidate_link" ?
+        '<div class="candidate-review"><div class="article-meta">Potential related report only. It is not counted as corroboration until an editor reviews it.</div>'+
+        '<label>Reviewing editor<input class="candidate-review-editor" type="text" maxlength="180" placeholder="Editor name"></label>'+
+        '<label>Review reason<textarea class="candidate-review-reason" rows="2" maxlength="2000" placeholder="Compare the reported event, claims, dates and source independence."></textarea></label>'+
+        '<button class="button button-secondary review-candidate-evidence" data-decision="accept" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Accept as supporting evidence</button>'+
+        '<button class="button button-secondary review-candidate-evidence" data-decision="reject" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Reject this link</button></div>'
+        : '')+'</article>';
   }).join("");
   const corrections = (dossier.correction_history || []).map(item =>
     '<div class="article-meta">Correction: '+esc(item.previous_headline)+' → '+esc(item.revised_headline)+' · '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
@@ -865,12 +872,44 @@ document.addEventListener("click", async (event) => {
 
 
 document.addEventListener("click", async (event) => {
+  const candidateButton = event.target.closest(".review-candidate-evidence");
   const verifyButton = event.target.closest(".update-story-verification");
   const correctionButton = event.target.closest(".record-story-correction");
   const segmentButton = event.target.closest(".save-rundown-segment");
   const decisionButton = event.target.closest(".record-editorial-decision");
   const createButton = event.target.closest(".create-dossier");
   const openButton = event.target.closest(".open-dossier");
+
+  if (candidateButton) {
+    const container = candidateButton.closest(".evidence-item");
+    const evidenceId = candidateButton.dataset.evidenceId;
+    const editorName = container?.querySelector(".candidate-review-editor")?.value.trim();
+    const reason = container?.querySelector(".candidate-review-reason")?.value.trim();
+    if (!editorName || editorName.length < 2 || !reason || reason.length < 8) {
+      showToast("Enter the reviewing editor and explain the evidence decision.");
+      return;
+    }
+    candidateButton.disabled = true;
+    try {
+      await api("/api/evidence/"+encodeURIComponent(evidenceId)+"/review",{
+        method:"POST",
+        body:JSON.stringify({
+          decision:candidateButton.dataset.decision,
+          evidence_role:candidateButton.dataset.role || "supporting",
+          editor_name:editorName,
+          reason
+        })
+      });
+      showToast("Candidate source link review recorded in the dossier history.");
+      const storyId = candidateButton.closest(".selected-dossier-card")?.dataset.storyId;
+      renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(storyId)));
+      await refresh();
+    } catch(error) {
+      showToast("Evidence review was not saved: "+error.message);
+      candidateButton.disabled = false;
+    }
+    return;
+  }
 
   if (verifyButton) {
     const container = verifyButton.closest(".selected-dossier-card");
