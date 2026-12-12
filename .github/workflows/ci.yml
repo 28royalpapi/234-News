@@ -35,7 +35,9 @@ jobs:
       - name: Run unit tests
         run: pytest -q
       - name: Validate dashboard JavaScript
-        run: node --check app/static/app.js
+        run: |
+          node --check app/static/app.js
+          node --check app/static/guest-relations.js
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
@@ -78,12 +80,21 @@ jobs:
           assert "/api/rundowns" in paths
           assert "/api/visual-assets" in paths
           assert "/api/source-health" in paths
+          assert "/api/guest-relations/summary" in paths
+          assert "/api/guest-relations/discover" in paths
+          assert "/api/guest-relations/guests" in paths
+          assert "/api/guest-relations/invitations" in paths
+          assert "/api/guest-relations/interviews" in paths
+          assert "/api/guest-relations/interviews/{interview_id}/attendance" in paths
 
           dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
           dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
+          guest_dashboard_js = Path("app/static/guest-relations.js").read_text(encoding="utf-8")
           for panel_id in ("weekly-timetable", "pipeline", "rundowns", "archives",
-                           "story-dossiers", "briefs", "findings", "visuals", "sources"):
+                           "story-dossiers", "briefs", "findings", "visuals", "sources", "guest-relations"):
               assert f'id="{panel_id}"' in dashboard_html
+          assert "refreshGuestRelations" in guest_dashboard_js
+          assert "guest-discovery-form" in dashboard_html
           for renderer in ("renderWeeklyTimetable", "renderResearchPipeline",
                            "renderRundowns", "renderArchives", "renderSavedVisualAssets",
                            "renderSelectedDossier"):
