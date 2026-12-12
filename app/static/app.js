@@ -660,7 +660,12 @@ async function refresh() {
     if (autonomous.state === "healthy") {
       $("engine-state").textContent =
         "Cloud autonomous worker healthy · last run "+Number(autonomous.last_run_age_seconds)+"s ago · "+
-        Number(autonomous.tasks_completed)+" tasks completed";
+        Number(autonomous.tasks_completed)+" tasks completed · backfill "+
+        Number(autonomous.backfill_articles_checked)+" articles checked / "+
+        Number(autonomous.backfill_story_links_processed)+" story links / "+
+        Number(autonomous.backfill_observations_processed)+" observation sets / "+
+        Number(autonomous.backfill_skipped_inconsistent)+" held out / "+
+        Number(autonomous.backfill_failures)+" failures";
       $("readiness-pill").textContent = "Cloud worker active";
       $("readiness-pill").className = "status-pill status-good";
     } else if (autonomous.state === "running") {
