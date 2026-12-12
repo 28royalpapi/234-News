@@ -559,7 +559,10 @@ async def crawl_one_source(source_id: str, db: Session = Depends(get_db)):
 def list_articles(limit: int = Query(default=30, ge=1, le=100), db: Session = Depends(get_db)):
     rows = db.query(Article).order_by(Article.retrieved_at.desc()).limit(limit).all()
     article_ids = [row.id for row in rows]
-    evidence_rows = db.query(Evidence).filter(Evidence.article_id.in_(article_ids)).all() if article_ids else []
+    evidence_rows = db.query(Evidence).filter(
+        Evidence.article_id.in_(article_ids),
+        Evidence.evidence_role.in_(["supporting", "primary"]),
+    ).all() if article_ids else []
     story_by_article = {row.article_id: row.story_id for row in evidence_rows}
     return [{
         "id": r.id, "title": r.title, "publisher": r.publisher, "url": r.original_url,
@@ -878,7 +881,10 @@ def create_dossier_from_article(
     if not article:
         raise HTTPException(404, "Article not found")
 
-    existing_evidence = db.query(Evidence).filter(Evidence.article_id == article.id).first()
+    existing_evidence = db.query(Evidence).filter(
+        Evidence.article_id == article.id,
+        Evidence.evidence_role.in_(["supporting", "primary"]),
+    ).first()
     if existing_evidence:
         existing_story = db.query(Story).filter(Story.id == existing_evidence.story_id).first()
         if existing_story:
