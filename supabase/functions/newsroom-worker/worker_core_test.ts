@@ -307,6 +307,19 @@ Deno.test("observation record identifiers are stable and fit the database UUID c
 });
 
 
+Deno.test("full article promotion rejects unrelated headline and body text", () => {
+  const mismatch = isHeadlineBodyConsistent(
+    "Our journey through YanShan University",
+    "The rising cost associated with cultivating, processing and purchasing rice is becoming a significant burden to many Nigerians. Paddy rice production, mill closures and market prices are discussed in detail.",
+  );
+  const aligned = isHeadlineBodyConsistent(
+    "Nigeria rice prices rise as paddy scarcity hurts local mills",
+    "The rising cost associated with cultivating and purchasing rice is becoming a significant burden. Rice prices and paddy scarcity have affected local mills.",
+  );
+  if (mismatch) throw new Error("A mismatched page title was incorrectly accepted as full text");
+  if (!aligned) throw new Error("A headline aligned with the extracted article body was rejected");
+});
+
 Deno.test("independent story title matching is conservative and rejects broad topic overlap", () => {
   const matching = scoreRelatedStoryTitles(
     "CBN raises monetary policy rate after inflation review",
