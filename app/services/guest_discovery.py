@@ -3,6 +3,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import socket
 from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 
@@ -28,7 +29,13 @@ def _public_candidate_url(url: str) -> bool:
         if not ip.is_global:
             return False
     except ValueError:
-        pass
+        try:
+            resolved = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            addresses = {item[4][0].split("%", 1)[0] for item in resolved}
+            if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+                return False
+        except (OSError, ValueError):
+            return False
     if any(host == domain or host.endswith("." + domain) for domain in BLOCKED_DOMAINS):
         return False
     return True
