@@ -6,6 +6,7 @@ import {
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk, scoreRelatedStoryTitles, segmentDurations, stripHtml,
+  validateGeneratedSegmentNarration,
 } from "./worker_core.ts";
 
 Deno.test("RSS and Atom items preserve link, title and publication timestamp", () => {
@@ -87,6 +88,34 @@ Deno.test("independent story title matching is conservative and rejects broad to
   );
   if (matching < 0.65) throw new Error("A closely related report was not matched: " + matching);
   if (unrelated >= 0.5) throw new Error("Unrelated headlines were linked: " + unrelated);
+});
+
+Deno.test("AI rundown narration requires supplied source IDs and stays within the segment word budget", () => {
+  const valid = validateGeneratedSegmentNarration({
+    narration:"The ministry published a new policy document on Thursday, setting out its proposed implementation timetable.",
+    source_article_ids:["article-1"],
+    open_questions:["The implementation timetable should be confirmed against the signed circular."],
+  },["article-1"],20);
+  if (!valid.source_article_ids.includes("article-1")) {
+    throw new Error("The accepted narration lost its source citation");
+  }
+  let rejected = false;
+  try {
+    validateGeneratedSegmentNarration({
+      narration:"The ministry published a new policy document.",
+      source_article_ids:["article-not-supplied"],
+    },["article-1"],20);
+  } catch { rejected = true; }
+  if (!rejected) throw new Error("Narration citing an unknown article was accepted");
+
+  rejected = false;
+  try {
+    validateGeneratedSegmentNarration({
+      narration:new Array(80).fill("word").join(" "),
+      source_article_ids:["article-1"],
+    },["article-1"],20);
+  } catch { rejected = true; }
+  if (!rejected) throw new Error("Narration exceeding the segment word budget was accepted");
 });
 
 Deno.test("unknown Commons rights are not auto-cleared", () => {
