@@ -286,8 +286,18 @@ function renderSavedVisualAssets(rows) {
       '<p>'+esc(row.relevance || "")+'</p>'+
       '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">Licence details</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
-        (canReview ? '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.id)+'">I reviewed these rights — clear</button>' :
-          '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
+        (canReview ?
+        '<details class="visual-rights-review"><summary>Record broadcast-use review</summary>'+
+        '<label>Reviewing editor<input class="visual-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
+        '<label><input class="visual-check-source" type="checkbox"> I opened and checked the original source page.</label>'+
+        '<label><input class="visual-check-licence" type="checkbox"> I checked the applicable licence and its reuse conditions.</label>'+
+        '<label><input class="visual-check-attribution" type="checkbox"> I checked creator credit and attribution requirements.</label>'+
+        '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
+        '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
+        '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
+        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.id)+'" type="button">Approve reuse with attribution</button>'+
+        '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(row.id)+'" type="button">Reject reuse</button></details>'
+        : '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
   }).join("");
 }
@@ -612,23 +622,46 @@ function renderVisualCandidates(rows) {
 
 
 document.addEventListener("click", async (event) => {
-  const button = event.target.closest(".approve-visual");
+  const button = event.target.closest(".review-visual");
   if (!button) return;
+  const card = button.closest(".media-candidate");
   const assetId = button.dataset.assetId;
+  const reviewerName = card?.querySelector(".visual-reviewer")?.value.trim();
+  const notes = card?.querySelector(".visual-review-notes")?.value.trim();
+  const payload = {
+    decision:button.dataset.decision,
+    reviewer_name:reviewerName,
+    source_page_checked:Boolean(card?.querySelector(".visual-check-source")?.checked),
+    licence_checked:Boolean(card?.querySelector(".visual-check-licence")?.checked),
+    attribution_checked:Boolean(card?.querySelector(".visual-check-attribution")?.checked),
+    event_relevance_checked:Boolean(card?.querySelector(".visual-check-relevance")?.checked),
+    event_date_checked_or_unavailable:Boolean(card?.querySelector(".visual-check-date")?.checked),
+    notes
+  };
+  if (!reviewerName || reviewerName.length < 2 || !notes || notes.length < 8) {
+    showToast("Enter the editor's name and record the reason for this review.");
+    return;
+  }
+  if (payload.decision === "approve" && Object.values({
+    source_page_checked:payload.source_page_checked,
+    licence_checked:payload.licence_checked,
+    attribution_checked:payload.attribution_checked,
+    event_relevance_checked:payload.event_relevance_checked,
+    event_date_checked_or_unavailable:payload.event_date_checked_or_unavailable
+  }).some(value=>!value)) {
+    showToast("Complete all five rights and relevance checks before approving reuse.");
+    return;
+  }
   button.disabled = true;
-  button.textContent = "Saving review…";
   try {
-    const result = await api("/api/visual-assets/"+encodeURIComponent(assetId), {
-      method: "PATCH",
-      body: JSON.stringify({reuse_approved:true})
+    const result = await api("/api/visual-assets/"+encodeURIComponent(assetId)+"/review",{
+      method:"POST",body:JSON.stringify(payload)
     });
-    button.textContent = result.reuse_approved ? "Rights cleared" : "Not cleared";
-    showToast("Rights review saved. Event authenticity still requires separate editorial confirmation.");
+    showToast(result.message || "Visual review recorded.");
     await refresh();
   } catch (error) {
     button.disabled = false;
-    button.textContent = "I reviewed these rights — clear";
-    showToast("Rights could not be cleared: "+error.message);
+    showToast("Visual review was not saved: "+error.message);
   }
 });
 
