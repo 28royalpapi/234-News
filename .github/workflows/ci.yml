@@ -53,6 +53,7 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
+          from datetime import datetime, timezone
           from fastapi.testclient import TestClient
           from app.main import app
 
@@ -124,6 +125,7 @@ jobs:
               assert f'id="{panel_id}"' in dashboard_html
           assert "refreshGuestRelations" in guest_dashboard_js
           assert "refreshStoryLinkCandidates" in story_link_review_js
+          assert "review-observation" in dashboard_js
           assert "review-guest-response" in guest_dashboard_js
           assert "record-guest-time" in guest_dashboard_js
           assert "confirm-guest-booking" in guest_dashboard_js
@@ -273,6 +275,7 @@ jobs:
                   "metric_label_checked": True,
                   "unit_checked": True,
                   "reference_period_checked": True,
+                  "corroborating_source_checked": True,
                   "review_note": "Compared two independent publishers and confirmed the same value, unit and period.",
               }
               single_source_review = client.post(
@@ -288,6 +291,30 @@ jobs:
               assert corroborated_review.status_code == 200, corroborated_review.text
               assert corroborated_review.json()["verified"] is True
               assert corroborated_review.json()["corroborating_observation_id"] == secondary_b_observation.json()["id"]
+              secondary_rows = client.get("/api/observations?limit=100").json()
+              secondary_a_row = next(row for row in secondary_rows if row["id"] == secondary_a_observation.json()["id"])
+              secondary_b_row = next(row for row in secondary_rows if row["id"] == secondary_b_observation.json()["id"])
+              assert secondary_a_row["review_status"] == "verified"
+              assert secondary_b_row["review_status"] == "awaiting_editorial_verification"
+
+              rejected_corroborator = client.post(
+                  f"/api/observations/{secondary_b_observation.json()['id']}/review",
+                  json={
+                      "decision": "reject",
+                      "reviewer_name": "CI Data Editor",
+                      "review_note": "The second source page did not support the submitted value after rechecking.",
+                  },
+              )
+              assert rejected_corroborator.status_code == 200, rejected_corroborator.text
+              assert rejected_corroborator.json()["verified"] is False
+              after_rejection = client.get("/api/observations?limit=100").json()
+              revoked_primary = next(row for row in after_rejection if row["id"] == secondary_a_observation.json()["id"])
+              assert revoked_primary["review_status"] == "awaiting_editorial_verification"
+              revoked_history = client.get(
+                  f"/api/observations/{secondary_a_observation.json()['id']}/review-history"
+              )
+              assert len(revoked_history.json()) == 2
+              assert revoked_history.json()[0]["decision"] == "rejected"
               occurrence_rows = client.get("/api/occurrences?days=8").json()
               task_rows = client.get("/api/tasks?limit=500").json()
               assignment_rows = client.get("/api/assignments?limit=500").json()
