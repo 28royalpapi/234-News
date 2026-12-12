@@ -336,6 +336,27 @@ class VisualAsset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class VisualAssetReview(Base):
+    __tablename__ = "visual_asset_reviews"
+    __table_args__ = (
+        Index("ix_visual_asset_reviews_asset", "visual_asset_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    visual_asset_id: Mapped[str] = mapped_column(
+        ForeignKey("visual_assets.id", ondelete="CASCADE")
+    )
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(20))
+    source_page_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    licence_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    attribution_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    event_relevance_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    event_date_checked_or_unavailable: Mapped[bool] = mapped_column(Boolean, default=False)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Rundown(Base):
     __tablename__ = "rundowns"
 
