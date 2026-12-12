@@ -187,7 +187,7 @@ def create_guest(payload: GuestCreate, db: Session = Depends(get_db)):
           (id,full_name,professional_title,current_organisation,primary_expertise,expertise_areas,
            discovery_query,relevance_score,suitability_reason,profile_url,relationship_status,created_at,updated_at)
         values (:id,:name,:title,:org,:expertise,cast(:areas as jsonb),:query,:score,:reason,:profile,
-                'research_completed',:now,:now)
+                'awaiting_editorial_approval',:now,:now)
     """), {
         "id": guest_id, "name": payload.full_name, "title": payload.professional_title,
         "org": payload.current_organisation, "expertise": payload.primary_expertise,
@@ -230,7 +230,7 @@ def create_guest(payload: GuestCreate, db: Session = Depends(get_db)):
     """), {"id": str(uuid4()), "guest": guest_id, "details": __import__("json").dumps({"source_ids": source_ids})})
     db.commit()
     return {"id": guest_id, "created": True, "source_count": len(source_ids), "contact_count": len(payload.contacts),
-            "status": "research_completed", "editorial_approval_required": True}
+            "status": "awaiting_editorial_approval", "editorial_approval_required": True}
 
 @router.get("/invitations", dependencies=[Depends(require_guest_operator)])
 def list_invitations(limit: int = 100, db: Session = Depends(get_db)):
