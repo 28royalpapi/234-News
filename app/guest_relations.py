@@ -218,6 +218,35 @@ def create_guest(payload: GuestCreate, db: Session = Depends(get_db)):
     return {"id": guest_id, "created": True, "source_count": len(source_ids), "contact_count": len(payload.contacts),
             "status": "research_completed", "editorial_approval_required": True}
 
+@router.get("/invitations", dependencies=[Depends(require_guest_operator)])
+def list_invitations(limit: int = 100, db: Session = Depends(get_db)):
+    limit = max(1, min(limit, 250))
+    rows = db.execute(text("""
+        select i.id,i.topic,i.subject,i.status,i.proposed_start_at,i.duration_minutes,
+               i.format,i.created_at,g.full_name,p.name as programme
+        from public.guest_invitations i
+        join public.guests g on g.id=i.guest_id
+        left join public.programmes p on p.id=i.programme_id
+        order by i.created_at desc limit :lim
+    """), {"lim": limit}).mappings().all()
+    return [dict(row) for row in rows]
+
+@router.get("/interviews", dependencies=[Depends(require_guest_operator)])
+def list_interviews(limit: int = 100, db: Session = Depends(get_db)):
+    limit = max(1, min(limit, 250))
+    rows = db.execute(text("""
+        select i.id,i.topic,i.status,i.attendance_status,i.proposed_start_at,
+               i.confirmed_start_at,i.end_at,i.format,i.recording_consent_status,
+               p.name as programme,g.full_name
+        from public.interviews i
+        left join public.programmes p on p.id=i.programme_id
+        left join public.interview_guests ig on ig.interview_id=i.id
+        left join public.guests g on g.id=ig.guest_id
+        order by coalesce(i.confirmed_start_at,i.proposed_start_at) desc nulls last
+        limit :lim
+    """), {"lim": limit}).mappings().all()
+    return [dict(row) for row in rows]
+
 @router.post("/invitations", status_code=201, dependencies=[Depends(require_guest_operator)])
 def prepare_invitation(payload: InvitationCreate, db: Session = Depends(get_db)):
     guest = db.execute(text("select * from public.guests where id=:id"), {"id": payload.guest_id}).mappings().first()
