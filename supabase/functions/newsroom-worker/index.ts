@@ -1646,7 +1646,7 @@ Deno.serve(async (request: Request) => {
     backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
   };
   try {
-    const backfill = await runArticleEditorialBackfill(20);
+    const backfill = await runArticleEditorialBackfill(10);
     totals.backfill_articles_checked = backfill.articles_checked;
     totals.backfill_story_links_processed = backfill.story_links_processed;
     totals.backfill_observations_processed = backfill.observations_processed;
