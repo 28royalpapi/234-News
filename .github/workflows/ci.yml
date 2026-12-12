@@ -588,7 +588,16 @@ jobs:
                       original_url="https://candidate-reject.example/unrelated",
                       publisher=rejected_source.name,
                       retrieved_at=datetime.now(timezone.utc),
-                      text="A full report on a separate public works dispute with distinct facts and sources.",
+                      text=(
+                          "The state transport commission opened a separate public works dispute after "
+                          "residents challenged the location and procurement process for a proposed bridge. "
+                          "The report describes the community petition, the contractor response, the route "
+                          "assessment, the environmental objections and the commission's public hearing. "
+                          "It records statements from residents and local engineers and explains that the "
+                          "matter concerns a different project from the national infrastructure report. "
+                          "The commission said it would publish a separate technical assessment after the "
+                          "hearing and invited affected communities to submit supporting documents."
+                      ),
                       content_hash="e" * 64,
                       title_signature="f" * 64,
                   )
@@ -599,7 +608,16 @@ jobs:
                       original_url="https://candidate-accept.example/independent",
                       publisher=accepted_source.name,
                       retrieved_at=datetime.now(timezone.utc),
-                      text="An independently reported full-text follow-up to the same commission infrastructure report.",
+                      text=(
+                          "A second publisher independently examined the federal commission's infrastructure "
+                          "report and interviewed engineers who reviewed the same project documents. The "
+                          "article describes the commission's published findings, the project locations, "
+                          "the procurement schedule and the technical recommendations in the report. It "
+                          "quotes the commission's public statement and compares the same dates and figures "
+                          "with the original document. The report also explains which recommendations remain "
+                          "under review and identifies the agency responsible for the next implementation "
+                          "stage. It is a full article, not a feed summary or a syndicated copy."
+                      ),
                       content_hash="a" * 64,
                       title_signature="b" * 64,
                   )
