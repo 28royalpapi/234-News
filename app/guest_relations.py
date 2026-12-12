@@ -192,14 +192,18 @@ async def research_guest_profile(guest_id: str, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
     db.execute(text("""
         insert into public.guest_research_profiles
-          (guest_id,biography,qualifications,professional_experience,published_work,
-           previous_public_interviews,relevance_explanation,recommended_questions,
-           reporting_gaps,research_status,last_researched_at,updated_at)
-        values (:id,:bio,cast(:qualifications as jsonb),cast(:experience as jsonb),
-           cast(:work as jsonb),cast(:interviews as jsonb),:relevance,
-           cast(:questions as jsonb),cast(:gaps as jsonb),'editor_review_required',:now,:now)
+          (guest_id,biography,biography_source_ids,relevance_source_ids,qualifications,
+           professional_experience,published_work,previous_public_interviews,
+           relevance_explanation,recommended_questions,reporting_gaps,research_status,
+           last_researched_at,updated_at)
+        values (:id,:bio,cast(:bio_sources as jsonb),cast(:relevance_sources as jsonb),
+           cast(:qualifications as jsonb),cast(:experience as jsonb),cast(:work as jsonb),
+           cast(:interviews as jsonb),:relevance,cast(:questions as jsonb),cast(:gaps as jsonb),
+           'editor_review_required',:now,:now)
         on conflict (guest_id) do update set
           biography=excluded.biography,
+          biography_source_ids=excluded.biography_source_ids,
+          relevance_source_ids=excluded.relevance_source_ids,
           qualifications=excluded.qualifications,
           professional_experience=excluded.professional_experience,
           published_work=excluded.published_work,
@@ -212,6 +216,8 @@ async def research_guest_profile(guest_id: str, db: Session = Depends(get_db)):
           updated_at=excluded.updated_at
     """), {
         "id": guest_id, "bio": validated["biography"],
+        "bio_sources": json.dumps(validated["biography_source_ids"]),
+        "relevance_sources": json.dumps(validated["relevance_source_ids"]),
         "qualifications": json.dumps(validated["qualifications"]),
         "experience": json.dumps(validated["professional_experience"]),
         "work": json.dumps(validated["published_work"]),
