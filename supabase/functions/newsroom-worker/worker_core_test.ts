@@ -68,7 +68,7 @@ Deno.test("structured observations capture named Nigerian indicators with units 
     "petrol_pump_price","natural_gas_production","electricity_tariff_ngn_kwh",
   ]) {
     if (!rows.some(row => row.metric_name === metric && row.unit)) {
-      throw new Error(\`Missing structured observation: \${metric} :: \${JSON.stringify(rows)}\`);
+      throw new Error("Missing structured observation: " + metric + " :: " + JSON.stringify(rows));
     }
   }
   if (observationFreshnessWindowMinutes("exchange_rate_ngn_usd") !== 1440) {
@@ -85,8 +85,8 @@ Deno.test("independent story title matching is conservative and rejects broad to
     "Nigeria launches new national security strategy",
     "Nigeria announces education reform and school funding",
   );
-  if (matching < 0.65) throw new Error(\`A closely related report was not matched: \${matching}\`);
-  if (unrelated >= 0.5) throw new Error(\`Unrelated headlines were linked: \${unrelated}\`);
+  if (matching < 0.65) throw new Error("A closely related report was not matched: " + matching);
+  if (unrelated >= 0.5) throw new Error("Unrelated headlines were linked: " + unrelated);
 });
 
 Deno.test("unknown Commons rights are not auto-cleared", () => {
