@@ -2037,6 +2037,19 @@ class VisualAssetUpdate(BaseModel):
     review_note: str | None = Field(default=None, min_length=10, max_length=2000)
 
 
+@app.get("/api/visual-assets/{asset_id}/rights-history", dependencies=[Depends(require_operator)])
+def list_visual_asset_rights_history(asset_id: str, db: Session = Depends(get_db)):
+    if not db.query(VisualAsset).filter(VisualAsset.id == asset_id).first():
+        raise HTTPException(404, "Visual asset not found")
+    rows = db.execute(text("""
+        select id,reviewer,decision,licence_status,source_page_url,license_url,
+               attribution_requirements,illustrative_only,review_note,created_at
+        from public.visual_asset_rights_reviews
+        where visual_asset_id=:id order by created_at desc
+    """), {"id": asset_id}).mappings().all()
+    return [dict(row) for row in rows]
+
+
 @app.patch("/api/visual-assets/{asset_id}", dependencies=[Depends(require_operator)])
 def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session = Depends(get_db)):
     asset = db.query(VisualAsset).filter(VisualAsset.id == asset_id).first()
@@ -2047,8 +2060,14 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
     review_note = updates.pop("review_note", None)
     if updates.get("story_id") and not db.query(Story).filter(Story.id == updates["story_id"]).first():
         raise HTTPException(404, "Story not found")
+    rights_metadata_changed = any(
+        key in updates
+        for key in ("licence_status", "source_page_url", "license_url", "attribution_requirements", "creator")
+    )
     requested_clearance_change = (
-        "reuse_approved" in updates and updates["reuse_approved"] != asset.reuse_approved
+        ("reuse_approved" in updates and updates["reuse_approved"] != asset.reuse_approved)
+        or (asset.reuse_approved and rights_metadata_changed)
+        or ("reuse_approved" in updates and updates["reuse_approved"] is True)
     )
     if requested_clearance_change and (not reviewer or not review_note):
         raise HTTPException(422, "Every rights clearance or revocation requires a named reviewer and a written review note.")
