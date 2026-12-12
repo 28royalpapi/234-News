@@ -11,6 +11,7 @@ def test_guest_profile_requires_source_backed_biography_and_credentials():
     payload = {
         "biography": "A policy researcher whose work focuses on Nigeria's public institutions.",
         "biography_source_ids": ["src-1"],
+        "relevance_source_ids": ["src-2"],
         "relevance_explanation": "The guest has published work directly related to the programme topic.",
         "qualifications": [{"text": "Holds a documented doctoral qualification.", "source_ids": ["src-1"]}],
         "professional_experience": [{"text": "Worked at a public policy institute.", "source_ids": ["src-2"]}],
@@ -22,6 +23,7 @@ def test_guest_profile_requires_source_backed_biography_and_credentials():
     result = validate_guest_profile_payload(payload, ids)
     assert result["verification_status"] == "editor_review_required"
     assert result["qualifications"][0]["source_ids"] == ["src-1"]
+    assert result["relevance_source_ids"] == ["src-2"]
 
 
 def test_guest_profile_rejects_unknown_source_ids():
@@ -38,6 +40,7 @@ def test_guest_profile_rejects_unsourced_qualifications():
     payload = {
         "biography": "A researcher with a documented focus on energy policy in Nigeria.",
         "biography_source_ids": ["src-1"],
+        "relevance_source_ids": ["src-1"],
         "relevance_explanation": "The work relates to the programme.",
         "qualifications": [{"text": "Has a doctorate."}],
     }
