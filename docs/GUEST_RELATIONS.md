@@ -24,7 +24,7 @@ Guest Relations is an integrated department of 234 News, not a separate applicat
 - Interview proposals link the specific guest, invitation, programme, proposed time and a prepared fallback segment.
 - The system checks for overlapping appointments. A general "interested" reply does not confirm a booking.
 - The editor reviews a reply, records exact guest availability against that proposal, then explicitly confirms one of those exact times.
-- An absent status can only activate an existing fallback after the confirmed time and configured grace period. An unconfirmed proposal is not labelled as a no-show.
+- A separate PostgreSQL `pg_cron` job (`234-news-interview-fallbacks`) runs every minute. Its `SECURITY DEFINER` function activates an existing prepared fallback only after an explicitly confirmed and editor-approved interview has passed its grace period, a real ready/active meeting room exists, guest participants are tracked, and no guest remains connected. A disconnected guest receives a reconnection grace period measured from the last departure, never earlier than the scheduled start plus grace. Activation ends the meeting room, revokes guest links, marks attendance absent and writes a meeting audit event. The SQL function has been exercised against synthetic no-show, connected-guest and reconnection-grace cases inside rolled-back transactions; the scheduled job has also recorded a successful execution. The production guest/interview tables remain empty, so no real guest event has been processed yet.
 - A meeting can be created only after an exact booking and editorial approval.
 
 ### LiveKit meeting adapter and browser entry points
