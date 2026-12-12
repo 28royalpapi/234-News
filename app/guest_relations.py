@@ -841,6 +841,20 @@ def confirm_interview(interview_id: str, payload: GuestConfirmation, db: Session
         raise HTTPException(409, "The guest's exact availability is not recorded against this interview.")
     duration = int((interview["end_at"] - interview["proposed_start_at"]).total_seconds() // 60)
     end_at = payload.accepted_start_at + timedelta(minutes=max(5, duration))
+    conflict = db.execute(text("""
+        select i.id
+        from public.interviews i
+        join public.interview_guests ig on ig.interview_id=i.id
+        where ig.guest_id=:guest and i.id<>:current
+          and i.status in ('awaiting_guest_confirmation','confirmed','waiting_for_guest',
+                           'guest_joined','guest_disconnected','in_progress')
+          and coalesce(i.confirmed_start_at,i.proposed_start_at)<:end_at
+          and coalesce(i.end_at,coalesce(i.confirmed_start_at,i.proposed_start_at)+interval '4 hours')>:start_at
+        limit 1
+    """), {"guest": response["guest_id"], "current": interview_id,
+           "start_at": payload.accepted_start_at, "end_at": end_at}).scalar()
+    if conflict:
+        raise HTTPException(409, "The guest already has another interview overlapping this exact time.")
     db.execute(text("""
         update public.interviews set proposed_start_at=:start,confirmed_start_at=:start,end_at=:end,status='confirmed',
         updated_at=now() where id=:id
