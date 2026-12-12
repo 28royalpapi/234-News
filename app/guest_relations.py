@@ -459,9 +459,10 @@ def confirm_interview(interview_id: str, payload: GuestConfirmation, db: Session
         raise HTTPException(409, "The exact confirmed time must match the proposed time. Create a new proposal to reschedule.")
     import json
     accepted_options = response["proposed_times"] or []
-    if accepted_options and payload.accepted_start_at.isoformat() not in accepted_options:
-        raise HTTPException(409, "The reply record does not contain this exact accepted time.")
-    end_at = payload.accepted_start_at + timedelta(minutes=20)
+    if payload.accepted_start_at.isoformat() not in accepted_options:
+        raise HTTPException(409, "The guest reply must explicitly contain or be recorded against this exact accepted date and time.")
+    duration = int((interview["end_at"] - interview["proposed_start_at"]).total_seconds() // 60)
+    end_at = payload.accepted_start_at + timedelta(minutes=max(5, duration))
     db.execute(text("""
         update public.interviews set confirmed_start_at=:start,end_at=:end,status='confirmed',
         updated_at=now() where id=:id
