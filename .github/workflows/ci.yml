@@ -528,6 +528,7 @@ jobs:
               from datetime import datetime, timezone
               from app.db import SessionLocal
               from app.models import Article, Evidence, Source, StoryLinkCandidate
+              from app.db import SessionLocal
               db = SessionLocal()
               try:
                   source = Source(
