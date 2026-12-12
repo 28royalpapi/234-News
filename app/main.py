@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+from types import SimpleNamespace
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -36,7 +37,7 @@ from app.services.verification import (
     approval_allowed, independent_article_groups, has_primary_source_evidence,
 )
 from app.services.rundown import generate_draft_rundown
-from app.services.visual_rights import validate_visual_clearance
+from app.services.visual_rights import validate_event_authenticity, validate_visual_clearance
 from app.services.scheduler import (
     SCHEDULER_HEARTBEAT_KEY, start_scheduler, stop_scheduler, sync_upcoming_occurrences, scheduler,
 )
@@ -2015,6 +2016,9 @@ class VisualAssetReviewRequest(BaseModel):
     attribution_checked: bool = False
     event_relevance_checked: bool = False
     event_date_checked_or_unavailable: bool = False
+    event_date_confirmed: bool = False
+    event_location_confirmed: bool = False
+    depicts_reported_event: bool = False
     notes: str = Field(min_length=8, max_length=3000)
 
 
@@ -2068,11 +2072,25 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
         if resulting["licence_status"] != "permission_granted" and not resulting["license_url"]:
             raise HTTPException(409, "A reusable licence URL is required before rights clearance")
     if updates.get("illustrative_only") is False:
-        creator = updates.get("creator", asset.creator)
-        location = updates.get("location", asset.location)
-        published_at = updates.get("published_at", asset.published_at)
-        if not (creator and location and published_at and resulting["source_page_url"]):
-            raise HTTPException(409, "Non-illustrative event media requires creator, location, event publication date and source-page provenance")
+        latest_review = db.query(VisualAssetReview).filter(
+            VisualAssetReview.visual_asset_id == asset.id
+        ).order_by(VisualAssetReview.created_at.desc()).first()
+        if latest_review is None or latest_review.decision != "approved":
+            raise HTTPException(
+                409,
+                "Event-specific media requires a current approved human review. Rights approval and event authenticity are separate checks.",
+            )
+        event_candidate = SimpleNamespace(
+            reuse_approved=resulting["reuse_approved"],
+            creator=updates.get("creator", asset.creator),
+            location=updates.get("location", asset.location),
+            published_at=updates.get("published_at", asset.published_at),
+            source_page_url=resulting["source_page_url"],
+        )
+        try:
+            validate_event_authenticity(event_candidate, latest_review)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
     for key, value in updates.items():
         setattr(asset, key, value)
     db.commit()
@@ -2115,6 +2133,9 @@ def review_visual_asset(
         "attribution_checked": payload.attribution_checked,
         "event_relevance_checked": payload.event_relevance_checked,
         "event_date_checked_or_unavailable": payload.event_date_checked_or_unavailable,
+        "event_date_confirmed": payload.event_date_confirmed,
+        "event_location_confirmed": payload.event_location_confirmed,
+        "depicts_reported_event": payload.depicts_reported_event,
     }
     if payload.decision == "approve":
         try:
