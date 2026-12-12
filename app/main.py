@@ -1306,19 +1306,17 @@ def review_candidate_evidence(
         reason="Evidence " + evidence.id + ": " + payload.reason.strip(),
     )
     # Keep the operator's dedicated story-link review queue aligned with
-    # dossier-level candidate decisions.
-    db.execute(text("""
-        update public.story_link_candidates
-        set status=:status,reviewed_by=:editor,reviewed_at=now(),review_note=:note
-        where candidate_story_id=:story and candidate_article_id=:article
-          and status='pending_review'
-    """), {
-        "status": "accepted" if payload.decision == "accept" else "rejected",
-        "editor": payload.editor_name.strip(),
-        "note": payload.reason.strip(),
-        "story": evidence.story_id,
-        "article": evidence.article_id,
-    })
+    # dossier-level candidate decisions in both PostgreSQL and SQLite.
+    queued_candidate = db.query(StoryLinkCandidate).filter(
+        StoryLinkCandidate.candidate_story_id == evidence.story_id,
+        StoryLinkCandidate.candidate_article_id == evidence.article_id,
+        StoryLinkCandidate.status == "pending_review",
+    ).first()
+    if queued_candidate:
+        queued_candidate.status = "accepted" if payload.decision == "accept" else "rejected"
+        queued_candidate.reviewed_by = payload.editor_name.strip()
+        queued_candidate.reviewed_at = datetime.now(timezone.utc)
+        queued_candidate.review_note = payload.reason.strip()
     db.add(audit)
     db.commit()
     db.refresh(evidence)
