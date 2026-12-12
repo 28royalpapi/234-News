@@ -111,7 +111,12 @@
         <div id="archive-list" class="archive-list"><div class="empty-state">No programmes have been archived yet.</div></div>
         <div id="selected-archive" class="selected-archive"></div>
       </section>
-      <section class="panel" id="story-dossiers">
+      <section class="panel" id="story-link-review">
+  <div class="panel-heading"><div><div class="eyebrow">CORROBORATION WORKFLOW</div><h3>Independent evidence link review</h3></div><button class="button button-secondary" type="button" onclick="refreshStoryLinkCandidates()">Refresh suggestions</button></div>
+  <p class="muted small">Only exact-headline candidates from different full-article source groups are suggested. Editors must check the original articles and same-event identity before linking evidence.</p>
+  <div id="story-link-review-list" class="article-list"><div class="empty-state">Loading story-link candidates…</div></div>
+</section>
+<section class="panel" id="story-dossiers">
         <div class="panel-heading"><div><div class="eyebrow">EDITORIAL RECORDS</div><h3>Structured story dossiers</h3></div><span class="subtle-tag">Unverified until reviewed</span></div>
         <div id="story-list" class="article-list"><div class="empty-state">Dossiers created from source articles will appear here.</div></div>
         <div id="selected-dossier" class="selected-dossier"></div>
@@ -233,5 +238,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/static/app.js"></script>
   <script src="/static/guest-relations.js"></script>
+  <script src="/static/story-link-review.js"></script>
 </body>
 </html>
