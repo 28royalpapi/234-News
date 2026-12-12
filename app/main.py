@@ -2543,6 +2543,13 @@ def review_observation(
 
     corroborating_id = None
     if payload.decision == "verify":
+        normalized_value = _normalized_observation_value(row.value_text)
+        if not normalized_value or not re.fullmatch(r"-?\\d+(?:\\.\\d+)?", normalized_value):
+            raise HTTPException(409, "Only an explicitly numeric observation can be verified.")
+        if not row.unit or not row.unit.strip():
+            raise HTTPException(409, "A unit is required before a structured observation can be verified.")
+        if not row.reference_period or not row.reference_period.strip():
+            raise HTTPException(409, "A reference period is required before a structured observation can be verified.")
         required_checks = {
             "source_page_checked": payload.source_page_checked,
             "metric_label_checked": payload.metric_label_checked,
@@ -2577,6 +2584,16 @@ def review_observation(
             ).first()
             if not corroborating or corroborating.id == row.id:
                 raise HTTPException(404, "Corroborating observation not found.")
+            corroborating_value = _normalized_observation_value(corroborating.value_text)
+            if (
+                not corroborating_value
+                or not re.fullmatch(r"-?\\d+(?:\\.\\d+)?", corroborating_value)
+                or not corroborating.unit
+                or not corroborating.unit.strip()
+                or not corroborating.reference_period
+                or not corroborating.reference_period.strip()
+            ):
+                raise HTTPException(409, "The corroborating observation must also include a numeric value, unit and reference period.")
             corroborating_source = db.query(Source).filter(
                 Source.id == corroborating.source_id
             ).first()
