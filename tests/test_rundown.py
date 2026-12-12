@@ -109,6 +109,33 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
         )
         db.add(visual)
         db.flush()
+        candidate_story = Story(
+            headline="Potential match requiring editor review",
+            summary="Candidate-only relationship must not populate broadcast cues.",
+            category=desk.slug, verification_status="unverified",
+            editorial_status="needs_review", requires_editorial_review=True,
+        )
+        db.add(candidate_story)
+        db.flush()
+        db.add(Evidence(
+            story_id=candidate_story.id, article_id=article.id,
+            claim_text="Potential match only",
+            evidence_excerpt=article.text,
+            source_url=article.original_url,
+            evidence_role="candidate_link",
+            independent_source_key="wire-candidate",
+        ))
+        candidate_visual = VisualAsset(
+            story_id=candidate_story.id, media_type="image",
+            source_url="https://upload.wikimedia.org/candidate.jpg",
+            source_page_url="https://commons.wikimedia.org/wiki/File:Candidate.jpg",
+            creator="Candidate Creator", description="Candidate-only visual",
+            relevance="Potentially related", licence_status="unknown",
+            attribution_requirements="Not reviewed",
+            reuse_approved=False, illustrative_only=True,
+        )
+        db.add(candidate_visual)
+        db.flush()
         finding = ResearchFinding(
             assignment_id=assignment.id, article_id=article.id,
             desk_slug=desk.slug, relevance_score=50,
@@ -134,6 +161,23 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
         assert rows[0].target_narration_words == 284
         assert rows[0].speaking_rate_wpm == 135
         assert rows[0].transition_instructions.startswith("Open on presenter")
+        assert all(cue.get("asset_id") != candidate_visual.id for cue in rows[0].visual_cues)
+
+        # A later research checkpoint may refresh the rundown but must never
+        # replace narration already entered by an editor.
+        rows[0].narration = "Editor-approved wording remains intact after research refresh."
+        rows[0].editorial_status = "script_needs_editorial_review"
+        db.commit()
+        refreshed = generate_draft_rundown(db, occurrence)
+        refreshed_rows = db.query(RundownSegment).filter(
+            RundownSegment.rundown_id == refreshed.id
+        ).order_by(RundownSegment.position).all()
+        assert refreshed_rows[0].narration == (
+            "Editor-approved wording remains intact after research refresh."
+        )
+        assert refreshed_rows[0].editorial_status == "script_needs_editorial_review"
+        assert sum(row.duration_minutes for row in refreshed_rows) == 30
+        assert refreshed.shortage_minutes == 30
     finally:
         db.close()
         engine.dispose()
