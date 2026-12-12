@@ -1237,30 +1237,62 @@ def review_candidate_evidence(
         raise HTTPException(404, "Evidence record not found")
     if evidence.evidence_role != "candidate_link":
         raise HTTPException(409, "This evidence record is not awaiting candidate-link review")
-    if payload.decision not in {"accept", "reject"}:
-        raise HTTPException(422, "Decision must be accept or reject")
-    if len(payload.editor_name.strip()) < 2 or len(payload.reason.strip()) < 8:
-        raise HTTPException(422, "Provide an editor name and a meaningful review reason")
 
     separate_dossier_story_id = None
+    independent_groups = set()
+    primary_evidence_present = False
     if payload.decision == "accept":
-        allowed_roles = {"supporting", "primary", "context", "contradictory"}
-        if payload.evidence_role not in allowed_roles:
-            raise HTTPException(422, "Unsupported accepted evidence role")
         if payload.evidence_role == "primary":
-            article = db.query(Article).filter(Article.id == evidence.article_id).first()
+            article = db.query(Article).filter(Article.id == evidence.article_id).first() if evidence.article_id else None
             source = db.query(Source).filter(Source.id == article.source_id).first() if article else None
             if source is None or not (
                 source.authority_level in {"primary", "regulator"}
                 or source.source_type in {"primary_institution", "regulator"}
             ):
                 raise HTTPException(422, "Primary evidence requires a registered primary institution or regulator")
+        article = db.query(Article).filter(Article.id == evidence.article_id).first() if evidence.article_id else None
+        existing_support = db.query(Evidence).filter(
+            Evidence.story_id == evidence.story_id,
+            Evidence.evidence_role.in_(["supporting","primary"]),
+        ).all()
+        existing_ids = [row.article_id for row in existing_support if row.article_id]
+        existing_articles = db.query(Article).filter(Article.id.in_(existing_ids)).all() if existing_ids else []
+        existing_groups = independent_article_groups(
+            existing_support, {row.id: row for row in existing_articles}
+        )
+        new_group = (article.syndication_group or article.content_hash or ("article:" + article.id)) if article else ""
+        if payload.evidence_role in {"supporting","primary"}:
+            if article and any(row.source_id == article.source_id for row in existing_articles):
+                raise HTTPException(409, "A second report from the same registered publisher cannot count as independent corroboration.")
+            if new_group and new_group in existing_groups:
+                raise HTTPException(409, "This article belongs to an already represented syndication group and cannot count as independent corroboration.")
         evidence.evidence_role = payload.evidence_role
-        evidence.claim_text = "EDITOR ACCEPTED CANDIDATE LINK: " + evidence.claim_text
-        if evidence.evidence_role in {"supporting", "primary"}:
-            story = db.query(Story).filter(Story.id == evidence.story_id).first()
-            if story and story.verification_status == "unverified":
+        evidence.claim_text = "EDITOR ACCEPTED CANDIDATE LINK as " + payload.evidence_role + ": " + evidence.claim_text
+        db.flush()
+        all_evidence = db.query(Evidence).filter(Evidence.story_id == evidence.story_id).all()
+        all_ids = [row.article_id for row in all_evidence if row.article_id]
+        all_articles = db.query(Article).filter(Article.id.in_(all_ids)).all() if all_ids else []
+        articles_by_id = {row.id: row for row in all_articles}
+        sources_by_id = {
+            row.id: row for row in db.query(Source)
+            .filter(Source.id.in_([article_row.source_id for article_row in all_articles])).all()
+        } if all_articles else {}
+        independent_groups = independent_article_groups(all_evidence, articles_by_id)
+        primary_evidence_present = has_primary_source_evidence(
+            all_evidence, articles_by_id, sources_by_id
+        )
+        story = db.query(Story).filter(Story.id == evidence.story_id).first()
+        if payload.evidence_role == "contradictory":
+            story.verification_status = "disputed"
+        elif payload.evidence_role in {"supporting","primary"}:
+            if primary_evidence_present:
+                story.verification_status = "confirmed_by_primary_evidence"
+            elif len(independent_groups) >= 2:
+                story.verification_status = "corroborated"
+            else:
                 story.verification_status = "developing"
+        story.editorial_status = "needs_review"
+        story.requires_editorial_review = True
     else:
         evidence.evidence_role = "rejected_candidate"
         evidence.claim_text = "EDITOR REJECTED CANDIDATE LINK: " + evidence.claim_text
@@ -1295,7 +1327,7 @@ def review_candidate_evidence(
                     evidence_excerpt=(article.text or "")[:4000],
                     source_url=article.original_url,
                     evidence_role="supporting",
-                    independent_source_key=article.syndication_group or article.content_hash,
+                    independent_source_key=article.syndication_group or article.content_hash or ("article:" + article.id),
                 ))
                 separate_dossier_story_id = new_story.id
 
@@ -1305,8 +1337,6 @@ def review_candidate_evidence(
         editor_name=payload.editor_name.strip(),
         reason="Evidence " + evidence.id + ": " + payload.reason.strip(),
     )
-    # Keep the operator's dedicated story-link review queue aligned with
-    # dossier-level candidate decisions in both PostgreSQL and SQLite.
     queued_candidate = db.query(StoryLinkCandidate).filter(
         StoryLinkCandidate.candidate_story_id == evidence.story_id,
         StoryLinkCandidate.candidate_article_id == evidence.article_id,
@@ -1326,6 +1356,8 @@ def review_candidate_evidence(
         "evidence_role": evidence.evidence_role,
         "story_verification_status": db.query(Story.verification_status)
             .filter(Story.id == evidence.story_id).scalar(),
+        "independent_source_groups": len(independent_groups),
+        "primary_evidence_present": primary_evidence_present,
         "separate_dossier_story_id": separate_dossier_story_id,
     }
 
