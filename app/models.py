@@ -353,6 +353,11 @@ class VisualAssetRightsReview(Base):
     license_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
     attribution_requirements: Mapped[str] = mapped_column(Text, default="")
     illustrative_only: Mapped[bool] = mapped_column(Boolean, default=True)
+    source_page_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    licence_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    attribution_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    event_relevance_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    event_date_checked_or_unavailable: Mapped[bool] = mapped_column(Boolean, default=False)
     review_note: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
