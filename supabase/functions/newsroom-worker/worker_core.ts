@@ -461,7 +461,9 @@ export function extractObservationCandidates(
   for (const sentence of sentences) {
     const matched: ObservationCandidate[] = [];
     for (const spec of specs) {
-      if (!spec.categories.includes(categoryKey)) continue;
+      // General desk articles can contain explicit economic/energy indicators too.
+      // Extraction still requires the full labelled metric and unit pattern below.
+      if (!spec.categories.includes(categoryKey) && categoryKey !== "general") continue;
       const match = sentence.match(spec.pattern);
       if (!match?.[1]) continue;
       if (spec.metric === "inflation_rate" &&
@@ -497,6 +499,10 @@ const STORY_TITLE_STOPWORDS = new Set([
  * dossier evidence, never a verification decision. It deliberately favours
  * precision over recall to avoid merging unrelated reports.
  */
+export function minimumStoryCandidateScore(category: string): number {
+  return String(category || "").toLowerCase() === "general" ? 0.64 : 0.72;
+}
+
 export function scoreRelatedStoryTitles(first: string, second: string): number {
   const tokens = (value: string) => new Set(
     String(value || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(token =>
