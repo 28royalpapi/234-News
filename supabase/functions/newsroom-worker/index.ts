@@ -1623,7 +1623,7 @@ Deno.serve(async (request: Request) => {
     briefs_written:0,visual_assets_saved:0,occurrences_created:0,
     tasks_scheduled:0,assignments_created:0,
     backfill_articles_checked:0,backfill_story_links_processed:0,
-    backfill_observations_processed:0,backfill_failures:0,
+    backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
   });
 
   let scheduleStats = {occurrences_created:0,tasks_scheduled:0,assignments_created:0};
@@ -1650,6 +1650,7 @@ Deno.serve(async (request: Request) => {
     totals.backfill_articles_checked = backfill.articles_checked;
     totals.backfill_story_links_processed = backfill.story_links_processed;
     totals.backfill_observations_processed = backfill.observations_processed;
+    totals.backfill_skipped_inconsistent = backfill.skipped_inconsistent;
     totals.backfill_failures = backfill.failures;
   } catch (error) {
     totals.backfill_failures = 1;
