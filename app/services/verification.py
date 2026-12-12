@@ -5,6 +5,10 @@ def independent_article_groups(evidence_rows, articles_by_id: dict) -> set[str]:
     """Return distinct syndication/content groups represented by full article evidence."""
     groups: set[str] = set()
     for evidence in evidence_rows:
+        # Candidate links, context and contradictions must not count as independent
+        # corroboration until an editor explicitly accepts them as supporting evidence.
+        if getattr(evidence, "evidence_role", "supporting") not in {"supporting", "primary"}:
+            continue
         if not evidence.article_id:
             continue
         article = articles_by_id.get(evidence.article_id)
