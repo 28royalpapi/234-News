@@ -1,32 +1,53 @@
-# 234 News Guest Relations
+# 234 News Guest Relations and Interview Management
 
-Guest Relations is an integrated department of the existing newsroom. It uses the same programme catalogue, programme occurrences and editorial controls.
+Guest Relations is an integrated department of 234 News, not a separate application. It shares the newsroom's programme catalogue and occurrence records. Guest identities, professional sources, credentials, contact routes, invitations, response history, interviews, meeting events and fallback records are stored in the dedicated 234 News database.
 
-## Foundation now in the repository
+## Implemented foundation in this branch
 
-- Source-backed guest records, source/credential provenance, public contact routes and relationship history.
-- Guest candidates can be searched through a self-hosted SearXNG instance, then checked and saved by an editor. The ranking is a keyword relevance hint, not a credential verification.
-- Guest profiles store source evidence and keep qualifications unverified until editorial review.
-- Invitation drafts are personalised and disclose AI assistance, programme, topic, date, duration and recording notice.
-- Invitations require individual editor approval. The SMTP adapter uses STARTTLS and does not call SMTP acceptance "delivered".
-- A TLS-only IMAP adapter reads unread replies that reference a stored invitation Message-ID. Unmatched messages are left unread. Responses are classified and logged, but every response remains subject to review.
-- An expression of interest is not a booking. Booking requires an explicit acceptance and a separately recorded exact time.
-- Interview records, availability windows, briefings, questions, attendance states, consent records, transcript/claim archive tables and programme fallback records are persisted.
-- A guest may be marked absent only after a confirmed start time and the configured grace period; the fallback must already exist.
+### Guest discovery and professional research
+- A public-source discovery adapter uses self-hosted SearXNG when `SEARXNG_BASE_URL` is configured.
+- Candidate pages are fetched over public HTTPS, checked against robots.txt, and extracted with Trafilatura. Local/private network destinations, social profile sites and non-public pages are rejected.
+- Relevance scores are search hints, not proof of expertise. Candidates are saved with source URLs, excerpts and explicit unverified status.
+- Candidate contact emails must be public professional addresses. Personal mailbox providers are rejected, the email must be visible on a cited page, and the contact's source URL must be part of the stored guest record. Do not guess or infer an address.
+- A local-LLM guest profile endpoint constructs a source-bound research prompt and rejects biography/credential claims that cite unknown sources. Profiles remain `editor_review_required`; the LLM never upgrades qualifications to verified.
+- This is not a fully automated autonomous discovery/research service until SearXNG and the local model are configured on a persistent host.
+
+### Invitations and mailbox
+- Invitation copy is prepared using the guest, programme, topic, selection rationale, WAT time, duration, format and recording notice. It identifies 234 News and discloses AI assistance.
+- Each email requires a separate editor approval. No bulk campaign mode is enabled.
+- SMTP uses STARTTLS and records only SMTP acceptance as `sent`; it does not claim actual delivery.
+- Same guest/contact invitations are rate-limited to one in 30 days. The do-not-contact register is checked before drafting/sending; unsubscribe replies add suppression.
+- TLS IMAP reads unread messages and matches an invitation's message ID/reference chain. Unmatched messages remain unread for human triage.
+- Reply classification is deterministic. It is a triage hint and not a final booking decision. Human review is recorded separately. The mailbox poll is a manual operator action, not a persistent background IMAP daemon.
+
+### Scheduling and fallback
+- Interview proposals link the specific guest, invitation, programme, proposed time and a prepared fallback segment.
+- The system checks for overlapping appointments. A general "interested" reply does not confirm a booking.
+- The editor reviews a reply, records exact guest availability against that proposal, then explicitly confirms one of those exact times.
+- An absent status can only activate an existing fallback after the confirmed time and configured grace period. An unconfirmed proposal is not labelled as a no-show.
+- A meeting can be created only after an exact booking and editorial approval.
+
+### LiveKit meeting adapter and browser entry points
+- A provider abstraction is present, with a self-hosted LiveKit Python SDK adapter. Jitsi is not wired and is not represented as working.
+- When LiveKit is configured, the API can create a private room, generate high-entropy one-time guest links (only token hashes are stored), hold participants until producer admission, issue short-lived room-scoped guest and producer tokens, record participant join/leave webhooks and revoke access when the room is ended.
+- Browser pages are included for guests and producers. They provide video/audio join and microphone/camera/leave controls.
+- Recording is deliberately OFF. No egress/recording, speech transcription or transcript archive pipeline has been deployed.
+- The LiveKit web client is pinned in the guest/producer page. For public deployment, serve static assets from the same trusted HTTPS domain and ensure the LiveKit media endpoint uses WSS. Keep API keys and secrets server-side.
+- Code and schema are not proof of a live conference service: no 234 News LiveKit server is configured, no public domain/ports/TURN are set up and no two-person end-to-end meeting test has passed.
 
 ## Enable public-source guest discovery
 
-Install and secure a self-hosted SearXNG instance. Set the private server-side environment variable:
+Install and secure a self-hosted SearXNG instance. Set this private server-side variable:
 
 ```dotenv
 SEARXNG_BASE_URL=http://searxng:8080
 ```
 
-The discovery adapter requests public HTTPS pages only, checks robots.txt and uses Trafilatura. It does not bypass authentication or paywalls. Results are research leads, not verified biographies. An editor must inspect the source before saving a candidate or asserting a qualification. Email candidates are restricted to publicly visible professional-style addresses from the page's own institutional domain; personal mailbox domains are rejected.
+The endpoint refuses to run if it is not configured. Search results are research leads, not verified biographies. An editor must inspect source material before relying on any credential or sending an invitation.
 
-## Enable one-to-one guest email
+## Enable guest email
 
-Configure server-side SMTP and IMAP credentials in the host's secret store or private `.env`. Never place them in the browser, repository or a client-visible variable.
+Configure server-side values in the host's secret manager or private `.env`; never add them to browser JavaScript or Git:
 
 ```dotenv
 GUEST_SMTP_HOST=
@@ -42,32 +63,53 @@ GUEST_IMAP_PASSWORD=
 GUEST_IMAP_MAILBOX=INBOX
 ```
 
-SMTP sends only after the individual invitation's `approve-send` action. The server enforces public-professional contact checks, a 30-day same-contact frequency limit and the do-not-contact register. SMTP acceptance is recorded as `sent`; actual delivery requires a delivery-status notification or mailbox evidence. Replies are currently polled through the operator endpoint `POST /api/guest-relations/mailbox/poll`; it is not an always-running IMAP daemon until a persistent host and scheduled worker are configured.
+The service needs a real domain, mail server or relay, correctly configured MX/SPF/DKIM/DMARC, TLS, IP reputation, monitoring, backups and maintenance. Mailcow is an option to evaluate, not a free or deployed mail service. The SMTP adapter can also be replaced without redesigning guest records.
 
-Do not enable a campaign-wide unrestricted send mode. Mailcow remains an optional infrastructure evaluation, not a deployed component. A real self-hosted mail service needs a domain, correct MX/SPF/DKIM/DMARC, TLS, IP reputation, server storage and maintenance. Open-source software does not make reliable email delivery infrastructure free or automatic.
+## Enable self-hosted LiveKit
 
-## Current meeting and recording boundary
+Configure these secrets only on the FastAPI host:
 
-The database foundation stores meeting rooms, participants, events, consent records, recordings and transcripts. The current PR does **not** deploy LiveKit or Jitsi, issue guest room tokens, provide the complete embedded meeting UI, or pass a real two-person meeting test. No recording or transcription service is enabled. Recording must remain disabled until the relevant consent records are granted and the recording infrastructure is implemented and tested.
+```dotenv
+MEETING_PROVIDER=livekit
+LIVEKIT_API_URL=https://<your-livekit-domain>
+LIVEKIT_PUBLIC_URL=wss://<your-livekit-domain>
+LIVEKIT_API_KEY=
+LIVEKIT_API_SECRET=
+APP_PUBLIC_URL=https://<your-234-news-domain>
+```
 
-The attendance and fallback API provides the control path, but live automatic presence detection requires a deployed meeting provider and verified participant webhooks. Without those, the system cannot reliably distinguish a late guest from a disconnected guest and must not autonomously mark someone absent.
+Production requires HTTPS for the server API endpoint and WSS for browser media. Self-hosted deployment also needs DNS, TLS termination, open firewall ports, UDP media connectivity and TURN planning for networks that block direct media. Use the official LiveKit self-hosting guide before exposing rooms publicly. Keep webhook signature verification enabled. Test from at least two separate networks before inviting real guests.
 
-## Local and hosted database requirements
+## Database and security
 
-The Guest Relations API uses the 234 News PostgreSQL schema. Apply the Guest Relations migrations to the database used by the FastAPI process. Guest tables have RLS enabled and no browser-role policies; direct `anon` and `authenticated` access is revoked. The operator API uses a trusted server-side database connection and must be protected by `NEWSROOM_API_KEY` in production.
+The guest schema and access tables are applied to the dedicated 234 News Supabase project. Guest and contact tables have RLS enabled; direct `anon` and `authenticated` table access is revoked. The trusted FastAPI backend uses a server-side database connection. In production, set `NEWSROOM_API_KEY`, HTTPS and a secure host. Keep database credentials, SMTP passwords and LiveKit secrets out of frontend code and Git.
 
-The migration is applied to the dedicated 234 News Supabase project. The FastAPI application and the operator dashboard are still not publicly hosted. The Supabase Edge worker does not run the Python SearXNG/Trafilatura crawler, SMTP/IMAP process, LiveKit server or local LLM.
+Local SQLite development does not automatically create the PostgreSQL Guest Relations tables. Use the Guest Relations Supabase migrations against the PostgreSQL database configured in `DATABASE_URL`. The migrations in `supabase/migrations` must remain in sync with the live database schema.
 
-## AI interview and virtual presenter
+## Current deployment boundary
 
-The reply rules in this foundation are deterministic classifications, not generative AI. A real AI Guest Researcher needs the private inference service configured; the future AI interviewer needs streaming audio, speech recognition, conversation state, a local model, speech synthesis and tested turn-taking. Broadcast and interview animation modes, a synthetic presenter identity and Nigerian-language speech must be evaluated with real speech samples. No native-language fluency is assumed until measured.
+The Guest Relations schema is live in Supabase and this branch contains the integrated API/dashboard and adapter code. However:
+- This feature branch/PR has not been merged to `main`.
+- The FastAPI API/dashboard is not publicly deployed.
+- SearXNG, SMTP, IMAP, Ollama and LiveKit are not configured on an always-on 234 News host.
+- No guest contact records or invitations have been created or sent.
+- No real human-to-human meeting has been tested.
+- No recording or transcription has been enabled.
 
-## API surface
+The Supabase Edge worker can continue its scheduled research while the user is offline, but it does not run the Python Guest Relations adapters, browser crawler, local LLM, SMTP/IMAP listener or LiveKit server. These require a persistent service host.
 
-The operator API is under `/api/guest-relations`:
-- `GET /summary`, `GET /discover`, `GET /guests`, `GET /guests/{id}`
-- `POST /guests`, `POST /invitations`, `GET /invitations`
-- `POST /invitations/{id}/approve-send`, `POST /mailbox/poll`, `POST /responses/ingest`
-- `POST /interviews`, `GET /interviews`, `POST /interviews/{id}/confirm`, `POST /interviews/{id}/attendance`
+## AI interviewer and presenter boundaries
 
-Every contact, response, booking and editorial state change should be auditable. Guest contact details remain server-only.
+Guest profile generation is source-cited local-LLM assistance and remains subject to editorial review. The interview reply classifier is deterministic, not an AI interviewer. A genuine interviewer needs real-time streaming audio, speech recognition, conversation memory, model reasoning, turn-taking, TTS, latency measurements and human testing against unexpected answers. The broadcast-presenter and interview-presenter animation modes, synthetic faces, voice identity and Nigerian English/Pidgin/Yoruba/Igbo/Hausa speech are separate later work. No language fluency or naturalness should be claimed without testing representative speakers.
+
+## Operator API
+
+Under `/api/guest-relations`:
+- `GET /summary`, `GET /discover`, `GET /guests`, `GET /guests/{id}`, `POST /guests`, `POST /guests/{id}/research`
+- `GET /invitations`, `POST /invitations`, `POST /invitations/{id}/approve-send`
+- `POST /mailbox/poll`, `POST /responses/ingest`, `GET /responses`, `POST /responses/{id}/review`, `POST /responses/{id}/time-options`
+- `GET /interviews`, `POST /interviews`, `POST /interviews/{id}/confirm`, `POST /interviews/{id}/attendance`, `POST /interviews/{id}/editorial-approval`
+- `POST /interviews/{id}/meeting-room`, `GET /meeting-rooms`, `GET /meeting-rooms/{id}/guests`, `POST /meeting-rooms/{id}/admit/{guest_id}`, `POST /meeting-rooms/{id}/producer-link`, `POST /meeting-rooms/{id}/end`
+- `POST /public/meeting-access/{code}/token`, `GET /guest/interview/{code}`, `GET /producer/interview/{room_id}`, `POST /webhooks/livekit`
+
+The implementation retains audit history for relationships, response reviews, booking and meeting events. The public guest join link contains a random access code; only its hash is stored. A producer's temporary room token is a bearer credential and must only be shared with the assigned producer.
