@@ -35,16 +35,34 @@ function renderInvitationList(rows) {
 }
 
 function renderGuestResponseList(rows) {
-  $("guest-responses").innerHTML = rows.length ? rows.map(row =>
-    '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name)+' · '+esc(row.programme || "Programme")+'</strong>'+
-    '<div class="article-meta">'+esc(row.intent.replaceAll("_"," "))+' · '+esc(row.received_at || "")+
-    ' · '+(row.requires_human_review ? "editor review required" : "reviewed")+'</div>'+
-    '<p>'+esc(row.subject || "Guest response")+'</p>'+
-    '<p class="muted small">'+esc(row.body_excerpt || "")+'</p>'+
-    '<small>Topic: '+esc(row.topic)+' · invitation: '+esc(row.invitation_status)+
-    (row.proposed_times && row.proposed_times.length ? ' · proposed: '+esc(row.proposed_times.join(", ")) : '')+
-    '</small></div></article>'
-  ).join("") : '<div class="empty-state">No guest responses have been received.</div>';
+  $("guest-responses").innerHTML = rows.length ? rows.map(row => {
+    const reviewControls = row.requires_human_review
+      ? '<div class="button-row">'+
+        '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="acceptance">Review as acceptance</button>'+
+        '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="decline">Review as declined</button>'+
+        '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="reschedule">Review as reschedule</button>'+
+        '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="request_information">Review as information request</button></div>'
+      : '<small>Reviewed by '+esc(row.reviewed_by || "editor")+' · '+esc(row.reviewed_at || "")+'</small>';
+    const availabilityControl = !row.requires_human_review && row.intent === "acceptance" && row.interview_id
+      ? '<div class="guest-availability-controls"><label>Guest-proposed available time (WAT)<input type="datetime-local" class="guest-available-time" data-id="'+esc(row.id)+'"></label>'+
+        '<button class="button button-secondary record-guest-time" data-id="'+esc(row.id)+'" data-interview="'+esc(row.interview_id)+'">Record exact availability</button>'+
+        (row.proposed_times && row.proposed_times.length
+          ? '<label>Confirm one exact time<select class="guest-accepted-time" data-id="'+esc(row.id)+'">'+row.proposed_times.map(value=>'<option value="'+esc(value)+'">'+esc(new Date(value).toLocaleString("en-NG",{timeZone:"Africa/Lagos"}))+'</option>').join("")+'</select></label>'+
+            '<button class="button button-primary confirm-guest-booking" data-id="'+esc(row.id)+'" data-interview="'+esc(row.interview_id)+'">Confirm agreed booking</button>'
+          : '')+'</div>'
+      : row.intent === "acceptance" && !row.interview_id
+        ? '<small>Create an interview proposal linked to this invitation before recording availability.</small>'
+        : '';
+    return '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name)+' · '+esc(row.programme || "Programme")+'</strong>'+
+      '<div class="article-meta">'+esc(row.intent.replaceAll("_"," "))+' · '+esc(row.received_at || "")+
+      ' · '+(row.requires_human_review ? "editor review required" : "reviewed")+'</div>'+
+      '<p>'+esc(row.subject || "Guest response")+'</p>'+
+      '<p class="muted small">'+esc(row.body_excerpt || "")+'</p>'+
+      '<small>Topic: '+esc(row.topic)+' · invitation: '+esc(row.invitation_status)+'</small>'+
+      reviewControls+availabilityControl+
+      (row.review_note ? '<p class="muted small">Review note: '+esc(row.review_note)+'</p>' : '')+
+      '</div></article>';
+  }).join("") : '<div class="empty-state">No guest responses have been received.</div>';
 }
 async function renderMeetingRooms(rows) {
   if (!rows.length) {
@@ -141,10 +159,15 @@ async function refreshGuestRelations() {
   renderGuestResponseList(responses);
   renderInterviewList(interviews);
   await renderMeetingRooms(meetings);
-  const guestSelect = $("invite-guest");
-  guestSelect.innerHTML = '<option value="">Choose a guest</option>'+guests.map(g=>'<option value="'+esc(g.id)+'">'+esc(g.full_name)+'</option>').join("");
-  $("invite-programme").innerHTML = '<option value="">Choose a programme</option>'+
+  const guestOptions = '<option value="">Choose a guest</option>'+guests.map(g=>'<option value="'+esc(g.id)+'">'+esc(g.full_name)+'</option>').join("");
+  $("invite-guest").innerHTML = guestOptions;
+  $("interview-guest").innerHTML = guestOptions;
+  const programmeOptions = '<option value="">Choose a programme</option>'+
     (await api("/api/programme-catalog")).map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join("");
+  $("invite-programme").innerHTML = programmeOptions;
+  $("interview-programme").innerHTML = programmeOptions;
+  $("interview-invitation").innerHTML = '<option value="">Choose the related invitation</option>'+
+    invitations.map(item=>'<option value="'+esc(item.id)+'" data-guest="'+esc(item.guest_id || "")+'">'+esc(item.full_name+' · '+item.topic+' · '+item.status)+'</option>').join("");
 }
 $("guest-create-form")?.addEventListener("submit", async event => {
   event.preventDefault();
@@ -176,6 +199,15 @@ $("guest-create-form")?.addEventListener("submit", async event => {
     await refreshGuestRelations();
   } catch(error) { showToast("Guest profile was not saved: "+error.message); }
 });
+$("interview-guest")?.addEventListener("change",()=>{
+  const guestId=$("interview-guest").value;
+  const options=[...$("interview-invitation").options];
+  options.forEach(option=>{
+    if(!option.value)return;
+    option.hidden=Boolean(guestId && option.dataset.guest && option.dataset.guest!==guestId);
+  });
+  $("interview-invitation").value="";
+});
 $("invite-guest")?.addEventListener("change", async event=>{
   const id=event.target.value;
   $("invite-contact").innerHTML='<option value="">Loading public contact routes…</option>';
@@ -187,6 +219,31 @@ $("invite-guest")?.addEventListener("change", async event=>{
       rows.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.contact_value)+'</option>').join("");
     if(!rows.length) $("invite-contact").innerHTML='<option value="">No eligible public professional email</option>';
   }catch(error){$("invite-contact").innerHTML='<option value="">Could not load contacts</option>';showToast(error.message);}
+});
+$("interview-proposal-form")?.addEventListener("submit",async event=>{
+  event.preventDefault();
+  const local=$("interview-proposed-start").value;
+  if(!local){showToast("Choose a proposed interview date and time.");return;}
+  const payload={
+    guest_id:$("interview-guest").value,
+    invitation_id:$("interview-invitation").value,
+    programme_id:$("interview-programme").value,
+    topic:$("interview-topic").value.trim(),
+    proposed_start_at:local+":00+01:00",
+    duration_minutes:Number($("interview-duration").value),
+    format:$("interview-format").value,
+    backup_title:$("interview-backup-title").value.trim(),
+    backup_rundown:[],
+    fallback_after_minutes:Number($("interview-fallback-minutes").value)
+  };
+  try{
+    const result=await guestApi("/interviews",{method:"POST",body:JSON.stringify(payload)});
+    showToast("Interview proposal and fallback created. Guest time is not confirmed yet.");
+    event.target.reset();
+    $("interview-duration").value="20";
+    $("interview-fallback-minutes").value="5";
+    await refreshGuestRelations();
+  }catch(error){showToast("Interview proposal failed: "+error.message);}
 });
 $("guest-invitation-form")?.addEventListener("submit", async event=>{
   event.preventDefault();
@@ -232,6 +289,62 @@ $("guest-poll-mailbox")?.addEventListener("click",async()=>{
     await refreshGuestRelations();
   }catch(error){showToast("Mailbox poll unavailable: "+error.message);}
   finally{button.disabled=false;}
+});
+document.addEventListener("click",async event=>{
+  const review=event.target.closest(".review-guest-response");
+  if(review){
+    const editor=window.prompt("Enter the editor's name to review this guest reply:");
+    if(!editor || !editor.trim())return;
+    const note=window.prompt("Optional review note (check the original message):") || "";
+    review.disabled=true;
+    try{
+      await guestApi("/responses/"+encodeURIComponent(review.dataset.id)+"/review",{
+        method:"POST",body:JSON.stringify({intent:review.dataset.intent,reviewed_by:editor.trim(),review_note:note})
+      });
+      showToast("Guest reply reviewed as "+review.dataset.intent.replaceAll("_"," ")+". No booking has been made.");
+      await refreshGuestRelations();
+    }catch(error){showToast("Guest response could not be reviewed: "+error.message);}
+    finally{review.disabled=false;}
+    return;
+  }
+  const record=event.target.closest(".record-guest-time");
+  if(record){
+    const input=document.querySelector('.guest-available-time[data-id="'+CSS.escape(record.dataset.id)+'"]');
+    if(!input || !input.value){showToast("Enter the exact date and time offered by the guest.");return;}
+    const recordedBy=window.prompt("Enter the editor's name recording the guest's exact availability:");
+    if(!recordedBy || !recordedBy.trim())return;
+    record.disabled=true;
+    try{
+      const result=await guestApi("/responses/"+encodeURIComponent(record.dataset.id)+"/time-options",{
+        method:"POST",body:JSON.stringify({
+          interview_id:record.dataset.interview,
+          available_starts:[input.value+":00+01:00"],
+          recorded_by:recordedBy.trim()
+        })
+      });
+      showToast("Exact guest availability recorded. The appointment is still not confirmed.");
+      await refreshGuestRelations();
+    }catch(error){showToast("Availability could not be recorded: "+error.message);}
+    finally{record.disabled=false;}
+    return;
+  }
+  const confirm=event.target.closest(".confirm-guest-booking");
+  if(confirm){
+    const select=document.querySelector('.guest-accepted-time[data-id="'+CSS.escape(confirm.dataset.id)+'"]');
+    if(!select || !select.value){showToast("Choose the exact guest-approved time.");return;}
+    const editor=window.prompt("Enter the editor's name confirming this appointment:");
+    if(!editor || !editor.trim())return;
+    if(!window.confirm("Confirm the interview for "+new Date(select.value).toLocaleString("en-NG",{timeZone:"Africa/Lagos"})+" WAT?"))return;
+    confirm.disabled=true;
+    try{
+      const result=await guestApi("/interviews/"+encodeURIComponent(confirm.dataset.interview)+"/confirm",{
+        method:"POST",body:JSON.stringify({response_id:confirm.dataset.id,accepted_start_at:select.value})
+      });
+      showToast("Appointment explicitly confirmed for "+new Date(result.start_at).toLocaleString("en-NG",{timeZone:"Africa/Lagos"})+" WAT.");
+      await refreshGuestRelations();
+    }catch(error){showToast("Booking could not be confirmed: "+error.message);}
+    finally{confirm.disabled=false;}
+  }
 });
 document.addEventListener("click",async event=>{
   const approve=event.target.closest(".approve-interview");
