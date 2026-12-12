@@ -384,7 +384,7 @@ export function extractObservationCandidates(
     {
       metric: "electricity_tariff_ngn_kwh",
       categories: ["electricity", "finance", "business"],
-      pattern: /\b(?:electricity|power) tariff\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:\.\d+)?)\s*(?:\/\s*kWh|per\s+kilowatt.hour)\b/i,
+      pattern: /\b(?:electricity|power) tariff\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:\.\d+)?)\s*(?:\/\s*kWh|per\s+kWh|per\s+kilowatt.hour)\b/i,
       unit: () => "NGN per kWh",
     },
     {
