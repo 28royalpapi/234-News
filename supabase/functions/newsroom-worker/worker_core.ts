@@ -363,6 +363,60 @@ export function extractObservationCandidates(
       pattern: /\b(?:NGX All[- ]Share Index|All[- ]Share Index|ASI)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(index points|points|pts)\b/i,
       unit: () => "index points",
     },
+    {
+      metric: "public_debt",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bpublic (?:sector )?debt\b[^.!?]{0,120}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(trillion|trn|billion|bn)\b/i,
+      unit: (raw) => raw.toLowerCase().startsWith("tr") ? "NGN trillion" : "NGN billion",
+    },
+    {
+      metric: "foreign_exchange_reserves",
+      categories: ["economy", "finance", "markets"],
+      pattern: /\b(?:gross )?foreign (?:exchange )?reserves\b[^.!?]{0,120}?(?:US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(billion|bn|million|mn)\b/i,
+      unit: (raw) => raw.toLowerCase().startsWith("b") ? "USD billion" : "USD million",
+    },
+    {
+      metric: "unemployment_rate",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bunemployment rate\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
+      unit: () => "%",
+    },
+    {
+      metric: "poverty_rate",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bpoverty rate\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
+      unit: () => "%",
+    },
+    {
+      metric: "naira_per_usd_exchange_rate",
+      categories: ["economy", "finance", "markets"],
+      pattern: /\b(?:exchange rate|naira exchange rate|official exchange rate|official rate)\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:per|\/)\s*(?:US dollar|U\.S\. dollar|dollar|USD)\b/i,
+      unit: () => "NGN per USD",
+    },
+    {
+      metric: "petrol_retail_price",
+      categories: ["energy", "economy", "business"],
+      pattern: /\b(?:petrol|PMS) (?:pump )?price\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:per|\/)\s*(?:litre|liter|l)\b/i,
+      unit: () => "NGN per litre",
+    },
+    {
+      metric: "electricity_tariff",
+      categories: ["electricity", "finance", "business"],
+      pattern: /\b(?:electricity )?tariff\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:per|\/)\s*(?:kWh|kilowatt[- ]hour)\b/i,
+      unit: () => "NGN per kWh",
+    },
+    {
+      metric: "fiscal_deficit",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bfiscal deficit\b[^.!?]{0,120}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(trillion|trn|billion|bn)\b/i,
+      unit: (raw) => raw.toLowerCase().startsWith("tr") ? "NGN trillion" : "NGN billion",
+    },
+    {
+      metric: "federal_government_revenue",
+      categories: ["economy", "finance", "business"],
+      pattern: /\b(?:federal government|FG) revenue\b[^.!?]{0,120}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(trillion|trn|billion|bn)\b/i,
+      unit: (raw) => raw.toLowerCase().startsWith("tr") ? "NGN trillion" : "NGN billion",
+    },
   ];
 
   const sentences = fullText.split(/(?<=[.!?])\s+/).filter(Boolean);
@@ -410,6 +464,18 @@ export function observationFreshnessWindowMinutes(metricName: string): number {
     case "inflation_rate":
     case "monetary_policy_rate":
       return 43200;
+    case "public_debt":
+    case "fiscal_deficit":
+    case "federal_government_revenue":
+      return 129600;
+    case "foreign_exchange_reserves":
+    case "naira_per_usd_exchange_rate":
+    case "petrol_retail_price":
+    case "electricity_tariff":
+      return 1440;
+    case "unemployment_rate":
+    case "poverty_rate":
+      return 129600;
     case "gdp_growth":
       return 129600;
     default:
