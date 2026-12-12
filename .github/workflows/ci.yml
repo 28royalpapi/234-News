@@ -92,6 +92,9 @@ jobs:
           assert "/api/guest-relations/interviews/{interview_id}/attendance" in paths
           assert "/api/guest-relations/meeting-rooms" in paths
           assert "/api/guest-relations/responses" in paths
+          assert "/api/guest-relations/meeting-rooms/{room_id}/guests" in paths
+          assert "/api/guest-relations/responses/{response_id}/time-options" in paths
+          assert "/api/guest-relations/responses/{response_id}/review" in paths
           assert "/api/guest-relations/webhooks/livekit" in paths
           assert "/api/guest-relations/producer/interview/{room_id}" in paths
           assert "/api/guest-relations/guest/interview/{access_code}" in paths
@@ -111,11 +114,15 @@ jobs:
                            "story-dossiers", "briefs", "findings", "visuals", "sources", "guest-relations"):
               assert f'id="{panel_id}"' in dashboard_html
           assert "refreshGuestRelations" in guest_dashboard_js
+          assert "review-guest-response" in guest_dashboard_js
+          assert "record-guest-time" in guest_dashboard_js
+          assert "confirm-guest-booking" in guest_dashboard_js
           assert "meeting-room" in guest_dashboard_js
           assert "waiting_for_host" in guest_meeting_js
           assert "LivekitClient" in producer_meeting_js
           assert "guest-discovery-form" in dashboard_html
           assert "guest-responses" in dashboard_html
+          assert "interview-proposal-form" in dashboard_html
           assert "meeting-room-links" in dashboard_html
           assert Path("app/static/guest-meeting.html").exists()
           assert Path("app/static/meeting-producer.html").exists()
