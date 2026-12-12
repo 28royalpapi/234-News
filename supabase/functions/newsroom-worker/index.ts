@@ -10,6 +10,7 @@ import {
   commonsCandidateRelevanceScore,
   isLikelyArticleCandidate,
   mapCommonsLicence,
+  minimumStoryCandidateScore,
   parseFeedItems,
   routeResearchDesks,
   scoreForDesk,
@@ -259,11 +260,10 @@ function extractPage(html: string, pageUrl: string): {
 
 async function linkArticleToRelatedStory(article: ArticleItem, source: Source): Promise<boolean> {
   if (!source.category) return false;
-  const category = source.category.toLowerCase();
-  // General-news candidates are allowed only at a stricter title threshold.
-  // They remain candidate_link records and cannot count as corroboration until
-  // an editor accepts them after comparing the underlying event and claims.
-  const minimumScore = category === "general" ? 0.64 : 0.72;
+  // General-news candidates use a stricter title threshold. All suggestions
+  // remain candidate_link records and cannot count as corroboration until an
+  // editor accepts them after comparing the underlying event and claims.
+  const minimumScore = minimumStoryCandidateScore(source.category);
 
   const {data:articleEvidence,error:articleEvidenceError} = await supabase.from("evidence")
     .select("id,story_id,evidence_role").eq("article_id",article.id);
