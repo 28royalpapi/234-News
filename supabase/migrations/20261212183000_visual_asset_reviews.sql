@@ -9,6 +9,9 @@ create table if not exists public.visual_asset_reviews (
   attribution_checked boolean not null default false,
   event_relevance_checked boolean not null default false,
   event_date_checked_or_unavailable boolean not null default false,
+  event_date_confirmed boolean not null default false,
+  event_location_confirmed boolean not null default false,
+  depicts_reported_event boolean not null default false,
   notes text not null default '',
   created_at timestamptz not null default now()
 );
