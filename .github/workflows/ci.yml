@@ -24,6 +24,7 @@ jobs:
           deno check supabase/functions/newsroom-worker/worker_core.ts
           deno test supabase/functions/newsroom-worker/worker_core_test.ts
           deno check supabase/functions/newsroom-worker/index.ts
+          deno check supabase/functions/newsroom-console/index.ts
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
