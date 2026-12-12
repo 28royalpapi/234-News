@@ -397,9 +397,9 @@ export function extractObservationCandidates(
       unit: (raw) => raw.toLowerCase().startsWith("tr") ? "NGN trillion" : "NGN billion",
     },
     {
-      metric: "foreign_exchange_reserves",
+      metric: "external_reserves_usd",
       categories: ["economy", "finance", "markets"],
-      pattern: /\b(?:gross )?foreign (?:exchange )?reserves\b[^.!?]{0,120}?(?:US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(billion|bn|million|mn)\b/i,
+      pattern: /\b(?:gross )?(?:external|foreign exchange) reserves\b[^.!?]{0,100}?\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(billion|bn|million|mn)\b/i,
       unit: (raw) => raw.toLowerCase().startsWith("b") ? "USD billion" : "USD million",
     },
     {
@@ -415,22 +415,29 @@ export function extractObservationCandidates(
       unit: () => "%",
     },
     {
-      metric: "naira_per_usd_exchange_rate",
+      metric: "exchange_rate_ngn_usd",
       categories: ["economy", "finance", "markets"],
-      pattern: /\b(?:exchange rate|naira exchange rate|official exchange rate|official rate)\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:per|\/)\s*(?:US dollar|U\.S\. dollar|dollar|USD)\b/i,
+      pattern: /\b(?:exchange rate|naira (?:traded|stood|weakened|strengthened|exchanged))\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,4}(?:,\d{3})*(?:\.\d+)?)\s*(?:per|\/)\s*(?:US ?\$?|USD|dollar)\b/i,
       unit: () => "NGN per USD",
     },
     {
-      metric: "petrol_retail_price",
+      metric: "petrol_pump_price",
       categories: ["energy", "economy", "business"],
-      pattern: /\b(?:petrol|PMS) (?:pump )?price\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*((?:per|\/)\s*(?:litre|liter|l))\b/i,
+      pattern: /\b(?:petrol|PMS)\s+(?:pump\s+)?price\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{2,4}(?:,\d{3})*(?:\.\d+)?)(?:\s*(?:per\s+litre|\/\s*litre))?/i,
       unit: () => "NGN per litre",
     },
     {
-      metric: "electricity_tariff",
+      metric: "electricity_tariff_ngn_kwh",
       categories: ["electricity", "finance", "business"],
-      pattern: /\b(?:electricity )?tariff\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*((?:per|\/)\s*(?:kWh|kilowatt[- ]hour))\b/i,
+      pattern: /\b(?:electricity|power) tariff\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:\.\d+)?)\s*(?:\/\s*kWh|per\s+kWh|per\s+kilowatt.hour)\b/i,
       unit: () => "NGN per kWh",
+    },
+    {
+      metric: "natural_gas_production",
+      categories: ["energy"],
+      pattern: /\b(?:natural gas production|gas production|gas output)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(billion cubic feet per day|bscf\/?d|million standard cubic feet per day|mmscf\/?d)\b/i,
+      unit: (raw) => /^(?:bscf|billion)/i.test(raw.trim())
+        ? "billion cubic feet per day" : "million standard cubic feet per day",
     },
     {
       metric: "fiscal_deficit",
@@ -456,13 +463,13 @@ export function extractObservationCandidates(
     for (const spec of specs) {
       if (!spec.categories.includes(categoryKey)) continue;
       const match = sentence.match(spec.pattern);
-      if (!match?.[1] || !match?.[2]) continue;
+      if (!match?.[1]) continue;
       if (spec.metric === "inflation_rate" &&
           /\b(?:headline|food|core)\s+inflation\b/i.test(sentence)) continue;
       matched.push({
         metric_name: spec.metric,
         value_text: match[1],
-        unit: spec.unit(match[2]),
+        unit: spec.unit(match[2] || ""),
         reference_period: sentence.match(periodPattern)?.[0] || null,
       });
     }
@@ -520,26 +527,24 @@ export function observationFreshnessWindowMinutes(metricName: string): number {
     case "core_inflation":
     case "inflation_rate":
     case "monetary_policy_rate":
+    case "external_reserves_usd":
       return 43200;
     case "public_debt":
     case "fiscal_deficit":
     case "federal_government_revenue":
-      return 129600;
-    case "foreign_exchange_reserves":
-    case "naira_per_usd_exchange_rate":
-    case "petrol_retail_price":
-    case "electricity_tariff":
-      return 1440;
-    case "unemployment_rate":
     case "poverty_rate":
-      return 129600;
+    case "unemployment_rate":
     case "gdp_growth":
       return 129600;
+    case "exchange_rate_ngn_usd":
+    case "petrol_pump_price":
+    case "electricity_tariff_ngn_kwh":
+    case "natural_gas_production":
+      return 1440;
     default:
       return 1440;
   }
 }
-
 
 export function observationRecordIdFromHash(hash: string): string {
   const hex = String(hash || "").toLowerCase().replace(/[^0-9a-f]/g, "");
