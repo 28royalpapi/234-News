@@ -349,6 +349,22 @@ def list_invitations(limit: int = 100, db: Session = Depends(get_db)):
     """), {"lim": limit}).mappings().all()
     return [dict(row) for row in rows]
 
+@router.get("/responses", dependencies=[Depends(require_guest_operator)])
+def list_guest_responses(limit: int = 100, db: Session = Depends(get_db)):
+    limit = max(1, min(limit, 250))
+    rows = db.execute(text("""
+        select r.id,r.invitation_id,r.provider_message_id,r.thread_id,r.subject,
+               r.received_at,r.body_excerpt,r.intent,r.proposed_times,r.confidence,
+               r.requires_human_review,r.processed_at,g.id as guest_id,g.full_name,
+               i.topic,i.status as invitation_status,p.name as programme
+        from public.guest_responses r
+        join public.guest_invitations i on i.id=r.invitation_id
+        join public.guests g on g.id=i.guest_id
+        left join public.programmes p on p.id=i.programme_id
+        order by r.received_at desc limit :lim
+    """), {"lim": limit}).mappings().all()
+    return [dict(row) for row in rows]
+
 @router.get("/interviews", dependencies=[Depends(require_guest_operator)])
 def list_interviews(limit: int = 100, db: Session = Depends(get_db)):
     limit = max(1, min(limit, 250))
