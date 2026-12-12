@@ -7,6 +7,7 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+import httpx
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -15,6 +16,9 @@ from app.config import APP_ENV, NEWSROOM_API_KEY
 from app.db import get_db
 from app.services.guest_discovery import discover_professional_candidates, verify_public_professional_email_on_source
 from app.services.guest_mailbox import fetch_unread_guest_replies, mark_guest_reply_seen
+from app.services.guest_research import guest_research_messages, validate_guest_profile_payload
+from app.services.llm_provider import get_structured_provider
+from app.config import OLLAMA_TIMEOUT_SECONDS
 from app.services.guest_relations import (
     build_invitation_body, canonical_contact_hash, classify_guest_reply,
     is_public_https_source, send_smtp_message, validate_public_professional_email,
@@ -152,6 +156,88 @@ async def discover_guests(
         raise HTTPException(503, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(502, f"Guest discovery search failed: {exc}") from exc
+
+@router.post("/guests/{guest_id}/research", dependencies=[Depends(require_guest_operator)])
+async def research_guest_profile(guest_id: str, db: Session = Depends(get_db)):
+    guest = db.execute(text("select * from public.guests where id=:id"), {"id": guest_id}).mappings().first()
+    if not guest:
+        raise HTTPException(404, "Guest not found")
+    sources = db.execute(text("""
+        select id,source_type,source_url,publisher,title,published_at,retrieved_at,
+               excerpt,supports_claim
+        from public.guest_sources where guest_id=:id order by retrieved_at desc limit 30
+    """), {"id": guest_id}).mappings().all()
+    if not sources:
+        raise HTTPException(409, "Add at least one public professional source before researching this guest.")
+    provider = get_structured_provider()
+    if provider is None:
+        return {
+            "status": "awaiting_ai_model",
+            "source_count": len(sources),
+            "detail": "The local AI model is not configured on a persistent newsroom host. No profile was invented or generated.",
+        }
+    try:
+        async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_SECONDS) as client:
+            parsed = await provider.complete_json(
+                client,
+                guest_research_messages(dict(guest), [dict(source) for source in sources]),
+                temperature=0.1,
+            )
+        validated = validate_guest_profile_payload(
+            parsed, {str(source["id"]) for source in sources}
+        )
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(502, f"Guest research could not be validated: {str(exc)[:800]}") from exc
+    import json
+    now = datetime.now(timezone.utc)
+    db.execute(text("""
+        insert into public.guest_research_profiles
+          (guest_id,biography,qualifications,professional_experience,published_work,
+           previous_public_interviews,relevance_explanation,recommended_questions,
+           reporting_gaps,research_status,last_researched_at,updated_at)
+        values (:id,:bio,cast(:qualifications as jsonb),cast(:experience as jsonb),
+           cast(:work as jsonb),cast(:interviews as jsonb),:relevance,
+           cast(:questions as jsonb),cast(:gaps as jsonb),'editor_review_required',:now,:now)
+        on conflict (guest_id) do update set
+          biography=excluded.biography,
+          qualifications=excluded.qualifications,
+          professional_experience=excluded.professional_experience,
+          published_work=excluded.published_work,
+          previous_public_interviews=excluded.previous_public_interviews,
+          relevance_explanation=excluded.relevance_explanation,
+          recommended_questions=excluded.recommended_questions,
+          reporting_gaps=excluded.reporting_gaps,
+          research_status='editor_review_required',
+          last_researched_at=excluded.last_researched_at,
+          updated_at=excluded.updated_at
+    """), {
+        "id": guest_id, "bio": validated["biography"],
+        "qualifications": json.dumps(validated["qualifications"]),
+        "experience": json.dumps(validated["professional_experience"]),
+        "work": json.dumps(validated["published_work"]),
+        "interviews": json.dumps(validated["previous_public_interviews"]),
+        "relevance": validated["relevance_explanation"],
+        "questions": json.dumps(validated["recommended_questions"]),
+        "gaps": json.dumps(validated["reporting_gaps"]), "now": now,
+    })
+    db.execute(text("""
+        update public.guests set relationship_status='awaiting_editorial_approval',updated_at=:now where id=:id
+    """), {"id": guest_id, "now": now})
+    db.execute(text("""
+        insert into public.guest_relationship_events
+          (id,guest_id,event_type,new_status,actor_type,details)
+        values (:event,:guest,'ai_profile_research_completed','awaiting_editorial_approval',
+                'system',cast(:details as jsonb))
+    """), {"event": str(uuid4()), "guest": guest_id,
+           "details": json.dumps({"model": provider.model, "source_ids": [str(x["id"]) for x in sources]})})
+    db.commit()
+    return {
+        "status": "editor_review_required",
+        "model": provider.model,
+        "source_count": len(sources),
+        "profile": validated,
+        "credentials_verified": False,
+    }
 
 @router.get("/guests", dependencies=[Depends(require_guest_operator)])
 def list_guests(limit: int = 100, db: Session = Depends(get_db)):
