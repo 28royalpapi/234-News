@@ -8,7 +8,7 @@ import {
   routeResearchDesks,
   scoreForDesk,
   scoreRelatedStoryTitles,
-  minimumStoryCandidateScore, segmentDurations, stripHtml,
+  minimumStoryCandidateScore, isHeadlineBodyConsistent, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
 Deno.test("RSS and Atom items preserve link, title and publication timestamp", () => {
