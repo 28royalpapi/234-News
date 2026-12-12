@@ -59,8 +59,8 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
     segments = allocate_segments(slot.duration_minutes, theme)
 
     if existing:
-        db.query(RundownSegment).filter(RundownSegment.rundown_id == existing.id).delete()
         rundown = existing
+        rundown.target_duration_minutes = slot.duration_minutes
     else:
         rundown = Rundown(
             occurrence_id=occurrence.id,
@@ -70,6 +70,14 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
         )
         db.add(rundown)
         db.flush()
+
+    # Re-running a research checkpoint must never erase an editor's script.
+    # Segments are reconciled by stable position and human-written narration is
+    # preserved; new research can fill only still-empty draft segments.
+    existing_segments = db.query(RundownSegment).filter(
+        RundownSegment.rundown_id == rundown.id
+    ).all()
+    existing_by_position = {row.position: row for row in existing_segments}
 
     # Select source-linked desk candidates and collapse syndicated copies. Candidates
     # make the rundown actionable but do not constitute verified facts or finished scripts.
@@ -120,7 +128,8 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
 
             linked_story_ids = [
                 row[0] for row in db.query(Evidence.story_id).filter(
-                    Evidence.article_id == article.id
+                    Evidence.article_id == article.id,
+                    Evidence.evidence_role.in_(["supporting", "primary"]),
                 ).all()
             ]
             assets = db.query(VisualAsset).filter(
@@ -180,20 +189,60 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
             transition = "Presenter introduction, source-led report, context and data explanation, then transition to the next segment."
 
         target_words = max(0, round(minutes * SPEAKING_RATE_WPM * narration_share))
-        db.add(RundownSegment(
-            rundown_id=rundown.id,
-            position=position,
-            title=title,
-            duration_minutes=minutes,
-            narration="",
-            target_narration_words=target_words,
-            speaking_rate_wpm=SPEAKING_RATE_WPM,
-            transition_instructions=transition,
-            facts=facts,
-            evidence_refs=refs,
-            visual_cues=visual_cues,
-            editorial_status=editorial_status,
-        ))
+        segment = existing_by_position.get(position)
+        if segment is not None:
+            # Keep edited narration and any already-approved segment completely
+            # intact. It is safer to show a review gap than overwrite editorial work.
+            if (segment.narration or "").strip() or segment.editorial_status in {
+                "approved", "broadcast_ready", "completed"
+            }:
+                continue
+            segment.title = segment.title or title
+            segment.duration_minutes = minutes
+            if not (segment.target_narration_words or 0):
+                segment.target_narration_words = target_words
+            if not (segment.speaking_rate_wpm or 0):
+                segment.speaking_rate_wpm = SPEAKING_RATE_WPM
+            if not (segment.transition_instructions or "").strip():
+                segment.transition_instructions = transition
+            if facts:
+                segment.facts = facts
+                segment.evidence_refs = refs
+            if visual_cues and (
+                not segment.visual_cues
+                or all(cue.get("kind") == "visual_research_gap" for cue in segment.visual_cues)
+            ):
+                segment.visual_cues = visual_cues
+            if not segment.editorial_status:
+                segment.editorial_status = editorial_status
+        else:
+            db.add(RundownSegment(
+                rundown_id=rundown.id,
+                position=position,
+                title=title,
+                duration_minutes=minutes,
+                narration="",
+                target_narration_words=target_words,
+                speaking_rate_wpm=SPEAKING_RATE_WPM,
+                transition_instructions=transition,
+                facts=facts,
+                evidence_refs=refs,
+                visual_cues=visual_cues,
+                editorial_status=editorial_status,
+            ))
+    db.flush()
+    all_segments = db.query(RundownSegment).filter(
+        RundownSegment.rundown_id == rundown.id
+    ).all()
+    segment_total = sum(row.duration_minutes for row in all_segments)
+    if segment_total != slot.duration_minutes:
+        rundown.shortage_minutes = slot.duration_minutes
+        rundown.status = "duration_reconciliation_required"
+    else:
+        # The presence of a timed outline does not satisfy editorial airtime.
+        rundown.shortage_minutes = slot.duration_minutes
+        if rundown.status not in {"approved", "broadcast_ready", "completed"}:
+            rundown.status = "draft_needs_editorial_content"
     db.commit()
     db.refresh(rundown)
     return rundown
