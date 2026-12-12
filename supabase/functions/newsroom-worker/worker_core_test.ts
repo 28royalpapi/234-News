@@ -155,7 +155,7 @@ Deno.test("Commons candidates must share a specific story entity or topic", () =
 });
 
 
-Deno.test("visual cues keep unapproved or illustrative assets on hold", () => {
+Deno.test("unapproved visual assets remain blocked", () => {
   const cue = buildVisualCue({
     id:"asset-1",
     media_type:"video",
@@ -167,7 +167,7 @@ Deno.test("visual cues keep unapproved or illustrative assets on hold", () => {
     illustrative_only:true,
   },1);
   if (cue.production_action !== "hold_pending_editorial_and_rights_review") {
-    throw new Error("Unapproved visual was allowed to broadcast");
+    throw new Error("Unapproved visual was allowed into a production cue");
   }
   if (cue.continue_presenter_audio !== true || cue.return_to_presenter !== true) {
     throw new Error("Production handoff lost presenter audio or return cue");
@@ -177,7 +177,7 @@ Deno.test("visual cues keep unapproved or illustrative assets on hold", () => {
   }
 });
 
-Deno.test("rights-cleared non-illustrative assets may receive a full-screen cue", () => {
+Deno.test("rights-cleared illustrative assets may be used only with an illustration label", () => {
   const cue = buildVisualCue({
     id:"asset-2",
     media_type:"image",
@@ -186,14 +186,37 @@ Deno.test("rights-cleared non-illustrative assets may receive a full-screen cue"
     licence_status:"cc_by",
     attribution_requirements:"Credit publisher; CC BY",
     reuse_approved:true,
-    illustrative_only:false,
+    illustrative_only:true,
   },2);
-  if (cue.production_action !== "switch_to_full_screen" || cue.reuse_approved !== true) {
-    throw new Error("Approved asset did not produce an eligible production cue");
+  if (cue.production_action !== "eligible_for_producer_review_as_labelled_illustration") {
+    throw new Error("Rights-cleared illustration was not clearly labelled for producer review");
+  }
+  if (cue.event_authenticity !== "illustrative_only_not_event_evidence") {
+    throw new Error("Rights clearance was incorrectly treated as event proof");
+  }
+  if (cue.reuse_approved !== true || cue.illustrative_only !== true) {
+    throw new Error("Reuse rights and illustrative status were conflated");
   }
 });
 
-
+Deno.test("event-specific visuals require separate verified-event status before producer review", () => {
+  const cue = buildVisualCue({
+    id:"asset-3",
+    media_type:"image",
+    source_url:"https://example.org/event.jpg",
+    source_page_url:"https://example.org/source",
+    licence_status:"cc_by",
+    attribution_requirements:"Credit creator; CC BY",
+    reuse_approved:true,
+    illustrative_only:false,
+  },3);
+  if (cue.production_action !== "eligible_for_producer_review_as_event_specific_visual") {
+    throw new Error("Event-specific visual was not routed for producer review");
+  }
+  if (cue.event_authenticity !== "separately_reviewed_event_specific_media") {
+    throw new Error("Event-specific status was not labelled separately");
+  }
+});
 Deno.test("Monday 08:00 WAT programme starts its research 24 hours earlier on Sunday", () => {
   const rows = buildResearchTimeline("2026-12-14T07:00:00.000Z",30);
   const advance = rows.find(row=>row.stage==="T_MINUS_24H");
