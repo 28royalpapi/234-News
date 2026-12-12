@@ -289,17 +289,17 @@ function renderSavedVisualAssets(rows) {
       (canReview ?
         '<details class="visual-rights-review"><summary>Review rights and event authenticity</summary>'+
         '<label>Reviewing editor<input class="visual-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
-        '<label><input class="visual-check-source" type="checkbox"> I opened and checked the original source page.</label>'+
-        '<label><input class="visual-check-licence" type="checkbox"> I checked the applicable licence and its reuse conditions.</label>'+
-        '<label><input class="visual-check-attribution" type="checkbox"> I checked creator credit and attribution requirements.</label>'+
-        '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
-        '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
+        '<label><input class="visual-check-source" type="checkbox"'+(row.latest_review?.source_page_checked ? ' checked' : '')+'> I opened and checked the original source page.</label>'+
+        '<label><input class="visual-check-licence" type="checkbox"'+(row.latest_review?.licence_checked ? ' checked' : '')+'> I checked the applicable licence and its reuse conditions.</label>'+
+        '<label><input class="visual-check-attribution" type="checkbox"'+(row.latest_review?.attribution_checked ? ' checked' : '')+'> I checked creator credit and attribution requirements.</label>'+
+        '<label><input class="visual-check-relevance" type="checkbox"'+(row.latest_review?.event_relevance_checked ? ' checked' : '')+'> I checked that the media is relevant to this story and programme.</label>'+
+        '<label><input class="visual-check-date" type="checkbox"'+(row.latest_review?.event_date_checked_or_unavailable ? ' checked' : '')+'> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
         '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
-        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.id)+'" type="button">Approve reuse with attribution</button>'+
+        
         '<fieldset><legend>Optional: confirm this media depicts the reported event</legend>'+
-        '<label><input class="visual-event-date-confirmed" type="checkbox"> The date of the depicted event/media is documented and matches this story.</label>'+
-        '<label><input class="visual-event-location-confirmed" type="checkbox"> The location is documented and matches this story.</label>'+
-        '<label><input class="visual-event-depicts" type="checkbox"> I confirmed this asset actually depicts the reported event, not merely the same topic or location.</label></fieldset>'+
+        '<label><input class="visual-event-date-confirmed" type="checkbox"'+(row.latest_review?.event_date_confirmed ? ' checked' : '')+'> The date of the depicted event/media is documented and matches this story.</label>'+
+        '<label><input class="visual-event-location-confirmed" type="checkbox"'+(row.latest_review?.event_location_confirmed ? ' checked' : '')+'> The location is documented and matches this story.</label>'+
+        '<label><input class="visual-event-depicts" type="checkbox"'+(row.latest_review?.depicts_reported_event ? ' checked' : '')+'> I confirmed this asset actually depicts the reported event, not merely the same topic or location.</label></fieldset>'+
         '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.id)+'" type="button">Approve reuse with attribution</button>'+
         '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(row.id)+'" type="button">Reject reuse</button></details>'
         : '<small class="muted">A human rights review is required before broadcast reuse.</small>')+
