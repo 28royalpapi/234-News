@@ -270,9 +270,26 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     .select("id,story_id,evidence_role").eq("article_id",article.id);
   if (articleEvidenceError) throw articleEvidenceError;
   // Do not repeatedly resuggest an already reviewed link or create duplicate candidates.
-  if ((articleEvidence||[]).some(row =>
-    row.evidence_role === "candidate_link" || row.evidence_role === "rejected_candidate"
-  )) return true;
+  const existingCandidate = (articleEvidence||[]).find(row => row.evidence_role === "candidate_link");
+  if ((articleEvidence||[]).some(row => row.evidence_role === "rejected_candidate")) return true;
+  if (existingCandidate?.story_id) {
+    const {data:existingStory,error:existingStoryError} = await supabase.from("stories")
+      .select("headline").eq("id",existingCandidate.story_id).maybeSingle();
+    if (existingStoryError) throw existingStoryError;
+    if (existingStory?.headline) {
+      const existingScore = scoreRelatedStoryTitles(article.title,existingStory.headline);
+      const {error:queueError} = await supabase.from("story_link_candidates").upsert({
+        id:crypto.randomUUID(),
+        candidate_story_id:existingCandidate.story_id,
+        candidate_article_id:article.id,
+        match_score:Math.round(existingScore*100),
+        match_reason:"Potential related full-text report. Candidate only; compare underlying event, claims, dates and source independence before acceptance.",
+        status:"pending_review",
+      },{onConflict:"candidate_story_id,candidate_article_id",ignoreDuplicates:true});
+      if (queueError) throw queueError;
+    }
+    return true;
+  }
   const ownStoryIds = new Set((articleEvidence||[])
     .filter(row => ["supporting","primary"].includes(row.evidence_role))
     .map(row => row.story_id).filter(Boolean));
@@ -328,6 +345,16 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     independent_source_key:article.syndication_group || article.content_hash,
   });
   if (insertError) throw insertError;
+  const {error:queueError} = await supabase.from("story_link_candidates").upsert({
+    id:crypto.randomUUID(),
+    candidate_story_id:best.story.id,
+    candidate_article_id:article.id,
+    match_score:Math.round(best.score*100),
+    match_reason:"Potential related full-text report (headline similarity " + best.score +
+      "). Candidate only; an editor must compare underlying event, claims, publication dates and source independence before acceptance.",
+    status:"pending_review",
+  },{onConflict:"candidate_story_id,candidate_article_id",ignoreDuplicates:true});
+  if (queueError) throw queueError;
   return true;
 }
 
