@@ -287,6 +287,9 @@ jobs:
                   "media_type": "image",
                   "source_url": "https://upload.wikimedia.org/example.jpg",
                   "source_page_url": "https://commons.wikimedia.org/wiki/File:Example",
+                  "creator": "CI Creator",
+                  "location": "Lagos, Nigeria",
+                  "published_at": "2026-12-10T00:00:00Z",
                   "licence_status": "unknown",
                   "attribution_requirements": "",
               })
@@ -323,6 +326,34 @@ jobs:
               assert cleared.status_code == 200, cleared.text
               assert cleared.json()["reuse_approved"] is True
               assert cleared.json()["illustrative_only"] is True
+              event_blocked = client.patch(
+                  f"/api/visual-assets/{asset_id}",
+                  json={"illustrative_only": False},
+              )
+              assert event_blocked.status_code == 409, event_blocked.text
+              event_review = client.post(
+                  f"/api/visual-assets/{asset_id}/review",
+                  json={
+                      "decision": "approve",
+                      "reviewer_name": "CI Event Editor",
+                      "source_page_checked": True,
+                      "licence_checked": True,
+                      "attribution_checked": True,
+                      "event_relevance_checked": True,
+                      "event_date_checked_or_unavailable": True,
+                      "event_date_confirmed": True,
+                      "event_location_confirmed": True,
+                      "depicts_reported_event": True,
+                      "notes": "CI fixture has explicit event-date, location and depiction confirmations.",
+                  },
+              )
+              assert event_review.status_code == 200, event_review.text
+              event_cleared = client.patch(
+                  f"/api/visual-assets/{asset_id}",
+                  json={"illustrative_only": False},
+              )
+              assert event_cleared.status_code == 200, event_cleared.text
+              assert event_cleared.json()["illustrative_only"] is False
               assert client.get("/api/briefs").status_code == 200
               source_health = client.get("/api/source-health")
               assert source_health.status_code == 200
