@@ -204,6 +204,47 @@ export function segmentDurations(totalMinutes: number): number[] {
   return allocated.filter(value => value > 0);
 }
 
+export function validateGeneratedSegmentNarration(
+  payload: unknown,
+  allowedSourceIds: string[],
+  targetWords: number,
+): {
+  narration: string;
+  source_article_ids: string[];
+  open_questions: string[];
+  word_count: number;
+} {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("AI narration response must be a JSON object");
+  }
+  const value = payload as Record<string, unknown>;
+  const narration = String(value.narration || "").trim();
+  const cited = value.source_article_ids;
+  if (!narration) throw new Error("AI narration is empty");
+  if (!Array.isArray(cited) || cited.length === 0) {
+    throw new Error("AI narration must cite at least one retrieved article ID");
+  }
+  const allowed = new Set(allowedSourceIds);
+  if (cited.some(id => typeof id !== "string" || !allowed.has(id))) {
+    throw new Error("AI narration cited an article outside the supplied evidence");
+  }
+  const wordCount = narration.split(/\s+/).filter(Boolean).length;
+  const maximum = Math.max(targetWords + 30, Math.round(targetWords * 1.25));
+  if (targetWords > 0 && wordCount > maximum) {
+    throw new Error("AI narration exceeds the segment speaking-word allowance");
+  }
+  const questions = Array.isArray(value.open_questions)
+    ? value.open_questions.filter(item => typeof item === "string" && item.trim())
+      .slice(0, 8).map(item => String(item).trim().slice(0, 800))
+    : [];
+  return {
+    narration: narration.slice(0, 12000),
+    source_article_ids: [...new Set(cited as string[])],
+    open_questions: questions,
+    word_count: wordCount,
+  };
+}
+
 const VISUAL_STOP_WORDS = new Set([
   "about","after","ahead","amid","before","between","from","have","into","over",
   "report","reports","says","said","their","there","these","this","that","with",
