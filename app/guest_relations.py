@@ -8,7 +8,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
@@ -991,6 +991,99 @@ def list_meeting_room_guests(room_id: str, db: Session = Depends(get_db)):
         order by g.full_name
     """), {"room": room_id}).mappings().all()
     return [dict(row) for row in rows]
+
+
+@router.post("/meeting-rooms/{room_id}/producer-link", dependencies=[Depends(require_guest_operator)])
+def create_producer_meeting_link(room_id: str, payload: InterviewApproval, db: Session = Depends(get_db)):
+    room = db.execute(text("""
+        select m.*,i.editorial_approved,i.status as interview_status
+        from public.meeting_rooms m join public.interviews i on i.id=m.interview_id
+        where m.id=:id and m.provider='livekit' and m.status in ('ready','active')
+    """), {"id": room_id}).mappings().first()
+    if not room:
+        raise HTTPException(404, "Active LiveKit meeting room not found.")
+    if not room["editorial_approved"] or room["interview_status"] not in ("confirmed","guest_joined","guest_disconnected","in_progress"):
+        raise HTTPException(409, "Interview editorial approval and guest confirmation are required.")
+    provider = get_meeting_provider()
+    if provider is None or getattr(provider, "configured", True) is False:
+        raise HTTPException(503, "LiveKit is not configured on this server.")
+    identity = "producer-" + uuid4().hex
+    try:
+        token = provider.create_participant_token(
+            room["provider_room_name"],identity=identity,
+            display_name="234 News Producer",ttl_minutes=15,
+            can_publish=True,room_admin=True,
+        )
+    except Exception as exc:
+        raise HTTPException(502, f"Producer token could not be created: {str(exc)[:500]}") from exc
+    db.execute(text("""
+        insert into public.meeting_participants
+          (id,meeting_room_id,participant_identity,participant_role,connection_state)
+        values (:id,:room,:identity,'producer','token_issued')
+    """), {"id": str(uuid4()), "room": room_id, "identity": identity})
+    db.execute(text("""
+        insert into public.meeting_events(id,meeting_room_id,event_type,event_payload)
+        values (:id,:room,'producer_access_token_issued',cast(:payload as jsonb))
+    """), {"id": str(uuid4()), "room": room_id,
+           "payload": json.dumps({"approved_by": payload.approved_by, "ttl_minutes": 15})})
+    db.commit()
+    producer_url = (
+        APP_PUBLIC_URL.rstrip("/") + "/api/guest-relations/producer/interview/" + room_id
+        + "#server_url=" + quote(room["join_url"], safe="") + "&token=" + quote(token, safe="")
+    )
+    return {
+        "producer_url": producer_url,
+        "expires_in_seconds": 900,
+        "permissions": "Room-scoped producer participant; token expires after 15 minutes.",
+        "warning": "The fragment URL is a temporary bearer credential. Share it only with the assigned producer.",
+    }
+
+
+@router.post("/meeting-rooms/{room_id}/end", dependencies=[Depends(require_guest_operator)])
+async def end_meeting_room(room_id: str, payload: InterviewApproval, db: Session = Depends(get_db)):
+    room = db.execute(text("""
+        select * from public.meeting_rooms where id=:id and status in ('ready','active')
+    """), {"id": room_id}).mappings().first()
+    if not room:
+        raise HTTPException(404, "Active meeting room not found.")
+    provider = get_meeting_provider()
+    if provider is None or provider.name != room["provider"]:
+        raise HTTPException(503, "The room's meeting provider is unavailable.")
+    try:
+        await provider.delete_room(room["provider_room_name"])
+    except Exception as exc:
+        raise HTTPException(502, f"Meeting room termination failed: {str(exc)[:500]}") from exc
+    db.execute(text("update public.meeting_rooms set status='ended',ended_at=now() where id=:id"),
+               {"id": room_id})
+    db.execute(text("""
+        update public.meeting_room_guest_access set revoked_at=coalesce(revoked_at,now())
+        where meeting_room_id=:id
+    """), {"id": room_id})
+    db.execute(text("""
+        insert into public.meeting_events(id,meeting_room_id,event_type,event_payload)
+        values (:id,:room,'meeting_room_terminated_by_producer',cast(:payload as jsonb))
+    """), {"id": str(uuid4()), "room": room_id,
+           "payload": json.dumps({"approved_by": payload.approved_by})})
+    db.commit()
+    return {"ended": True, "room_id": room_id, "guest_links_revoked": True}
+
+
+@router.get("/producer/interview/{room_id}", response_class=HTMLResponse)
+def producer_interview_page(room_id: str, db: Session = Depends(get_db)):
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", room_id):
+        raise HTTPException(404, "Meeting room not found.")
+    room = db.execute(text("""
+        select id from public.meeting_rooms where id=:id
+          and provider='livekit' and status in ('ready','active') and expires_at>now()
+    """), {"id": room_id}).scalar()
+    if not room:
+        raise HTTPException(404, "Meeting room not found or expired.")
+    page_path = Path(__file__).resolve().parent / "static" / "meeting-producer.html"
+    if not page_path.is_file():
+        raise HTTPException(503, "Producer meeting page is not installed.")
+    page = page_path.read_text(encoding="utf-8")
+    return HTMLResponse(page, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
 
 @router.post("/webhooks/livekit")
 async def receive_livekit_webhook(request: Request, authorization: str | None = Header(default=None), db: Session = Depends(get_db)):
