@@ -71,6 +71,8 @@ jobs:
           assert "/api/research-pipeline" in paths
           assert "/api/occurrences/{occurrence_id}/research-status" in paths
           assert "/api/visual-assets/{asset_id}" in paths
+          assert "/api/visual-assets/{asset_id}/review" in paths
+          assert "/api/evidence/{evidence_id}/review" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
           assert "/api/stories/{story_id}/editorial-decision" in paths
           assert "/api/stories/{story_id}/verify" in paths
