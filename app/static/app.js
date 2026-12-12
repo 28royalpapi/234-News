@@ -645,16 +645,31 @@ function renderVisualCandidates(rows) {
     const safeThumb = thumb.startsWith("https://upload.wikimedia.org/") ? thumb : "";
     const filePage = String(row.source_page_url || "");
     const safePage = filePage.startsWith("https://commons.wikimedia.org/wiki/") ? filePage : "#";
-    return '<article class="media-candidate">'+
-      (safeThumb ? '<img loading="lazy" src="'+esc(safeThumb)+'" alt="'+esc(row.title)+'">' : '')+
-      '<div class="media-candidate-body"><a href="'+esc(safePage)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
-      '<p>'+esc(row.creator || "Creator not supplied")+' · '+esc(row.media_type)+'</p>'+
-      '<div class="media-meta">'+esc(row.licence_name || "Licence unknown")+' · '+(row.reuse_approved ? "RIGHTS CLEARED" : "NOT CLEARED")+(row.illustrative_only ? " · ILLUSTRATIVE" : "")+'</div>'+
-      '<p><a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p>'+
+    const licence = row.licence_status || "unknown";
+    const canReview = Boolean(
+      row.source_page_url && row.attribution_requirements &&
+      (row.license_url || licence === "permission_granted") &&
+      ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(licence)
+    );
+    return '<article class="media-candidate" data-asset-id="'+esc(row.asset_id)+'">'+
+      (safeThumb ? '<img loading="lazy" src="'+esc(safeThumb)+'" alt="'+esc(row.title || row.description || "Media candidate")+'">' : '')+
+      '<div class="media-candidate-body"><a href="'+esc(safePage)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title || row.description || "Visual candidate")+'</a>'+
+      '<p>'+esc(row.creator || "Creator not supplied")+' · '+esc(row.media_type || "media")+'</p>'+
+      '<div class="media-meta">'+esc(licence)+' · '+(row.reuse_approved ? "RIGHTS CLEARED" : "NOT CLEARED")+(row.illustrative_only ? " · ILLUSTRATIVE" : "")+'</div>'+
+      '<p><a href="'+esc(row.source_url || "#")+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
-        (row.source_page_url && row.attribution_requirements && (row.license_url || row.licence_status === "permission_granted") && ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status) ?
-          '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.asset_id)+'">I reviewed these rights — clear</button>' :
-          '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
+        (canReview ?
+        '<details class="visual-rights-review"><summary>Record broadcast-use review</summary>'+
+        '<label>Reviewing editor<input class="visual-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
+        '<label><input class="visual-check-source" type="checkbox"> I opened and checked the original source page.</label>'+
+        '<label><input class="visual-check-licence" type="checkbox"> I checked the applicable licence and its reuse conditions.</label>'+
+        '<label><input class="visual-check-attribution" type="checkbox"> I checked creator credit and attribution requirements.</label>'+
+        '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
+        '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
+        '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
+        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.asset_id)+'" type="button">Approve reuse with attribution</button>'+
+        '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(row.asset_id)+'" type="button">Reject reuse</button></details>'
+        : '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
   }).join("");
 }
