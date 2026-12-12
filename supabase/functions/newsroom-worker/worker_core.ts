@@ -412,13 +412,13 @@ export function extractObservationCandidates(
     for (const spec of specs) {
       if (!spec.categories.includes(categoryKey)) continue;
       const match = sentence.match(spec.pattern);
-      if (!match?.[1] || !match?.[2]) continue;
+      if (!match?.[1]) continue;
       if (spec.metric === "inflation_rate" &&
           /\b(?:headline|food|core)\s+inflation\b/i.test(sentence)) continue;
       matched.push({
         metric_name: spec.metric,
         value_text: match[1],
-        unit: spec.unit(match[2]),
+        unit: spec.unit(match[2] || ""),
         reference_period: sentence.match(periodPattern)?.[0] || null,
       });
     }
