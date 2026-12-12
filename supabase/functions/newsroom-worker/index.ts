@@ -8,6 +8,7 @@ import {
   buildVisualCue,
   canonicaliseUrl,
   commonsCandidateRelevanceScore,
+  isHeadlineBodyConsistent,
   isLikelyArticleCandidate,
   mapCommonsLicence,
   minimumStoryCandidateScore,
@@ -518,8 +519,13 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
     title: candidate.title, author: null, publishedAt: null, updatedAt: null,
     canonicalUrl: canonicaliseUrl(candidate.url), body: "",
   };
-  const title = page.title && page.title !== "Untitled source article" ? page.title : candidate.title;
-  const isFullArticle = page.body.split(/\s+/).filter(Boolean).length >= 60;
+  const pageTitle = page.title && page.title !== "Untitled source article" ? page.title : candidate.title;
+  const pageTitleMatches = isHeadlineBodyConsistent(pageTitle,page.body);
+  const feedTitleMatches = isHeadlineBodyConsistent(candidate.title,page.body);
+  const title = feedTitleMatches && !pageTitleMatches ? candidate.title : pageTitle;
+  const headlineBodyConsistent = pageTitleMatches || feedTitleMatches;
+  const isFullArticle = headlineBodyConsistent &&
+    page.body.split(/\s+/).filter(Boolean).length >= 60;
   const text = isFullArticle ? page.body : candidate.summary;
   const feedSummary = !isFullArticle;
   if (!title || text.trim().length < 40) return {id: "", saved: false};
