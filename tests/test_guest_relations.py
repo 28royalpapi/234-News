@@ -1,0 +1,38 @@
+from app.services.guest_relations import (
+    build_invitation_body,
+    canonical_contact_hash,
+    classify_guest_reply,
+    is_public_https_source,
+    validate_public_professional_email,
+)
+
+def test_reply_classifier_distinguishes_intents_without_confirming_booking():
+    assert classify_guest_reply("", "I would be happy to join on Monday") [0] == "acceptance"
+    assert classify_guest_reply("", "Can we move this to Wednesday?")[0] == "reschedule"
+    assert classify_guest_reply("", "Please send more details")[0] == "request_information"
+    assert classify_guest_reply("", "I am interested")[0] == "needs_human_review"
+    assert classify_guest_reply("", "Please unsubscribe me")[0] == "unsubscribe"
+
+def test_professional_contact_requires_public_source_classification_and_non_personal_domain():
+    assert validate_public_professional_email("researcher@university.edu.ng", "public_professional")
+    assert not validate_public_professional_email("researcher@gmail.com", "public_professional")
+    assert not validate_public_professional_email("researcher@university.edu.ng", "official_institutional_route")
+
+def test_public_source_requires_https_and_rejects_userinfo():
+    assert is_public_https_source("https://university.edu.ng/staff/profile")
+    assert not is_public_https_source("http://university.edu.ng/staff/profile")
+    assert not is_public_https_source("https://user:pass@university.edu.ng/staff/profile")
+
+def test_contact_hash_is_stable_and_normalized():
+    assert canonical_contact_hash(" Example@University.edu.ng ") == canonical_contact_hash("example@university.edu.ng")
+
+def test_invitation_is_transparent_and_does_not_claim_booking():
+    text = build_invitation_body(
+        guest_name="Dr Example", programme_name="The Big Conversation", topic="Security governance",
+        selected_reason="Published work on public policy.", proposed_start="2026-12-14T19:00:00+01:00",
+        timezone_name="Africa/Lagos", duration_minutes=20, meeting_format="remote",
+        recording_notice="The conversation may be recorded after your explicit consent.",
+    )
+    assert "AI assistance" in text
+    assert "No booking is confirmed" in text
+    assert "Dr Example" in text
