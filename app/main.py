@@ -832,6 +832,133 @@ class EvidenceCreate(BaseModel):
     article_id: str | None = None
 
 
+class StoryLinkCandidateReview(BaseModel):
+    decision: str = Field(pattern=r"^(accept|reject)$")
+    reviewed_by: str = Field(min_length=2, max_length=180)
+    review_note: str = Field(min_length=10, max_length=1500)
+    evidence_role: str = Field(default="supporting", pattern=r"^(primary|supporting|context|contradictory)$")
+
+
+@app.get("/api/story-link-candidates", dependencies=[Depends(require_operator)])
+def list_story_link_candidates(
+    status: str = Query(default="pending_review", pattern=r"^(pending_review|accepted|rejected|all)$"),
+    limit: int = Query(default=100, ge=1, le=300),
+    db: Session = Depends(get_db),
+):
+    where_clause = "" if status == "all" else "where c.status=:status"
+    query = text(f"""
+        select c.id,c.candidate_story_id,c.candidate_article_id,c.match_score,
+               c.match_reason,c.status,c.reviewed_by,c.reviewed_at,c.review_note,c.created_at,
+               s.headline as candidate_story_headline,a.title as candidate_article_title,
+               a.publisher,a.original_url,a.published_at,a.retrieved_at,a.feed_summary,
+               a.syndication_group,src.name as source_name,src.authority_level
+        from public.story_link_candidates c
+        join public.stories s on s.id=c.candidate_story_id
+        join public.articles a on a.id=c.candidate_article_id
+        join public.sources src on src.id=a.source_id
+        {where_clause}
+        order by c.created_at desc
+        limit :lim
+    """)
+    params = {"lim": limit}
+    if status != "all":
+        params["status"] = status
+    rows = db.execute(query, params).mappings().all()
+    return [dict(row) for row in rows]
+
+
+@app.post("/api/story-link-candidates/{candidate_id}/review", dependencies=[Depends(require_operator)])
+def review_story_link_candidate(
+    candidate_id: str,
+    payload: StoryLinkCandidateReview,
+    db: Session = Depends(get_db),
+):
+    candidate = db.execute(text("""
+        select c.*,s.id as story_id,a.id as article_id,a.source_id,a.text,a.title,
+               a.original_url,a.publisher,a.feed_summary,a.syndication_group,a.content_hash,
+               src.authority_level,src.source_type
+        from public.story_link_candidates c
+        join public.stories s on s.id=c.candidate_story_id
+        join public.articles a on a.id=c.candidate_article_id
+        join public.sources src on src.id=a.source_id
+        where c.id=:id
+        for update of c,s
+    """), {"id": candidate_id}).mappings().first()
+    if not candidate:
+        raise HTTPException(404, "Story link candidate not found")
+    if candidate["status"] != "pending_review":
+        raise HTTPException(409, "This story link candidate has already been reviewed.")
+    if payload.decision == "reject":
+        db.execute(text("""
+            update public.story_link_candidates set status='rejected',reviewed_by=:editor,
+            reviewed_at=now(),review_note=:note where id=:id
+        """), {"editor": payload.reviewed_by, "note": payload.review_note, "id": candidate_id})
+        db.commit()
+        return {"reviewed": True, "decision": "rejected", "verification_status_unchanged": True}
+    if candidate["feed_summary"] or len(str(candidate["text"] or "").split()) < 60:
+        raise HTTPException(409, "A feed summary or incomplete article cannot corroborate a story.")
+    existing_rows = db.query(Evidence).filter(Evidence.story_id == candidate["story_id"]).all()
+    existing_article_ids = [row.article_id for row in existing_rows if row.article_id]
+    if candidate["article_id"] in existing_article_ids:
+        raise HTTPException(409, "This article is already linked to the story.")
+    existing_articles = db.query(Article).filter(Article.id.in_(existing_article_ids)).all() if existing_article_ids else []
+    existing_groups = independent_article_groups(existing_rows, {article.id: article for article in existing_articles})
+    new_group = candidate["syndication_group"] or candidate["content_hash"]
+    if new_group in existing_groups:
+        raise HTTPException(409, "This article belongs to an already represented syndication group and cannot count as independent corroboration.")
+    if payload.evidence_role == "primary" and not (
+        candidate["authority_level"] in {"primary", "regulator"}
+        or candidate["source_type"] in {"primary_institution", "regulator"}
+    ):
+        raise HTTPException(409, "Only a registered primary institution or regulator can be linked as primary evidence.")
+    evidence = Evidence(
+        story_id=candidate["story_id"],
+        article_id=candidate["article_id"],
+        claim_text=f"Editorially linked independent report: {candidate['title']}",
+        evidence_excerpt=str(candidate["text"])[:4000],
+        source_url=candidate["original_url"],
+        evidence_role=payload.evidence_role,
+        independent_source_key=new_group,
+    )
+    db.add(evidence)
+    db.flush()
+    all_evidence = db.query(Evidence).filter(Evidence.story_id == candidate["story_id"]).all()
+    all_ids = [row.article_id for row in all_evidence if row.article_id]
+    all_articles = db.query(Article).filter(Article.id.in_(all_ids)).all() if all_ids else []
+    articles_by_id = {article.id: article for article in all_articles}
+    sources_by_id = {
+        source.id: source
+        for source in db.query(Source).filter(Source.id.in_([article.source_id for article in all_articles])).all()
+    } if all_articles else {}
+    groups = independent_article_groups(all_evidence, articles_by_id)
+    has_primary = has_primary_source_evidence(all_evidence, articles_by_id, sources_by_id)
+    story = db.query(Story).filter(Story.id == candidate["story_id"]).first()
+    if payload.evidence_role == "contradictory":
+        story.verification_status = "disputed"
+    elif has_primary:
+        story.verification_status = "confirmed_by_primary_evidence"
+    elif len(groups) >= 2:
+        story.verification_status = "corroborated"
+    else:
+        story.verification_status = "developing"
+    story.editorial_status = "needs_review"
+    story.requires_editorial_review = True
+    db.execute(text("""
+        update public.story_link_candidates set status='accepted',reviewed_by=:editor,
+        reviewed_at=now(),review_note=:note where id=:id
+    """), {"editor": payload.reviewed_by, "note": payload.review_note, "id": candidate_id})
+    db.commit()
+    return {
+        "reviewed": True,
+        "decision": "accepted",
+        "evidence_linked": True,
+        "independent_source_groups": len(groups),
+        "primary_evidence_present": has_primary,
+        "verification_status": story.verification_status,
+        "editorial_approval_still_required": True,
+    }
+
+
 @app.get("/api/stories", dependencies=[Depends(require_operator)])
 def list_stories(db: Session = Depends(get_db)):
     rows = db.query(Story).order_by(Story.updated_at.desc()).limit(100).all()
