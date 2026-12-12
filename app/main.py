@@ -2544,7 +2544,7 @@ def review_observation(
     corroborating_id = None
     if payload.decision == "verify":
         normalized_value = _normalized_observation_value(row.value_text)
-        if not normalized_value or not re.fullmatch(r"-?\\d+(?:\\.\\d+)?", normalized_value):
+        if not normalized_value or not re.fullmatch(r"-?\d+(?:\.\d+)?", normalized_value):
             raise HTTPException(409, "Only an explicitly numeric observation can be verified.")
         if not row.unit or not row.unit.strip():
             raise HTTPException(409, "A unit is required before a structured observation can be verified.")
@@ -2587,7 +2587,7 @@ def review_observation(
             corroborating_value = _normalized_observation_value(corroborating.value_text)
             if (
                 not corroborating_value
-                or not re.fullmatch(r"-?\\d+(?:\\.\\d+)?", corroborating_value)
+                or not re.fullmatch(r"-?\d+(?:\.\d+)?", corroborating_value)
                 or not corroborating.unit
                 or not corroborating.unit.strip()
                 or not corroborating.reference_period
