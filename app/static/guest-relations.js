@@ -19,6 +19,7 @@ function renderGuestList(rows) {
     (row.primary_expertise ? " · "+esc(row.primary_expertise) : "")+'</div>'+
     '<p class="muted small">'+esc(row.suitability_reason || "No relevance explanation supplied")+'</p>'+
     '<small>'+Number(row.source_count)+' source records · '+Number(row.contact_count)+' public contact routes · '+esc(row.relationship_status)+'</small>'+
+    '<button class="button button-secondary research-guest-profile" data-id="'+esc(row.id)+'" type="button">Generate cited research profile</button>'+
     '</div></article>'
   ).join("") : '<div class="empty-state">No guest profiles have been added yet. Add only people supported by public professional sources.</div>';
 }
@@ -184,6 +185,22 @@ $("guest-poll-mailbox")?.addEventListener("click",async()=>{
     showToast(result.responses_processed+" replies processed; "+result.unmatched_left_unread+" unmatched messages left unread.");
     await refreshGuestRelations();
   }catch(error){showToast("Mailbox poll unavailable: "+error.message);}
+  finally{button.disabled=false;}
+});
+document.addEventListener("click",async event=>{
+  const button=event.target.closest(".research-guest-profile");
+  if(!button)return;
+  button.disabled=true;
+  try{
+    const result=await guestApi("/guests/"+encodeURIComponent(button.dataset.id)+"/research",{method:"POST"});
+    if(result.status==="awaiting_ai_model"){
+      showToast("AI profile research is waiting for the private local model host. No biography was invented.");
+    }else{
+      $("guest-research-preview").textContent=JSON.stringify(result.profile,null,2);
+      showToast("Source-cited profile drafted. Every qualification remains unverified until editorial review.");
+    }
+    await refreshGuestRelations();
+  }catch(error){showToast("Guest research failed: "+error.message);}
   finally{button.disabled=false;}
 });
 $("guest-refresh")?.addEventListener("click",()=>refreshGuestRelations().catch(error=>showToast(error.message)));
