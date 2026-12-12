@@ -2,11 +2,35 @@ from __future__ import annotations
 
 
 def independent_article_groups(evidence_rows, articles_by_id: dict) -> set[str]:
-    """Return distinct syndication/content groups represented by full article evidence."""
-    groups: set[str] = set()
+    """Count independent publisher/syndication components, not article rows.
+
+    Articles from the same registered source are one source group even when they
+    have different headline signatures. Articles from different sources that
+    share a syndication/content group are also one group. The union-find below
+    handles both relationships transitively.
+    """
+    parents: dict[str, str] = {}
+    component_labels: dict[str, str] = {}
+    candidate_group_keys: list[str] = []
+
+    def find(key: str) -> str:
+        parent = parents.setdefault(key, key)
+        if parent != key:
+            parents[key] = find(parent)
+        return parents[key]
+
+    def union(left: str, right: str) -> None:
+        root_left = find(left)
+        root_right = find(right)
+        if root_left != root_right:
+            # Stable representative choice keeps results deterministic.
+            if root_left <= root_right:
+                parents[root_right] = root_left
+            else:
+                parents[root_left] = root_right
+
     for evidence in evidence_rows:
-        # Candidate links, context and contradictions must not count as independent
-        # corroboration until an editor explicitly accepts them as supporting evidence.
+        # Candidate links, context and contradictions do not count until accepted.
         if getattr(evidence, "evidence_role", "supporting") not in {"supporting", "primary"}:
             continue
         if not evidence.article_id:
@@ -14,10 +38,38 @@ def independent_article_groups(evidence_rows, articles_by_id: dict) -> set[str]:
         article = articles_by_id.get(evidence.article_id)
         if article is None or article.feed_summary:
             continue
-        group = article.syndication_group or article.content_hash
-        if group:
-            groups.add(group)
-    return groups
+
+        syndication_group = getattr(article, "syndication_group", None) or getattr(
+            article, "content_hash", None
+        )
+        source_id = getattr(article, "source_id", None)
+        publisher = " ".join(str(getattr(article, "publisher", "") or "").lower().split())
+        source_identity = str(source_id) if source_id else publisher
+        keys: list[str] = []
+        if source_identity:
+            keys.append("source:" + source_identity)
+        if syndication_group:
+            keys.append("syndication:" + str(syndication_group))
+            candidate_group_keys.append(keys[-1])
+        if not keys:
+            continue
+        for key in keys:
+            find(key)
+        for key in keys[1:]:
+            union(keys[0], key)
+
+        label = str(syndication_group or source_identity)
+        root = find(keys[0])
+        if root not in component_labels:
+            component_labels[root] = label
+
+    # Resolve labels after all unions, because later records may join components.
+    final_labels: dict[str, str] = {}
+    for key in candidate_group_keys:
+        root = find(key)
+        if root not in final_labels:
+            final_labels[root] = component_labels.get(root, key.removeprefix("syndication:"))
+    return set(final_labels.values())
 
 
 def has_primary_source_evidence(
