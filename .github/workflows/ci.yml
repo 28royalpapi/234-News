@@ -297,17 +297,32 @@ jobs:
                   json={"reuse_approved": True}
               )
               assert denied.status_code == 409
-              cleared = client.patch(
+              metadata = client.patch(
                   f"/api/visual-assets/{asset_id}",
                   json={
                       "licence_status": "cc_by",
                       "license_url": "https://creativecommons.org/licenses/by/4.0/",
                       "attribution_requirements": "Credit the creator; retain CC BY 4.0 attribution.",
-                      "reuse_approved": True,
                   },
               )
-              assert cleared.status_code == 200
+              assert metadata.status_code == 200
+              assert metadata.json()["reuse_approved"] is False
+              cleared = client.post(
+                  f"/api/visual-assets/{asset_id}/review",
+                  json={
+                      "decision": "approve",
+                      "reviewer_name": "CI Rights Editor",
+                      "source_page_checked": True,
+                      "licence_checked": True,
+                      "attribution_checked": True,
+                      "event_relevance_checked": True,
+                      "event_date_checked_or_unavailable": True,
+                      "notes": "CI confirms the auditable rights-review flow.",
+                  },
+              )
+              assert cleared.status_code == 200, cleared.text
               assert cleared.json()["reuse_approved"] is True
+              assert cleared.json()["illustrative_only"] is True
               assert client.get("/api/briefs").status_code == 200
               source_health = client.get("/api/source-health")
               assert source_health.status_code == 200
