@@ -2312,6 +2312,7 @@ class ObservationReviewRequest(BaseModel):
     metric_label_checked: bool = False
     unit_checked: bool = False
     reference_period_checked: bool = False
+    corroborating_source_checked: bool = False
     corroborating_observation_id: str | None = None
     review_note: str = Field(min_length=10, max_length=3000)
 
@@ -2437,6 +2438,11 @@ def review_observation(
                     409,
                     "A secondary-source observation requires a matching observation from a different registered source.",
                 )
+            if not payload.corroborating_source_checked:
+                raise HTTPException(
+                    422,
+                    "The corroborating source page and its matching metric, value, unit and period must also be checked.",
+                )
             corroborating = db.query(SourceObservation).filter(
                 SourceObservation.id == payload.corroborating_observation_id
             ).first()
@@ -2465,33 +2471,45 @@ def review_observation(
 
         now = datetime.now(timezone.utc)
         row.verified_at = now
-        if corroborating_id and corroborating and corroborating.verified_at is None:
-            # This editorial decision checks both independent source pages at
-            # once, so the matching corroborating value receives its own audit.
-            corroborating.verified_at = now
-            corroborating.freshness_classification = classify_freshness(
-                corroborating.published_at,
-                corroborating.freshness_window_minutes,
-                corroborating.reported_delay_minutes,
-                now=now,
-            )["classification"]
+    else:
+        row.verified_at = None
+        # If another observation relied on this record for corroboration,
+        # revoke that dependent verification too unless it has a separate
+        # independent verification path.
+        dependent_reviews = db.query(SourceObservationReview).filter(
+            SourceObservationReview.corroborating_observation_id == row.id,
+            SourceObservationReview.decision == "verified",
+        ).all()
+        for dependent_review in dependent_reviews:
+            dependent_observation = db.query(SourceObservation).filter(
+                SourceObservation.id == dependent_review.observation_id
+            ).first()
+            if not dependent_observation or not dependent_observation.verified_at:
+                continue
+            other_support = db.query(SourceObservationReview).filter(
+                SourceObservationReview.observation_id == dependent_observation.id,
+                SourceObservationReview.decision == "verified",
+                SourceObservationReview.corroborating_observation_id != row.id,
+            ).first()
+            if other_support:
+                continue
+            dependent_observation.verified_at = None
             db.add(SourceObservationReview(
                 id=str(uuid4()),
-                observation_id=corroborating.id,
+                observation_id=dependent_observation.id,
                 reviewer_name=payload.reviewer_name.strip(),
-                decision="verified",
+                decision="rejected",
                 source_page_checked=payload.source_page_checked,
                 metric_label_checked=payload.metric_label_checked,
                 unit_checked=payload.unit_checked,
                 reference_period_checked=payload.reference_period_checked,
+                corroborating_source_checked=True,
                 corroborating_observation_id=row.id,
                 review_note=(
-                    "Jointly verified with observation " + row.id + ". " +
-                    payload.review_note.strip()
+                    "Verification revoked because supporting observation " + row.id +
+                    " was rejected. " + payload.review_note.strip()
                 )[:3000],
             ))
-    else:
-        row.verified_at = None
 
     review = SourceObservationReview(
         id=str(uuid4()),
@@ -2502,6 +2520,7 @@ def review_observation(
         metric_label_checked=payload.metric_label_checked,
         unit_checked=payload.unit_checked,
         reference_period_checked=payload.reference_period_checked,
+        corroborating_source_checked=payload.corroborating_source_checked,
         corroborating_observation_id=corroborating_id,
         review_note=payload.review_note.strip(),
     )
@@ -2540,6 +2559,7 @@ def observation_review_history(observation_id: str, db: Session = Depends(get_db
         "metric_label_checked": row.metric_label_checked,
         "unit_checked": row.unit_checked,
         "reference_period_checked": row.reference_period_checked,
+        "corroborating_source_checked": row.corroborating_source_checked,
         "corroborating_observation_id": row.corroborating_observation_id,
         "review_note": row.review_note,
         "created_at": row.created_at.isoformat() if row.created_at else None,
