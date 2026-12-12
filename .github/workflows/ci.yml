@@ -306,7 +306,7 @@ jobs:
                   },
               )
               assert metadata.status_code == 200
-              assert metadata.json()["reuse_approved"] is False
+              assert metadata.json()["reuse_approved"] is False, metadata.json()
               cleared = client.post(
                   f"/api/visual-assets/{asset_id}/review",
                   json={
