@@ -549,6 +549,40 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
       independent_source_key:syndicationGroup,
     });
     if (evidence.error) throw evidence.error;
+
+    // Exact headline matches from another publisher with distinct full-text
+    // syndication groups become editor-review candidates, never automatic merges.
+    const priorArticleIds = (sameHeadlineResult.data || [])
+      .filter(existing => existing.id !== article.id &&
+        existing.source_id !== source.id &&
+        !existing.feed_summary &&
+        (existing.syndication_group || existing.content_hash) !== syndicationGroup)
+      .map(existing => existing.id);
+    if (priorArticleIds.length) {
+      const {data:priorEvidence,error:priorEvidenceError} = await supabase.from("evidence")
+        .select("article_id,story_id").in("article_id",priorArticleIds);
+      if (priorEvidenceError) throw priorEvidenceError;
+      const candidates = new Map<string,string>();
+      for (const row of priorEvidence || []) {
+        if (row.story_id && row.article_id && !candidates.has(row.story_id)) {
+          candidates.set(row.story_id,row.article_id);
+        }
+      }
+      const suggested = [...candidates.entries()].map(([priorStoryId,priorArticleId]) => ({
+        id:crypto.randomUUID(),
+        candidate_story_id:storyId,
+        candidate_article_id:priorArticleId,
+        match_score:100,
+        match_reason:"Exact headline signature from a different registered publisher and a distinct full-article syndication group. This is only a review suggestion; an editor must confirm both articles concern the same event before linking.",
+        status:"pending_review",
+      }));
+      if (suggested.length) {
+        const {error:suggestionError} = await supabase.from("story_link_candidates").upsert(
+          suggested,{onConflict:"candidate_story_id,candidate_article_id",ignoreDuplicates:true},
+        );
+        if (suggestionError) throw suggestionError;
+      }
+    }
   }
   if (isFullArticle) {
     await storeStructuredObservations(
