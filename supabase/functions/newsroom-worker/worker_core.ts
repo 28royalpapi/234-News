@@ -273,28 +273,33 @@ export function commonsCandidateRelevanceScore(
 
 export function buildVisualCue(asset: Record<string, unknown>, position: number): Record<string, unknown> {
   const mediaType = String(asset.media_type || "image");
-  const approved = asset.reuse_approved === true &&
-    !asset.illustrative_only &&
+  const reuseApproved = asset.reuse_approved === true &&
     ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(
       String(asset.licence_status || ""),
     ) &&
     Boolean(asset.source_page_url) &&
     Boolean(asset.attribution_requirements);
+  const illustrativeOnly = asset.illustrative_only !== false;
+  const productionAction = !reuseApproved
+    ? "hold_pending_editorial_and_rights_review"
+    : illustrativeOnly
+    ? "eligible_for_producer_review_as_labelled_illustration"
+    : "eligible_for_producer_review_as_event_specific_visual";
   const credit = String(asset.attribution_requirements || "Creator/attribution not supplied");
   return {
     cue_order: position,
     asset_id: asset.id,
     media_type: mediaType,
-    production_action: approved ? "switch_to_full_screen" : "hold_pending_editorial_and_rights_review",
+    production_action: productionAction,
     continue_presenter_audio: true,
     source_credit: credit,
     source_page_url: asset.source_page_url || null,
     original_media_url: asset.source_url || null,
-    reuse_approved: approved,
-    illustrative_only: asset.illustrative_only !== false,
-    event_authenticity: asset.illustrative_only === true
+    reuse_approved: reuseApproved,
+    illustrative_only: illustrativeOnly,
+    event_authenticity: illustrativeOnly
       ? "illustrative_only_not_event_evidence"
-      : "event_authenticity_unconfirmed",
+      : "separately_reviewed_event_specific_media",
     return_to_presenter: true,
   };
 }
