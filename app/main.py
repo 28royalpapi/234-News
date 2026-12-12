@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import re
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -24,7 +25,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
+    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationReview,
 )
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
@@ -2304,6 +2305,34 @@ class ObservationCreate(BaseModel):
     reported_delay_minutes: int = Field(default=0, ge=0, le=525600)
 
 
+class ObservationReviewRequest(BaseModel):
+    decision: str = Field(pattern=r"^(verify|reject)$")
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    source_page_checked: bool = False
+    metric_label_checked: bool = False
+    unit_checked: bool = False
+    reference_period_checked: bool = False
+    corroborating_observation_id: str | None = None
+    review_note: str = Field(min_length=10, max_length=3000)
+
+
+def _normalized_observation_value(value: str) -> str:
+    return re.sub(r"[^0-9.\\-]", "", str(value or "")).strip()
+
+
+def _normalized_host(url: str | None) -> str:
+    host = (urlsplit(url or "").hostname or "").lower().strip(".")
+    return host[4:] if host.startswith("www.") else host
+
+
+def _observation_url_matches_source(observation: SourceObservation, source: Source) -> bool:
+    registered_host = _normalized_host(source.url)
+    page_host = _normalized_host(observation.source_url)
+    if not registered_host or not page_host:
+        return False
+    return page_host == registered_host or page_host.endswith("." + registered_host)
+
+
 @app.get("/api/observations", dependencies=[Depends(require_operator)])
 def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
     rows = db.query(SourceObservation).order_by(SourceObservation.retrieved_at.desc()).limit(limit).all()
@@ -2317,6 +2346,13 @@ def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session
             row.freshness_classification = freshness["classification"]
         output.append({
             "id": row.id,
+            "source_id": row.source_id,
+            "source_authority": source.authority_level if source else "unknown",
+            "source_type": source.source_type if source else "unknown",
+            "is_primary_source": bool(source and (
+                source.authority_level in {"primary","regulator"}
+                or source.source_type in {"primary_institution","regulator"}
+            )),
             "metric_name": row.metric_name,
             "value": row.value_text,
             "unit": row.unit,
@@ -2326,11 +2362,13 @@ def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session
             "publication_timestamp": row.published_at.isoformat() if row.published_at else None,
             "retrieval_timestamp": row.retrieved_at.isoformat(),
             "verification_timestamp": row.verified_at.isoformat() if row.verified_at else None,
+            "review_status": "verified" if row.verified_at else "awaiting_editorial_verification",
             "freshness_window_minutes": row.freshness_window_minutes,
             "reported_delay_minutes": row.reported_delay_minutes,
             "freshness_classification": row.freshness_classification,
             "freshness": freshness,
         })
+    db.commit()
     return output
 
 
@@ -2355,28 +2393,131 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
         "id": row.id,
         "freshness_classification": row.freshness_classification,
         "freshness": freshness,
+        "review_status": "awaiting_editorial_verification",
         "is_live": False,
     }
 
 
-@app.post("/api/observations/{observation_id}/verify", dependencies=[Depends(require_operator)])
-def verify_observation(observation_id: str, db: Session = Depends(get_db)):
+@app.post("/api/observations/{observation_id}/review", dependencies=[Depends(require_operator)])
+def review_observation(
+    observation_id: str,
+    payload: ObservationReviewRequest,
+    db: Session = Depends(get_db),
+):
     row = db.query(SourceObservation).filter(SourceObservation.id == observation_id).first()
     if not row:
         raise HTTPException(404, "Observation not found")
-    row.verified_at = datetime.now(timezone.utc)
-    freshness = classify_freshness(
-        row.published_at, row.freshness_window_minutes, row.reported_delay_minutes,
-        now=row.verified_at,
+    source = db.query(Source).filter(Source.id == row.source_id).first()
+    if not source:
+        raise HTTPException(409, "The observation's registered source no longer exists.")
+
+    corroborating_id = None
+    if payload.decision == "verify":
+        required_checks = {
+            "source_page_checked": payload.source_page_checked,
+            "metric_label_checked": payload.metric_label_checked,
+            "unit_checked": payload.unit_checked,
+            "reference_period_checked": payload.reference_period_checked,
+        }
+        missing = [name for name, checked in required_checks.items() if not checked]
+        if missing:
+            raise HTTPException(
+                422,
+                "Verification requires a human check of the source page, metric label, unit and reference period.",
+            )
+        if not _observation_url_matches_source(row, source):
+            raise HTTPException(409, "The observation URL does not match the registered source domain.")
+        is_primary = (
+            source.authority_level in {"primary","regulator"}
+            or source.source_type in {"primary_institution","regulator"}
+        )
+        if not is_primary:
+            if not payload.corroborating_observation_id:
+                raise HTTPException(
+                    409,
+                    "A secondary-source observation requires a matching observation from a different registered source.",
+                )
+            corroborating = db.query(SourceObservation).filter(
+                SourceObservation.id == payload.corroborating_observation_id
+            ).first()
+            if not corroborating or corroborating.id == row.id:
+                raise HTTPException(404, "Corroborating observation not found.")
+            corroborating_source = db.query(Source).filter(
+                Source.id == corroborating.source_id
+            ).first()
+            if not corroborating_source:
+                raise HTTPException(409, "The corroborating observation has no registered source.")
+            if corroborating.source_id == row.source_id:
+                raise HTTPException(409, "Corroboration must come from a different registered source.")
+            if not _observation_url_matches_source(corroborating, corroborating_source):
+                raise HTTPException(409, "The corroborating URL does not match its registered source domain.")
+            if _normalized_host(row.source_url) == _normalized_host(corroborating.source_url):
+                raise HTTPException(409, "Corroboration must come from a different publisher domain.")
+            if corroborating.metric_name != row.metric_name:
+                raise HTTPException(409, "The corroborating observation measures a different indicator.")
+            if (corroborating.unit or "").strip().casefold() != (row.unit or "").strip().casefold():
+                raise HTTPException(409, "The corroborating observation uses a different unit.")
+            if (corroborating.reference_period or "").strip().casefold() != (row.reference_period or "").strip().casefold():
+                raise HTTPException(409, "The corroborating observation uses a different reference period.")
+            if _normalized_observation_value(corroborating.value_text) != _normalized_observation_value(row.value_text):
+                raise HTTPException(409, "The corroborating observation reports a different value.")
+            corroborating_id = corroborating.id
+
+        row.verified_at = datetime.now(timezone.utc)
+    else:
+        row.verified_at = None
+
+    review = SourceObservationReview(
+        id=str(uuid4()),
+        observation_id=row.id,
+        reviewer_name=payload.reviewer_name.strip(),
+        decision="verified" if payload.decision == "verify" else "rejected",
+        source_page_checked=payload.source_page_checked,
+        metric_label_checked=payload.metric_label_checked,
+        unit_checked=payload.unit_checked,
+        reference_period_checked=payload.reference_period_checked,
+        corroborating_observation_id=corroborating_id,
+        review_note=payload.review_note.strip(),
     )
-    row.freshness_classification = freshness["classification"]
+    if row.verified_at:
+        freshness = classify_freshness(
+            row.published_at, row.freshness_window_minutes, row.reported_delay_minutes,
+            now=row.verified_at,
+        )
+        row.freshness_classification = freshness["classification"]
+    db.add(review)
     db.commit()
     return {
-        "verified": True,
-        "verified_at": row.verified_at.isoformat(),
+        "reviewed": True,
+        "decision": review.decision,
+        "observation_id": row.id,
+        "verified": row.verified_at is not None,
+        "verified_at": row.verified_at.isoformat() if row.verified_at else None,
+        "review_id": review.id,
+        "corroborating_observation_id": corroborating_id,
         "freshness_classification": row.freshness_classification,
     }
 
+
+@app.get("/api/observations/{observation_id}/review-history", dependencies=[Depends(require_operator)])
+def observation_review_history(observation_id: str, db: Session = Depends(get_db)):
+    if not db.query(SourceObservation).filter(SourceObservation.id == observation_id).first():
+        raise HTTPException(404, "Observation not found")
+    rows = db.query(SourceObservationReview).filter(
+        SourceObservationReview.observation_id == observation_id
+    ).order_by(SourceObservationReview.created_at.desc()).all()
+    return [{
+        "id": row.id,
+        "reviewer_name": row.reviewer_name,
+        "decision": row.decision,
+        "source_page_checked": row.source_page_checked,
+        "metric_label_checked": row.metric_label_checked,
+        "unit_checked": row.unit_checked,
+        "reference_period_checked": row.reference_period_checked,
+        "corroborating_observation_id": row.corroborating_observation_id,
+        "review_note": row.review_note,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
 
 
 @app.post("/api/visual-research/search", dependencies=[Depends(require_operator)])
