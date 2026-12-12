@@ -423,7 +423,7 @@ export function extractObservationCandidates(
     {
       metric: "petrol_pump_price",
       categories: ["energy", "economy", "business"],
-      pattern: /\b(?:petrol|PMS)\s+(?:pump\s+)?price\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{2,4}(?:,\d{3})*(?:\.\d+)?)(?:\s*(?:per\s+litre|\/\s*litre))?/i,
+      pattern: /\b(?:petrol|PMS)\s+(?:pump\s+)?price\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)(?:\s*(?:per\s+litre|\/\s*litre))?/i,
       unit: () => "NGN per litre",
     },
     {
