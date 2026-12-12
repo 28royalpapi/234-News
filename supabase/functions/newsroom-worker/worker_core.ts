@@ -230,6 +230,33 @@ export function commonsCandidateRelevanceScore(
   return overlap;
 }
 
+/**
+ * Conservative syndicated-copy similarity. This is a grouping hint, not a
+ * statement that two outlets are independent or that a claim is true.
+ */
+export function syndicationTextSimilarity(left: string, right: string): number {
+  const shingles = (value: string): Set<string> => {
+    const tokens = (value || "").toLowerCase().normalize("NFKC")
+      .replace(/[^\\p{L}\\p{N}]+/gu, " ")
+      .trim().split(/\\s+/)
+      .filter(Boolean)
+      .slice(0, 1800);
+    const result = new Set<string>();
+    if (tokens.length < 12) return result;
+    for (let index = 0; index <= tokens.length - 5; index++) {
+      result.add(tokens.slice(index, index + 5).join(" "));
+    }
+    return result;
+  };
+  const a = shingles(left);
+  const b = shingles(right);
+  if (!a.size || !b.size) return 0;
+  let intersection = 0;
+  for (const item of a) if (b.has(item)) intersection++;
+  const union = a.size + b.size - intersection;
+  return union ? intersection / union : 0;
+}
+
 export function buildVisualCue(asset: Record<string, unknown>, position: number): Record<string, unknown> {
   const mediaType = String(asset.media_type || "image");
   const approved = asset.reuse_approved === true &&
