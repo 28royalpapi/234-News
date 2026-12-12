@@ -150,9 +150,16 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
                 "reuse_approved": asset.reuse_approved,
                 "illustrative_only": asset.illustrative_only,
                 "production_action": (
-                    "eligible_for_editorial_visual_review"
-                    if asset.reuse_approved
+                    "eligible_for_producer_review_as_labelled_illustration"
+                    if asset.reuse_approved and asset.illustrative_only
+                    else "eligible_for_producer_review_as_event_specific_visual"
+                    if asset.reuse_approved and not asset.illustrative_only
                     else "hold_pending_rights_and_editorial_review"
+                ),
+                "event_authenticity": (
+                    "illustrative_only_not_event_evidence"
+                    if asset.illustrative_only
+                    else "separately_reviewed_event_specific_media"
                 ),
             } for asset in assets]
             if not visual_cues:
