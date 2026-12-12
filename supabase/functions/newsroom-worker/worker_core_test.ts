@@ -261,6 +261,19 @@ Deno.test("structured observations capture official Nigerian indicators with uni
   }
 });
 
+Deno.test("structured observations reject policy promises and projected prices", () => {
+  const pledge = "The candidate proposed a maximum petrol price of N200 per litre if elected and pledged to cut fuel costs.";
+  const rows = extractObservationCandidates("general", "Campaign promises", pledge + " The proposal was discussed at a public town hall.");
+  if (rows.some(row => row.metric_name === "petrol_pump_price")) {
+    throw new Error("A campaign promise was incorrectly stored as a current petrol price");
+  }
+  const forecast = "The government projected headline inflation at 15 per cent next year as part of its economic plan.";
+  const projectedRows = extractObservationCandidates("general", "Economic forecast", forecast + " Further policy details were discussed in the same announcement.");
+  if (projectedRows.some(row => row.metric_name === "headline_inflation")) {
+    throw new Error("A projected inflation target was incorrectly stored as an observed rate");
+  }
+});
+
 Deno.test("structured observations reject snippets and unrelated numbers", () => {
   const short = extractObservationCandidates("economy", "NBS", "Headline inflation was 18.6%.");
   if (short.length !== 0) throw new Error("Short snippet was treated as a full article");
