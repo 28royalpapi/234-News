@@ -898,39 +898,108 @@ def review_story_link_candidate(
         raise HTTPException(404, "Story link candidate not found")
     if candidate["status"] != "pending_review":
         raise HTTPException(409, "This story link candidate has already been reviewed.")
+
+    # The worker stores a matching evidence row with role candidate_link. Keep
+    # it and the review-queue row synchronised; never create duplicate support.
+    candidate_evidence = db.query(Evidence).filter(
+        Evidence.story_id == candidate["story_id"],
+        Evidence.article_id == candidate["article_id"],
+        Evidence.evidence_role == "candidate_link",
+    ).first()
+
+    separate_dossier_story_id = None
     if payload.decision == "reject":
+        if candidate_evidence:
+            candidate_evidence.evidence_role = "rejected_candidate"
+            candidate_evidence.claim_text = "EDITOR REJECTED CANDIDATE LINK: " + candidate_evidence.claim_text
+        existing_own_evidence = db.query(Evidence).filter(
+            Evidence.article_id == candidate["article_id"],
+            Evidence.evidence_role.in_(["supporting","primary"]),
+        ).first()
+        if existing_own_evidence:
+            separate_dossier_story_id = existing_own_evidence.story_id
+        elif not candidate["feed_summary"] and len(str(candidate["text"] or "").split()) >= 60:
+            new_story = Story(
+                headline=candidate["title"],
+                summary=(
+                    "Unverified source-derived candidate. An editor rejected an earlier "
+                    "association with another dossier; this report is retained separately "
+                    "for independent review."
+                ),
+                category=candidate.get("category") or "general",
+                verification_status="unverified",
+                editorial_status="needs_review",
+                requires_editorial_review=True,
+            )
+            db.add(new_story)
+            db.flush()
+            db.add(Evidence(
+                story_id=new_story.id,
+                article_id=candidate["article_id"],
+                claim_text="Source-reported headline: " + candidate["title"],
+                evidence_excerpt=str(candidate["text"] or "")[:4000],
+                source_url=candidate["original_url"],
+                evidence_role="supporting",
+                independent_source_key=candidate["syndication_group"] or candidate["content_hash"] or "",
+            ))
+            separate_dossier_story_id = new_story.id
+
         db.execute(text("""
             update public.story_link_candidates set status='rejected',reviewed_by=:editor,
             reviewed_at=now(),review_note=:note where id=:id
         """), {"editor": payload.reviewed_by, "note": payload.review_note, "id": candidate_id})
+        db.add(EditorialDecision(
+            story_id=candidate["story_id"],
+            decision="story_link_reject",
+            editor_name=payload.reviewed_by.strip(),
+            reason="Candidate " + candidate_id + ": " + payload.review_note.strip(),
+        ))
         db.commit()
-        return {"reviewed": True, "decision": "rejected", "verification_status_unchanged": True}
+        return {
+            "reviewed": True,
+            "decision": "rejected",
+            "verification_status_unchanged": True,
+            "separate_dossier_story_id": separate_dossier_story_id,
+        }
+
     if candidate["feed_summary"] or len(str(candidate["text"] or "").split()) < 60:
         raise HTTPException(409, "A feed summary or incomplete article cannot corroborate a story.")
-    existing_rows = db.query(Evidence).filter(Evidence.story_id == candidate["story_id"]).all()
+    existing_rows = db.query(Evidence).filter(
+        Evidence.story_id == candidate["story_id"],
+        Evidence.evidence_role.in_(["supporting","primary"]),
+    ).all()
     existing_article_ids = [row.article_id for row in existing_rows if row.article_id]
     if candidate["article_id"] in existing_article_ids:
         raise HTTPException(409, "This article is already linked to the story.")
     existing_articles = db.query(Article).filter(Article.id.in_(existing_article_ids)).all() if existing_article_ids else []
     existing_groups = independent_article_groups(existing_rows, {article.id: article for article in existing_articles})
-    new_group = candidate["syndication_group"] or candidate["content_hash"]
-    if new_group in existing_groups:
+    new_group = candidate["syndication_group"] or candidate["content_hash"] or ""
+    if new_group and new_group in existing_groups:
         raise HTTPException(409, "This article belongs to an already represented syndication group and cannot count as independent corroboration.")
     if payload.evidence_role == "primary" and not (
         candidate["authority_level"] in {"primary", "regulator"}
         or candidate["source_type"] in {"primary_institution", "regulator"}
     ):
         raise HTTPException(409, "Only a registered primary institution or regulator can be linked as primary evidence.")
-    evidence = Evidence(
-        story_id=candidate["story_id"],
-        article_id=candidate["article_id"],
-        claim_text=f"Editorially linked independent report: {candidate['title']}",
-        evidence_excerpt=str(candidate["text"])[:4000],
-        source_url=candidate["original_url"],
-        evidence_role=payload.evidence_role,
-        independent_source_key=new_group,
-    )
-    db.add(evidence)
+
+    if candidate_evidence:
+        evidence = candidate_evidence
+        evidence.evidence_role = payload.evidence_role
+        evidence.claim_text = (
+            "EDITOR ACCEPTED CANDIDATE LINK as " + payload.evidence_role + ": " +
+            evidence.claim_text
+        )
+    else:
+        evidence = Evidence(
+            story_id=candidate["story_id"],
+            article_id=candidate["article_id"],
+            claim_text=f"Editorially linked independent report: {candidate['title']}",
+            evidence_excerpt=str(candidate["text"])[:4000],
+            source_url=candidate["original_url"],
+            evidence_role=payload.evidence_role,
+            independent_source_key=new_group,
+        )
+        db.add(evidence)
     db.flush()
     all_evidence = db.query(Evidence).filter(Evidence.story_id == candidate["story_id"]).all()
     all_ids = [row.article_id for row in all_evidence if row.article_id]
@@ -945,18 +1014,26 @@ def review_story_link_candidate(
     story = db.query(Story).filter(Story.id == candidate["story_id"]).first()
     if payload.evidence_role == "contradictory":
         story.verification_status = "disputed"
-    elif has_primary:
-        story.verification_status = "confirmed_by_primary_evidence"
-    elif len(groups) >= 2:
-        story.verification_status = "corroborated"
-    else:
-        story.verification_status = "developing"
+    elif payload.evidence_role in {"supporting","primary"}:
+        if has_primary:
+            story.verification_status = "confirmed_by_primary_evidence"
+        elif len(groups) >= 2:
+            story.verification_status = "corroborated"
+        else:
+            story.verification_status = "developing"
+    # Context-only links do not change the story's verification status.
     story.editorial_status = "needs_review"
     story.requires_editorial_review = True
     db.execute(text("""
         update public.story_link_candidates set status='accepted',reviewed_by=:editor,
         reviewed_at=now(),review_note=:note where id=:id
     """), {"editor": payload.reviewed_by, "note": payload.review_note, "id": candidate_id})
+    db.add(EditorialDecision(
+        story_id=candidate["story_id"],
+        decision="story_link_accept",
+        editor_name=payload.reviewed_by.strip(),
+        reason="Candidate " + candidate_id + " accepted as " + payload.evidence_role + ": " + payload.review_note.strip(),
+    ))
     db.commit()
     return {
         "reviewed": True,
