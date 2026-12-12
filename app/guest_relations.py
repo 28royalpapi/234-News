@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import APP_ENV, NEWSROOM_API_KEY
 from app.db import get_db
 from app.services.guest_discovery import discover_professional_candidates
+from app.services.guest_mailbox import fetch_unread_guest_replies, mark_guest_reply_seen
 from app.services.guest_relations import (
     build_invitation_body, canonical_contact_hash, classify_guest_reply,
     is_public_https_source, send_smtp_message, validate_public_professional_email,
@@ -383,6 +384,65 @@ def approve_and_send_invitation(invitation_id: str, payload: InvitationApproval,
            "details": __import__("json").dumps({"invitation_id": invitation_id, "smtp_message_id": message_id})})
     db.commit()
     return {"sent": True, "status": "sent", "delivery_status": "not_confirmed", "message_id": message_id}
+
+@router.post("/mailbox/poll", dependencies=[Depends(require_guest_operator)])
+def poll_guest_mailbox(limit: int = Query(default=30, ge=1, le=100), db: Session = Depends(get_db)):
+    try:
+        messages, mailbox = fetch_unread_guest_replies(limit)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"Guest mailbox polling failed: {exc}") from exc
+    processed = 0
+    duplicates = 0
+    unmatched = 0
+    errors = []
+    try:
+        for message in messages:
+            thread_ids = list(dict.fromkeys([message.thread_id, *message.references]))
+            invitation = None
+            for thread_id in thread_ids:
+                invitation = db.execute(text("""
+                    select id from public.guest_invitations
+                    where lower(provider_message_id)=lower(:mid)
+                    limit 1
+                """), {"mid": thread_id}).mappings().first()
+                if invitation:
+                    break
+            if not invitation:
+                # Unknown mail stays unread for manual triage; never treat arbitrary inbound mail as a guest reply.
+                unmatched += 1
+                continue
+            response_mid = message.message_id or f"imap:{message.uid}:{message.thread_id}"
+            try:
+                result = ingest_guest_response(GuestResponseInput(
+                    invitation_id=invitation["id"],
+                    provider_message_id=response_mid,
+                    thread_id=message.thread_id,
+                    subject=message.subject,
+                    body=message.body,
+                    received_at=message.received_at,
+                ), db)
+                if result.get("duplicate"):
+                    duplicates += 1
+                else:
+                    processed += 1
+                mark_guest_reply_seen(mailbox, message.uid)
+            except Exception as exc:
+                errors.append({"uid": message.uid, "error": str(exc)[:600]})
+    finally:
+        try:
+            mailbox.logout()
+        except Exception:
+            pass
+    return {
+        "messages_checked": len(messages),
+        "responses_processed": processed,
+        "duplicates": duplicates,
+        "unmatched_left_unread": unmatched,
+        "errors": errors,
+        "booking_confirmed_automatically": False,
+    }
 
 @router.post("/responses/ingest", status_code=201, dependencies=[Depends(require_guest_operator)])
 def ingest_guest_response(payload: GuestResponseInput, db: Session = Depends(get_db)):
