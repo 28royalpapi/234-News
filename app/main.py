@@ -36,6 +36,7 @@ from app.services.verification import (
     approval_allowed, independent_article_groups, has_primary_source_evidence,
 )
 from app.services.rundown import generate_draft_rundown
+from app.services.visual_rights import validate_visual_clearance
 from app.services.scheduler import (
     SCHEDULER_HEARTBEAT_KEY, start_scheduler, stop_scheduler, sync_upcoming_occurrences, scheduler,
 )
@@ -2072,21 +2073,10 @@ def review_visual_asset(
         "event_date_checked_or_unavailable": payload.event_date_checked_or_unavailable,
     }
     if payload.decision == "approve":
-        missing = [name for name, passed in checks.items() if not passed]
-        if missing:
-            raise HTTPException(
-                409,
-                "Visual clearance is blocked. Complete all checks: " + ", ".join(missing),
-            )
-        approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
-        if asset.licence_status not in approved_licences:
-            raise HTTPException(409, "Unknown, restricted or unreviewable licences cannot be cleared")
-        if not asset.source_page_url or not asset.source_page_url.startswith(("https://", "http://")):
-            raise HTTPException(409, "The original source page must be recorded")
-        if not (asset.attribution_requirements or "").strip():
-            raise HTTPException(409, "Document the attribution required by the creator or licence")
-        if asset.licence_status != "permission_granted" and not asset.license_url:
-            raise HTTPException(409, "The applicable licence URL is required")
+        try:
+            validate_visual_clearance(asset, checks)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         asset.reuse_approved = True
     else:
         asset.reuse_approved = False
