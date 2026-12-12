@@ -924,7 +924,7 @@ document.addEventListener("click", async (event) => {
     }
     candidateButton.disabled = true;
     try {
-      await api("/api/evidence/"+encodeURIComponent(evidenceId)+"/review",{
+      const reviewResult = await api("/api/evidence/"+encodeURIComponent(evidenceId)+"/review",{
         method:"POST",
         body:JSON.stringify({
           decision:candidateButton.dataset.decision,
@@ -933,9 +933,13 @@ document.addEventListener("click", async (event) => {
           reason
         })
       });
-      showToast("Candidate source link review recorded in the dossier history.");
       const storyId = candidateButton.closest(".selected-dossier-card")?.dataset.storyId;
-      renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(storyId)));
+      showToast(reviewResult.separate_dossier_story_id
+        ? "The link was rejected and the article was retained in its own unverified dossier."
+        : "Candidate source link review recorded in the dossier history.");
+      renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(
+        reviewResult.separate_dossier_story_id || storyId
+      )));
       await refresh();
     } catch(error) {
       showToast("Evidence review was not saved: "+error.message);
