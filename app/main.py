@@ -886,7 +886,7 @@ def review_story_link_candidate(
     candidate = db.execute(text("""
         select c.*,s.id as story_id,a.id as article_id,a.source_id,a.text,a.title,
                a.original_url,a.publisher,a.feed_summary,a.syndication_group,a.content_hash,
-               src.authority_level,src.source_type
+               src.authority_level,src.source_type,src.category as source_category
         from public.story_link_candidates c
         join public.stories s on s.id=c.candidate_story_id
         join public.articles a on a.id=c.candidate_article_id
@@ -926,7 +926,7 @@ def review_story_link_candidate(
                     "association with another dossier; this report is retained separately "
                     "for independent review."
                 ),
-                category=candidate.get("category") or "general",
+                category=candidate["source_category"] or "general",
                 verification_status="unverified",
                 editorial_status="needs_review",
                 requires_editorial_review=True,
@@ -1297,6 +1297,20 @@ def review_candidate_evidence(
         editor_name=payload.editor_name.strip(),
         reason="Evidence " + evidence.id + ": " + payload.reason.strip(),
     )
+    # Keep the operator's dedicated story-link review queue aligned with
+    # dossier-level candidate decisions.
+    db.execute(text("""
+        update public.story_link_candidates
+        set status=:status,reviewed_by=:editor,reviewed_at=now(),review_note=:note
+        where candidate_story_id=:story and candidate_article_id=:article
+          and status='pending_review'
+    """), {
+        "status": "accepted" if payload.decision == "accept" else "rejected",
+        "editor": payload.editor_name.strip(),
+        "note": payload.reason.strip(),
+        "story": evidence.story_id,
+        "article": evidence.article_id,
+    })
     db.add(audit)
     db.commit()
     db.refresh(evidence)
