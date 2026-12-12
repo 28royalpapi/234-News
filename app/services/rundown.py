@@ -215,10 +215,9 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
             if facts:
                 segment.facts = facts
                 segment.evidence_refs = refs
-            if visual_cues and (
-                not segment.visual_cues
-                or all(cue.get("kind") == "visual_research_gap" for cue in segment.visual_cues)
-            ):
+            if visual_cues:
+                # Rights review and event-authenticity decisions can change after
+                # initial rundown creation; refresh the cue metadata for empty scripts.
                 segment.visual_cues = visual_cues
             if not segment.editorial_status:
                 segment.editorial_status = editorial_status
