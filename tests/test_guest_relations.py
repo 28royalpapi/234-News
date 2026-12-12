@@ -1,3 +1,4 @@
+from app.services.guest_discovery import _public_candidate_url
 from app.services.guest_relations import (
     build_invitation_body,
     canonical_contact_hash,
@@ -36,3 +37,10 @@ def test_invitation_is_transparent_and_does_not_claim_booking():
     assert "AI assistance" in text
     assert "No booking is confirmed" in text
     assert "Dr Example" in text
+
+def test_guest_discovery_rejects_local_private_and_non_https_targets():
+    assert not _public_candidate_url("http://university.edu.ng/staff")
+    assert not _public_candidate_url("https://localhost/staff")
+    assert not _public_candidate_url("https://127.0.0.1/private")
+    assert not _public_candidate_url("https://192.168.1.20/private")
+    assert not _public_candidate_url("https://internal.local/staff")
