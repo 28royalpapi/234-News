@@ -15,6 +15,7 @@ import {
   scoreForDesk,
   segmentDurations,
   stripHtml,
+  syndicationTextSimilarity,
 } from "./worker_core.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
@@ -477,20 +478,28 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
     return {id:existingResult.data.id, saved:false};
   }
 
-  const [sameHeadline,sameContent] = await Promise.all([
-    supabase.from("articles").select("id,syndication_group,content_hash")
-      .eq("title_signature",titleSignature).limit(1).maybeSingle(),
+  const [sameHeadlineResult,sameContent] = await Promise.all([
+    supabase.from("articles").select("id,source_id,syndication_group,content_hash,text,feed_summary")
+      .eq("title_signature",titleSignature).limit(20),
     supabase.from("articles").select("id,syndication_group,content_hash")
       .eq("content_hash",contentHash).limit(1).maybeSingle(),
   ]);
-  if (sameHeadline.error) throw sameHeadline.error;
+  if (sameHeadlineResult.error) throw sameHeadlineResult.error;
   if (sameContent.error) throw sameContent.error;
+  const syndicatedMatch = isFullArticle
+    ? (sameHeadlineResult.data || []).find(existing =>
+        !existing.feed_summary &&
+        syndicationTextSimilarity(text, String(existing.text || "")) >= 0.78
+      )
+    : null;
+  // Exact or near-identical reporting shares a syndication group. Same headline
+  // with materially different full text remains a distinct evidence group.
   const syndicationGroup =
-    sameHeadline.data?.syndication_group ||
     sameContent.data?.syndication_group ||
-    sameHeadline.data?.content_hash ||
     sameContent.data?.content_hash ||
-    titleSignature;
+    syndicatedMatch?.syndication_group ||
+    syndicatedMatch?.content_hash ||
+    contentHash;
   const article: ArticleItem = {
     id: crypto.randomUUID(),
     source_id:source.id,
