@@ -55,6 +55,7 @@ jobs:
           from pathlib import Path
           from datetime import datetime, timezone
           from fastapi.testclient import TestClient
+          from app.db import SessionLocal
           from app.main import app
 
           assert app.title == "234 Newsroom API"
