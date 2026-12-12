@@ -1643,7 +1643,7 @@ Deno.serve(async (request: Request) => {
     articles_saved:0,findings_created:0,briefs_written:0,visual_assets_saved:0,
     rundowns_created:0,archives_created:0,
     backfill_articles_checked:0,backfill_story_links_processed:0,
-    backfill_observations_processed:0,backfill_failures:0,
+    backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
   };
   try {
     const backfill = await runArticleEditorialBackfill(20);
