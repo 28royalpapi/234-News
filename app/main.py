@@ -193,6 +193,11 @@ async def health(db: Session = Depends(get_db)):
         "articles_saved": 0,
         "findings_created": 0,
         "briefs_written": 0,
+        "backfill_articles_checked": 0,
+        "backfill_story_links_processed": 0,
+        "backfill_observations_processed": 0,
+        "backfill_skipped_inconsistent": 0,
+        "backfill_failures": 0,
     }
     try:
         cron_row = db.execute(text(
@@ -202,7 +207,9 @@ async def health(db: Session = Depends(get_db)):
         autonomous_worker["scheduled"] = bool(cron_row["scheduled"]) if cron_row else False
         latest_run = db.execute(text(
             "select id, started_at, completed_at, status, tasks_claimed, "
-            "tasks_completed, tasks_failed, articles_saved, findings_created, briefs_written "
+            "tasks_completed, tasks_failed, articles_saved, findings_created, briefs_written, "
+            "backfill_articles_checked, backfill_story_links_processed, "
+            "backfill_observations_processed, backfill_skipped_inconsistent, backfill_failures "
             "from public.newsroom_worker_runs order by started_at desc limit 1"
         )).mappings().first()
         if latest_run:
@@ -220,6 +227,9 @@ async def health(db: Session = Depends(get_db)):
             for key in (
                 "tasks_claimed", "tasks_completed", "tasks_failed",
                 "articles_saved", "findings_created", "briefs_written",
+                "backfill_articles_checked", "backfill_story_links_processed",
+                "backfill_observations_processed", "backfill_skipped_inconsistent",
+                "backfill_failures",
             ):
                 autonomous_worker[key] = int(latest_run[key] or 0)
             if latest_run["completed_at"] is None:
