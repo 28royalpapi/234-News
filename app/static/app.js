@@ -285,9 +285,9 @@ function renderSavedVisualAssets(rows) {
       (row.illustrative_only ? " · ILLUSTRATIVE" : " · event authenticity unconfirmed")+'</div>'+
       '<p>'+esc(row.relevance || "")+'</p>'+
       '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">Licence details</a></p>'+
-      (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
-        (canReview ?
-        '<details class="visual-rights-review"><summary>Record broadcast-use review</summary>'+
+      (row.reuse_approved ? '<span class="status-pill status-good">Reuse rights reviewed</span>' : '')+
+      (canReview ?
+        '<details class="visual-rights-review"><summary>Review rights and event authenticity</summary>'+
         '<label>Reviewing editor<input class="visual-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
         '<label><input class="visual-check-source" type="checkbox"> I opened and checked the original source page.</label>'+
         '<label><input class="visual-check-licence" type="checkbox"> I checked the applicable licence and its reuse conditions.</label>'+
@@ -296,8 +296,16 @@ function renderSavedVisualAssets(rows) {
         '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
         '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
         '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.id)+'" type="button">Approve reuse with attribution</button>'+
+        '<fieldset><legend>Optional: confirm this media depicts the reported event</legend>'+
+        '<label><input class="visual-event-date-confirmed" type="checkbox"> The date of the depicted event/media is documented and matches this story.</label>'+
+        '<label><input class="visual-event-location-confirmed" type="checkbox"> The location is documented and matches this story.</label>'+
+        '<label><input class="visual-event-depicts" type="checkbox"> I confirmed this asset actually depicts the reported event, not merely the same topic or location.</label></fieldset>'+
+        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.id)+'" type="button">Approve reuse with attribution</button>'+
         '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(row.id)+'" type="button">Reject reuse</button></details>'
-        : '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
+        : '<small class="muted">A human rights review is required before broadcast reuse.</small>')+
+      (row.reuse_approved && row.illustrative_only && canReview ?
+        '<button class="button button-secondary verify-event-visual" data-asset-id="'+esc(row.id)+'" type="button">Remove illustrative label only after event verification</button>'
+        : '')+
       '</div></article>';
   }).join("");
 }
@@ -622,6 +630,36 @@ function renderVisualCandidates(rows) {
 
 
 document.addEventListener("click", async (event) => {
+  const authenticityButton = event.target.closest(".verify-event-visual");
+  if (authenticityButton) {
+    const card = authenticityButton.closest(".media-candidate");
+    const assetId = authenticityButton.dataset.assetId;
+    const confirmed = {
+      event_date_confirmed:Boolean(card?.querySelector(".visual-event-date-confirmed")?.checked),
+      event_location_confirmed:Boolean(card?.querySelector(".visual-event-location-confirmed")?.checked),
+      depicts_reported_event:Boolean(card?.querySelector(".visual-event-depicts")?.checked)
+    };
+    if (Object.values(confirmed).some(value=>!value)) {
+      showToast("Event-specific use is blocked until date, location and depiction are all confirmed.");
+      return;
+    }
+    authenticityButton.disabled = true;
+    try {
+      const result = await api("/api/visual-assets/"+encodeURIComponent(assetId),{
+        method:"PATCH",
+        body:JSON.stringify({illustrative_only:false})
+      });
+      showToast(result.illustrative_only === false
+        ? "Event authenticity review recorded; rights clearance remains separate."
+        : "Event-specific use is still blocked.");
+      await refresh();
+    } catch(error) {
+      authenticityButton.disabled = false;
+      showToast("Event authenticity was not approved: "+error.message);
+    }
+    return;
+  }
+
   const button = event.target.closest(".review-visual");
   if (!button) return;
   const card = button.closest(".media-candidate");
@@ -636,6 +674,9 @@ document.addEventListener("click", async (event) => {
     attribution_checked:Boolean(card?.querySelector(".visual-check-attribution")?.checked),
     event_relevance_checked:Boolean(card?.querySelector(".visual-check-relevance")?.checked),
     event_date_checked_or_unavailable:Boolean(card?.querySelector(".visual-check-date")?.checked),
+    event_date_confirmed:Boolean(card?.querySelector(".visual-event-date-confirmed")?.checked),
+    event_location_confirmed:Boolean(card?.querySelector(".visual-event-location-confirmed")?.checked),
+    depicts_reported_event:Boolean(card?.querySelector(".visual-event-depicts")?.checked),
     notes
   };
   if (!reviewerName || reviewerName.length < 2 || !notes || notes.length < 8) {
