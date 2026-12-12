@@ -528,6 +528,8 @@ function renderObservations(rows) {
           corroborators.map(other => '<option value="'+esc(other.id)+'">'+esc(other.source)+' · '+esc(other.source_url)+'</option>').join("")+
           '</select></label>'
         : '<div class="article-meta">No matching observation from a second registered publisher is available. Verification is blocked until independent corroboration exists.</div>');
+    const corroboratingCheck = row.is_primary_source ? "" :
+      '<label><input type="checkbox" class="observation-check-corroborating" data-observation-id="'+esc(row.id)+'"> I checked the independent source and confirmed its metric, value, unit and period match.</label>';
     const review = verified
       ? '<span class="status-pill status-good">Verified by editor</span>'
       : '<details class="observation-review"><summary>Review and verify this observation</summary>'+
@@ -536,7 +538,7 @@ function renderObservations(rows) {
         '<label><input type="checkbox" class="observation-check-metric" data-observation-id="'+esc(row.id)+'"> I checked that the metric label describes the reported value.</label>'+
         '<label><input type="checkbox" class="observation-check-unit" data-observation-id="'+esc(row.id)+'"> I checked the unit and scale.</label>'+
         '<label><input type="checkbox" class="observation-check-period" data-observation-id="'+esc(row.id)+'"> I checked the reference period, or confirmed it is unavailable.</label>'+
-        corroborationControl+
+        corroborationControl+corroboratingCheck+
         '<label>Review note<textarea class="observation-review-note" data-observation-id="'+esc(row.id)+'" rows="2" maxlength="3000" placeholder="Explain what you checked and any limitations."></textarea></label>'+
         '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="verify" type="button">Verify observation</button>'+
         '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="reject" type="button">Reject observation</button></details>';
@@ -587,6 +589,7 @@ document.addEventListener("click", async (event) => {
         metric_label_checked:checked(".observation-check-metric"),
         unit_checked:checked(".observation-check-unit"),
         reference_period_checked:checked(".observation-check-period"),
+        corroborating_source_checked:checked(".observation-check-corroborating"),
         corroborating_observation_id:corroboration,
         review_note:reviewNote
       })
