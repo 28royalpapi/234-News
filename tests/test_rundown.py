@@ -163,6 +163,22 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
         assert rows[0].transition_instructions.startswith("Open on presenter")
         assert all(cue.get("asset_id") != candidate_visual.id for cue in rows[0].visual_cues)
 
+        # Reuse clearance may allow a still image to appear as a clearly labelled
+        # illustration without converting it into evidence of the current event.
+        visual.reuse_approved = True
+        db.commit()
+        refreshed_visual = generate_draft_rundown(db, occurrence)
+        refreshed_visual_rows = db.query(RundownSegment).filter(
+            RundownSegment.rundown_id == refreshed_visual.id
+        ).order_by(RundownSegment.position).all()
+        assert refreshed_visual_rows[0].visual_cues[0]["production_action"] == (
+            "eligible_for_producer_review_as_labelled_illustration"
+        )
+        assert refreshed_visual_rows[0].visual_cues[0]["illustrative_only"] is True
+        assert refreshed_visual_rows[0].visual_cues[0]["event_authenticity"] == (
+            "illustrative_only_not_event_evidence"
+        )
+
         # A later research checkpoint may refresh the rundown but must never
         # replace narration already entered by an editor.
         rows[0].narration = "Editor-approved wording remains intact after research refresh."
