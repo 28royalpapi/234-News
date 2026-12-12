@@ -82,6 +82,7 @@ jobs:
           assert "/api/source-health" in paths
           assert "/api/guest-relations/summary" in paths
           assert "/api/guest-relations/discover" in paths
+          assert "/api/guest-relations/guests/{guest_id}/research" in paths
           assert "/api/guest-relations/guests" in paths
           assert "/api/guest-relations/invitations" in paths
           assert "/api/guest-relations/mailbox/poll" in paths
