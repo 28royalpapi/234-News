@@ -511,7 +511,7 @@ function renderObservations(rows) {
     const freshness = row.freshness || {};
     const label = row.freshness_classification || freshness.classification || "timestamp_unknown";
     const warning = ["stale","delayed","timestamp_unknown","future_timestamp_review"].includes(label);
-    const source = /^https?:\\/\\//i.test(row.source_url || "") ? row.source_url : "#";
+    const source = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
     const verified = Boolean(row.verification_timestamp);
     const corroborators = rows.filter(other =>
       other.id !== row.id &&
