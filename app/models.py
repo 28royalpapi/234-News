@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
-    Boolean, DateTime, ForeignKey, Integer, JSON, SmallInteger,
+    Boolean, DateTime, ForeignKey, Integer, JSON, Numeric, SmallInteger,
     String, Text, Time, UniqueConstraint, Index
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -192,6 +192,25 @@ class Evidence(Base):
     source_url: Mapped[str] = mapped_column(String(1500))
     evidence_role: Mapped[str] = mapped_column(String(40), default="supporting")
     independent_source_key: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StoryLinkCandidate(Base):
+    __tablename__ = "story_link_candidates"
+    __table_args__ = (
+        UniqueConstraint("candidate_story_id", "candidate_article_id"),
+        Index("ix_story_link_candidates_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    candidate_story_id: Mapped[str] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"))
+    candidate_article_id: Mapped[str] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"))
+    match_score: Mapped[float] = mapped_column(Numeric(5, 2), default=0)
+    match_reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(32), default="pending_review")
+    reviewed_by: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
