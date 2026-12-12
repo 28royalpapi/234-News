@@ -477,6 +477,36 @@ export function extractObservationCandidates(
 }
 
 
+const STORY_TITLE_STOPWORDS = new Set([
+  "about","after","amid","among","and","are","around","before","being","been","between",
+  "but","could","from","have","into","its","more","over","says","said","that","the","their",
+  "them","there","these","this","through","under","was","were","will","with","would","what",
+  "when","where","which","while","who","why","how","for","has","had","not","also","than",
+  "nigeria","nigerian","africa","african",
+]);
+
+/**
+ * Conservative title-only story linking. A match is a candidate for shared
+ * dossier evidence, never a verification decision. It deliberately favours
+ * precision over recall to avoid merging unrelated reports.
+ */
+export function scoreRelatedStoryTitles(first: string, second: string): number {
+  const tokens = (value: string) => new Set(
+    String(value || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(token =>
+      !STORY_TITLE_STOPWORDS.has(token)
+    ) || [],
+  );
+  const a = tokens(first);
+  const b = tokens(second);
+  if (a.size < 2 || b.size < 2) return 0;
+  const shared = [...a].filter(token => b.has(token)).length;
+  if (shared < 2) return 0;
+  const dice = (2 * shared) / (a.size + b.size);
+  const overlap = shared / Math.min(a.size, b.size);
+  return Math.round(Math.max(dice, overlap * 0.85) * 100) / 100;
+}
+
+
 export function observationFreshnessWindowMinutes(metricName: string): number {
   switch (metricName) {
     case "electricity_generation":
