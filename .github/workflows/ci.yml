@@ -40,6 +40,7 @@ jobs:
           node --check app/static/guest-relations.js
           node --check app/static/guest-meeting.js
           node --check app/static/meeting-producer.js
+          node --check app/static/story-link-review.js
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
@@ -82,6 +83,8 @@ jobs:
           assert "/api/rundowns" in paths
           assert "/api/visual-assets" in paths
           assert "/api/source-health" in paths
+          assert "/api/story-link-candidates/{candidate_id}/review" in paths
+          assert "/api/story-link-candidates" in paths
           assert "/api/guest-relations/summary" in paths
           assert "/api/guest-relations/discover" in paths
           assert "/api/guest-relations/guests/{guest_id}/research" in paths
@@ -108,12 +111,14 @@ jobs:
           dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
           dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
           guest_dashboard_js = Path("app/static/guest-relations.js").read_text(encoding="utf-8")
+          story_link_review_js = Path("app/static/story-link-review.js").read_text(encoding="utf-8")
           guest_meeting_js = Path("app/static/guest-meeting.js").read_text(encoding="utf-8")
           producer_meeting_js = Path("app/static/meeting-producer.js").read_text(encoding="utf-8")
           for panel_id in ("weekly-timetable", "pipeline", "rundowns", "archives",
                            "story-dossiers", "briefs", "findings", "visuals", "sources", "guest-relations"):
               assert f'id="{panel_id}"' in dashboard_html
           assert "refreshGuestRelations" in guest_dashboard_js
+          assert "refreshStoryLinkCandidates" in story_link_review_js
           assert "review-guest-response" in guest_dashboard_js
           assert "record-guest-time" in guest_dashboard_js
           assert "confirm-guest-booking" in guest_dashboard_js
