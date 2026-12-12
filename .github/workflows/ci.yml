@@ -85,6 +85,9 @@ jobs:
           assert "/api/rundowns" in paths
           assert "/api/visual-assets" in paths
           assert "/api/source-health" in paths
+          assert "/api/observations" in paths
+          assert "/api/observations/{observation_id}/review" in paths
+          assert "/api/observations/{observation_id}/review-history" in paths
           assert "/api/story-link-candidates/{candidate_id}/review" in paths
           assert "/api/story-link-candidates" in paths
           assert "/api/guest-relations/summary" in paths
@@ -171,7 +174,7 @@ jobs:
                   "scope": desk["scope"], "active": desk["active"],
               })
               assert desk_update.status_code == 200
-              source = client.get("/api/sources").json()[0]
+              source = next(row for row in client.get("/api/sources").json() if row["authority_level"] in ("primary", "regulator"))
               source_update = client.patch(f"/api/sources/{source['id']}", json={
                   "active": source["active"],
                   "crawl_interval_minutes": source["crawl_interval_minutes"],
@@ -197,6 +200,94 @@ jobs:
               )
               assert persisted_observation["freshness_classification"] == "stale"
               assert persisted_observation["freshness"]["classification"] == "stale"
+              assert persisted_observation["review_status"] == "awaiting_editorial_verification"
+
+              primary_review = client.post(
+                  f"/api/observations/{observation_response.json()['id']}/review",
+                  json={
+                      "decision": "verify",
+                      "reviewer_name": "CI Data Editor",
+                      "source_page_checked": True,
+                      "metric_label_checked": True,
+                      "unit_checked": True,
+                      "reference_period_checked": True,
+                      "review_note": "Checked the registered primary source page, metric definition, unit and reporting period.",
+                  },
+              )
+              assert primary_review.status_code == 200, primary_review.text
+              assert primary_review.json()["verified"] is True
+              review_history = client.get(
+                  f"/api/observations/{observation_response.json()['id']}/review-history"
+              )
+              assert review_history.status_code == 200
+              assert len(review_history.json()) == 1
+              assert review_history.json()[0]["reviewer_name"] == "CI Data Editor"
+              assert review_history.json()[0]["decision"] == "verified"
+
+              # Secondary data is not verified from one publisher alone. A
+              # matching figure from a different registered domain is required.
+              from app.models import Source
+              db = SessionLocal()
+              try:
+                  secondary_a = Source(
+                      name="CI Secondary Market A", url="https://market-a.ci.example/",
+                      source_type="news_publisher", category="finance",
+                      authority_level="secondary",
+                  )
+                  secondary_b = Source(
+                      name="CI Secondary Market B", url="https://market-b.ci.example/",
+                      source_type="news_publisher", category="finance",
+                      authority_level="secondary",
+                  )
+                  db.add_all([secondary_a, secondary_b])
+                  db.commit()
+                  secondary_a_id, secondary_b_id = secondary_a.id, secondary_b.id
+              finally:
+                  db.close()
+              secondary_a_observation = client.post("/api/observations", json={
+                  "source_id": secondary_a_id,
+                  "metric_name": "CI independently reported exchange rate",
+                  "value_text": "1,455",
+                  "unit": "NGN per USD",
+                  "reference_period": "11 December 2026",
+                  "source_url": "https://market-a.ci.example/rate",
+                  "published_at": datetime.now(timezone.utc).isoformat(),
+                  "freshness_window_minutes": 1440,
+              })
+              secondary_b_observation = client.post("/api/observations", json={
+                  "source_id": secondary_b_id,
+                  "metric_name": "CI independently reported exchange rate",
+                  "value_text": "1455",
+                  "unit": "NGN per USD",
+                  "reference_period": "11 December 2026",
+                  "source_url": "https://market-b.ci.example/rate",
+                  "published_at": datetime.now(timezone.utc).isoformat(),
+                  "freshness_window_minutes": 1440,
+              })
+              assert secondary_a_observation.status_code == 200
+              assert secondary_b_observation.status_code == 200
+              review_payload = {
+                  "decision": "verify",
+                  "reviewer_name": "CI Data Editor",
+                  "source_page_checked": True,
+                  "metric_label_checked": True,
+                  "unit_checked": True,
+                  "reference_period_checked": True,
+                  "review_note": "Compared two independent publishers and confirmed the same value, unit and period.",
+              }
+              single_source_review = client.post(
+                  f"/api/observations/{secondary_a_observation.json()['id']}/review",
+                  json=review_payload,
+              )
+              assert single_source_review.status_code == 409
+              review_payload["corroborating_observation_id"] = secondary_b_observation.json()["id"]
+              corroborated_review = client.post(
+                  f"/api/observations/{secondary_a_observation.json()['id']}/review",
+                  json=review_payload,
+              )
+              assert corroborated_review.status_code == 200, corroborated_review.text
+              assert corroborated_review.json()["verified"] is True
+              assert corroborated_review.json()["corroborating_observation_id"] == secondary_b_observation.json()["id"]
               occurrence_rows = client.get("/api/occurrences?days=8").json()
               task_rows = client.get("/api/tasks?limit=500").json()
               assignment_rows = client.get("/api/assignments?limit=500").json()
