@@ -503,28 +503,101 @@ function renderSources(data) {
 }
 function renderObservations(rows) {
   if (!rows.length) {
-    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. Recorded figures will show their source time and freshness classification here.</div>';
+    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. New extracted values remain unverified until the source, metric, unit and reporting period are checked.</div>';
     return;
   }
+  const valueKey = value => String(value || "").replace(/[\\s,]/g,"").trim();
   $("data-observations").innerHTML = rows.map(row => {
     const freshness = row.freshness || {};
     const label = row.freshness_classification || freshness.classification || "timestamp_unknown";
     const warning = ["stale","delayed","timestamp_unknown","future_timestamp_review"].includes(label);
-    const source = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
+    const source = /^https?:\\/\\//i.test(row.source_url || "") ? row.source_url : "#";
+    const verified = Boolean(row.verification_timestamp);
+    const corroborators = rows.filter(other =>
+      other.id !== row.id &&
+      other.source_id !== row.source_id &&
+      other.metric_name === row.metric_name &&
+      valueKey(other.value) === valueKey(row.value) &&
+      String(other.unit || "").trim().toLowerCase() === String(row.unit || "").trim().toLowerCase() &&
+      String(other.reference_period || "").trim().toLowerCase() === String(row.reference_period || "").trim().toLowerCase()
+    );
+    const corroborationControl = row.is_primary_source
+      ? '<div class="article-meta">Registered primary/regulator source: a second publisher is not required, but all four editorial checks are.</div>'
+      : (corroborators.length
+        ? '<label>Independent matching observation<select class="observation-corroboration" data-observation-id="'+esc(row.id)+'"><option value="">Choose a second source</option>'+
+          corroborators.map(other => '<option value="'+esc(other.id)+'">'+esc(other.source)+' · '+esc(other.source_url)+'</option>').join("")+
+          '</select></label>'
+        : '<div class="article-meta">No matching observation from a second registered publisher is available. Verification is blocked until independent corroboration exists.</div>');
+    const review = verified
+      ? '<span class="status-pill status-good">Verified by editor</span>'
+      : '<details class="observation-review"><summary>Review and verify this observation</summary>'+
+        '<label>Reviewing editor<input class="observation-reviewer" data-observation-id="'+esc(row.id)+'" maxlength="180" placeholder="Editor name"></label>'+
+        '<label><input type="checkbox" class="observation-check-source" data-observation-id="'+esc(row.id)+'"> I opened and checked the original source page.</label>'+
+        '<label><input type="checkbox" class="observation-check-metric" data-observation-id="'+esc(row.id)+'"> I checked that the metric label describes the reported value.</label>'+
+        '<label><input type="checkbox" class="observation-check-unit" data-observation-id="'+esc(row.id)+'"> I checked the unit and scale.</label>'+
+        '<label><input type="checkbox" class="observation-check-period" data-observation-id="'+esc(row.id)+'"> I checked the reference period, or confirmed it is unavailable.</label>'+
+        corroborationControl+
+        '<label>Review note<textarea class="observation-review-note" data-observation-id="'+esc(row.id)+'" rows="2" maxlength="3000" placeholder="Explain what you checked and any limitations."></textarea></label>'+
+        '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="verify" type="button">Verify observation</button>'+
+        '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="reject" type="button">Reject observation</button></details>';
     return '<article class="article-item">'+
-      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+'</div>'+
+      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+' · '+esc(row.review_status || "awaiting editorial verification")+'</div>'+
       '<strong>'+esc(row.metric_name)+': '+esc(row.value)+' '+esc(row.unit || "")+'</strong>'+
       (row.reference_period ? '<div class="article-meta">Reference period: '+esc(row.reference_period)+'</div>' : '')+
       '<div class="article-meta">Published: '+esc(row.publication_timestamp ? dateLabel(row.publication_timestamp)+" "+timeLabel(row.publication_timestamp)+" WAT" : "not supplied")+
       ' · Retrieved: '+esc(dateLabel(row.retrieval_timestamp)+" "+timeLabel(row.retrieval_timestamp)+" WAT")+
       (row.verification_timestamp ? ' · Verified: '+esc(dateLabel(row.verification_timestamp)+" "+timeLabel(row.verification_timestamp)+" WAT") : '')+
       '</div>'+
-      '<div class="article-meta">'+(warning ? 'Review warning · ' : '')+
+      '<div class="article-meta">'+(warning ? 'Freshness warning · ' : '')+
       'Age: '+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Number(freshness.age_minutes)+" minutes")+
       ' · freshness window '+Number(row.freshness_window_minutes)+' minutes · reported delay '+Number(row.reported_delay_minutes)+' minutes</div>'+
-      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a></article>';
+      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a>'+
+      '<div class="article-meta">'+review+'</div></article>';
   }).join("");
 }
+
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".review-observation");
+  if (!button) return;
+  const id = button.dataset.observationId;
+  const card = button.closest(".article-item");
+  const reviewer = card?.querySelector(".observation-reviewer")?.value.trim();
+  const reviewNote = card?.querySelector(".observation-review-note")?.value.trim();
+  if (!reviewer || reviewer.length < 2 || !reviewNote || reviewNote.length < 10) {
+    showToast("Enter the reviewing editor and a meaningful review note.");
+    return;
+  }
+  const checked = selector => Boolean(card?.querySelector(selector)?.checked);
+  const corroboration = card?.querySelector(".observation-corroboration")?.value || null;
+  if (button.dataset.decision === "verify" &&
+      (!checked(".observation-check-source") || !checked(".observation-check-metric") ||
+       !checked(".observation-check-unit") || !checked(".observation-check-period"))) {
+    showToast("Complete all four source and metric checks before verification.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const result = await api("/api/observations/"+encodeURIComponent(id)+"/review",{
+      method:"POST",
+      body:JSON.stringify({
+        decision:button.dataset.decision,
+        reviewer_name:reviewer,
+        source_page_checked:checked(".observation-check-source"),
+        metric_label_checked:checked(".observation-check-metric"),
+        unit_checked:checked(".observation-check-unit"),
+        reference_period_checked:checked(".observation-check-period"),
+        corroborating_observation_id:corroboration,
+        review_note:reviewNote
+      })
+    });
+    showToast(result.verified ? "Observation verified with its editorial audit record." : "Observation rejected and retained in the audit history.");
+    await refresh();
+  } catch(error) {
+    showToast("Observation review was not saved: "+error.message);
+    button.disabled = false;
+  }
+});
 
 function renderSourceRegistry(rows) {
   if (!rows.length) {
@@ -550,7 +623,7 @@ async function refresh() {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
       api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
-      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=12")
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=100")
     ]);
     const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
