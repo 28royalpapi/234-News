@@ -23,7 +23,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
+    VisualAsset, VisualAssetReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
 )
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
@@ -1952,6 +1952,17 @@ def create_visual_asset(payload: VisualAssetCreate, db: Session = Depends(get_db
             "licence_status": asset.licence_status}
 
 
+class VisualAssetReviewRequest(BaseModel):
+    decision: str = "approve"
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    source_page_checked: bool = False
+    licence_checked: bool = False
+    attribution_checked: bool = False
+    event_relevance_checked: bool = False
+    event_date_checked_or_unavailable: bool = False
+    notes: str = Field(min_length=8, max_length=3000)
+
+
 class VisualAssetUpdate(BaseModel):
     story_id: str | None = None
     creator: str | None = None
@@ -1982,6 +1993,17 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
         "license_url": updates.get("license_url", asset.license_url),
         "attribution_requirements": updates.get("attribution_requirements", asset.attribution_requirements),
     }
+    if updates.get("reuse_approved") is True:
+        raise HTTPException(
+            409,
+            "Use the explicit visual review endpoint with reviewer identity and completed rights checks.",
+        )
+    if asset.reuse_approved and any(key in updates for key in (
+        "source_page_url", "license_url", "licence_status", "attribution_requirements"
+    )):
+        # Any material rights metadata change invalidates the previous clearance.
+        updates["reuse_approved"] = False
+        resulting["reuse_approved"] = False
     if resulting["reuse_approved"]:
         approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
         if resulting["licence_status"] not in approved_licences:
@@ -2018,6 +2040,69 @@ class ObservationCreate(BaseModel):
     published_at: datetime | None = None
     freshness_window_minutes: int = Field(default=1440, ge=1, le=525600)
     reported_delay_minutes: int = Field(default=0, ge=0, le=525600)
+
+
+@app.post("/api/visual-assets/{asset_id}/review", dependencies=[Depends(require_operator)])
+def review_visual_asset(
+    asset_id: str,
+    payload: VisualAssetReviewRequest,
+    db: Session = Depends(get_db),
+):
+    asset = db.query(VisualAsset).filter(VisualAsset.id == asset_id).first()
+    if not asset:
+        raise HTTPException(404, "Visual asset not found")
+    if payload.decision not in {"approve", "reject"}:
+        raise HTTPException(422, "Decision must be approve or reject")
+
+    checks = {
+        "source_page_checked": payload.source_page_checked,
+        "licence_checked": payload.licence_checked,
+        "attribution_checked": payload.attribution_checked,
+        "event_relevance_checked": payload.event_relevance_checked,
+        "event_date_checked_or_unavailable": payload.event_date_checked_or_unavailable,
+    }
+    if payload.decision == "approve":
+        missing = [name for name, passed in checks.items() if not passed]
+        if missing:
+            raise HTTPException(
+                409,
+                "Visual clearance is blocked. Complete all checks: " + ", ".join(missing),
+            )
+        approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
+        if asset.licence_status not in approved_licences:
+            raise HTTPException(409, "Unknown, restricted or unreviewable licences cannot be cleared")
+        if not asset.source_page_url or not asset.source_page_url.startswith(("https://", "http://")):
+            raise HTTPException(409, "The original source page must be recorded")
+        if not (asset.attribution_requirements or "").strip():
+            raise HTTPException(409, "Document the attribution required by the creator or licence")
+        if asset.licence_status != "permission_granted" and not asset.license_url:
+            raise HTTPException(409, "The applicable licence URL is required")
+        asset.reuse_approved = True
+    else:
+        asset.reuse_approved = False
+
+    review = VisualAssetReview(
+        visual_asset_id=asset.id,
+        reviewer_name=payload.reviewer_name.strip(),
+        decision="approved" if payload.decision == "approve" else "rejected",
+        **checks,
+        notes=payload.notes.strip(),
+    )
+    db.add(review)
+    db.commit()
+    db.refresh(review)
+    return {
+        "review_id": review.id,
+        "asset_id": asset.id,
+        "decision": review.decision,
+        "reuse_approved": asset.reuse_approved,
+        "illustrative_only": asset.illustrative_only,
+        "message": (
+            "Reuse rights reviewed. Illustrative media remains labelled illustrative."
+            if asset.reuse_approved and asset.illustrative_only
+            else "Review recorded; no automatic event-authenticity claim is made."
+        ),
+    }
 
 
 @app.get("/api/observations", dependencies=[Depends(require_operator)])
