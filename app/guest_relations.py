@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import APP_ENV, NEWSROOM_API_KEY
 from app.db import get_db
-from app.services.guest_discovery import discover_professional_candidates
+from app.services.guest_discovery import discover_professional_candidates, verify_public_professional_email_on_source
 from app.services.guest_mailbox import fetch_unread_guest_replies, mark_guest_reply_seen
 from app.services.guest_relations import (
     build_invitation_body, canonical_contact_hash, classify_guest_reply,
@@ -180,11 +180,17 @@ def guest_detail(guest_id: str, db: Session = Depends(get_db)):
             "profile": dict(profile) if profile else None, "contacts": [dict(x) for x in contacts]}
 
 @router.post("/guests", status_code=201, dependencies=[Depends(require_guest_operator)])
-def create_guest(payload: GuestCreate, db: Session = Depends(get_db)):
+async def create_guest(payload: GuestCreate, db: Session = Depends(get_db)):
+    cited_source_urls = {source.source_url for source in payload.sources}
     for contact in payload.contacts:
-        if contact.method_type == "professional_email" and not validate_public_professional_email(contact.contact_value, contact.classification):
-            raise HTTPException(422, "Email must be a source-backed public professional address, not a personal mailbox.")
-        if contact.method_type != "professional_email" and contact.classification != "official_institutional_route":
+        if contact.source_url not in cited_source_urls:
+            raise HTTPException(422, "Every contact method must cite a source URL included in this guest profile.")
+        if contact.method_type == "professional_email":
+            if not validate_public_professional_email(contact.contact_value, contact.classification):
+                raise HTTPException(422, "Email must be a public professional address, not a personal mailbox.")
+            if not await verify_public_professional_email_on_source(contact.contact_value, contact.source_url):
+                raise HTTPException(422, "The email address was not found on the cited public source page; do not guess or infer contact details.")
+        elif contact.classification != "official_institutional_route":
             raise HTTPException(422, "Non-email contact methods must be official institutional routes.")
     guest_id = str(uuid4())
     now = datetime.now(timezone.utc)
