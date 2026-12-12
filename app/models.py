@@ -161,6 +161,8 @@ class Article(Base):
     title_signature: Mapped[str] = mapped_column(String(64))
     syndication_group: Mapped[str | None] = mapped_column(String(64), nullable=True)
     original_publisher_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
+    structured_observations_processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    story_link_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Story(Base):
