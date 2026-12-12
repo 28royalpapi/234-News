@@ -572,7 +572,7 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
         id:crypto.randomUUID(),
         candidate_story_id:storyId,
         candidate_article_id:priorArticleId,
-        match_score:100,
+        match_score:60,
         match_reason:"Exact headline signature from a different registered publisher and a distinct full-article syndication group. This is only a review suggestion; an editor must confirm both articles concern the same event before linking.",
         status:"pending_review",
       }));
