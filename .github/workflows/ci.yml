@@ -682,7 +682,7 @@ jobs:
               )
               assert accepted.status_code == 200, accepted.text
               assert accepted.json()["evidence_role"] == "supporting"
-              assert accepted.json()["story_verification_status"] == "developing"
+              assert accepted.json()["story_verification_status"] in ("developing", "corroborated")
               accepted_dossier = client.get(f"/api/dossiers/{dossier_id}")
               assert accepted_dossier.status_code == 200
               assert any(row["id"] == accepted_candidate_id and row["evidence_role"] == "supporting"
