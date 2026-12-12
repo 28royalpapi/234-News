@@ -2033,6 +2033,8 @@ class VisualAssetUpdate(BaseModel):
     attribution_requirements: str | None = None
     reuse_approved: bool | None = None
     illustrative_only: bool | None = None
+    reviewed_by: str | None = Field(default=None, min_length=2, max_length=180)
+    review_note: str | None = Field(default=None, min_length=10, max_length=2000)
 
 
 @app.patch("/api/visual-assets/{asset_id}", dependencies=[Depends(require_operator)])
@@ -2041,8 +2043,15 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
     if not asset:
         raise HTTPException(404, "Visual asset not found")
     updates = payload.model_dump(exclude_unset=True)
+    reviewer = updates.pop("reviewed_by", None)
+    review_note = updates.pop("review_note", None)
     if updates.get("story_id") and not db.query(Story).filter(Story.id == updates["story_id"]).first():
         raise HTTPException(404, "Story not found")
+    requested_clearance_change = (
+        "reuse_approved" in updates and updates["reuse_approved"] != asset.reuse_approved
+    )
+    if requested_clearance_change and (not reviewer or not review_note):
+        raise HTTPException(422, "Every rights clearance or revocation requires a named reviewer and a written review note.")
     resulting = {
         "licence_status": updates.get("licence_status", asset.licence_status),
         "reuse_approved": updates.get("reuse_approved", asset.reuse_approved),
@@ -2066,14 +2075,36 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
             raise HTTPException(409, "Non-illustrative event media requires creator, location, event publication date and source-page provenance")
     for key, value in updates.items():
         setattr(asset, key, value)
+    db.flush()
+    review_event_id = None
+    if requested_clearance_change:
+        review_event_id = str(uuid4())
+        db.execute(text("""
+            insert into public.visual_asset_rights_reviews
+              (id,visual_asset_id,reviewer,decision,licence_status,source_page_url,
+               license_url,attribution_requirements,illustrative_only,review_note)
+            values (:id,:asset,:reviewer,:decision,:licence,:page,:licence_url,:attribution,:illustrative,:note)
+        """), {
+            "id": review_event_id,
+            "asset": asset.id,
+            "reviewer": reviewer,
+            "decision": "cleared" if asset.reuse_approved else "revoked",
+            "licence": asset.licence_status,
+            "page": asset.source_page_url,
+            "licence_url": asset.license_url,
+            "attribution": asset.attribution_requirements or "",
+            "illustrative": bool(asset.illustrative_only),
+            "note": review_note,
+        })
     db.commit()
     return {
         "updated": True, "id": asset.id,
         "reuse_approved": asset.reuse_approved,
         "illustrative_only": asset.illustrative_only,
         "licence_status": asset.licence_status,
+        "rights_review_event_id": review_event_id,
+        "reviewed_by": reviewer if requested_clearance_change else None,
     }
-
 
 
 class ObservationCreate(BaseModel):
