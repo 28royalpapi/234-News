@@ -27,9 +27,12 @@ function renderInvitationList(rows) {
     '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name)+' · '+esc(row.programme || "Programme pending")+'</strong>'+
     '<div class="article-meta">'+esc(row.topic)+' · '+esc(row.status)+'</div>'+
     '<small>'+esc(row.proposed_start_at || "Time not proposed")+' · '+Number(row.duration_minutes)+' min · '+esc(row.format)+'</small>'+
-    '<details><summary>Invitation details</summary><p>'+esc(row.subject)+'</p></details></div></article>'
+    '<details><summary>Invitation details</summary><p>'+esc(row.subject)+'</p></details>'+
+    (row.status === "awaiting_editorial_approval" ? '<button class="button button-primary approve-send-invitation" data-id="'+esc(row.id)+'" data-guest="'+esc(row.full_name)+'" type="button">Approve &amp; send this invitation</button>' : '')+
+    '</div></article>'
   ).join("") : '<div class="empty-state">No invitations have been prepared.</div>';
 }
+
 function renderInterviewList(rows) {
   $("guest-interviews").innerHTML = rows.length ? rows.map(row =>
     '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name || "Guest pending")+' · '+esc(row.programme || "Programme")+'</strong>'+
@@ -155,6 +158,33 @@ $("guest-invitation-form")?.addEventListener("submit", async event=>{
     showToast("Invitation drafted. It has not been sent; editor approval is still required.");
     await refreshGuestRelations();
   }catch(error){showToast("Invitation draft failed: "+error.message);}
+});
+document.addEventListener("click",async event=>{
+  const button=event.target.closest(".approve-send-invitation");
+  if(!button)return;
+  const editor=window.prompt("Enter the editor's name to approve this individual invitation:");
+  if(!editor || !editor.trim())return;
+  const confirmed=window.confirm("Send this invitation to "+button.dataset.guest+"? This sends one message only.");
+  if(!confirmed)return;
+  button.disabled=true;
+  try{
+    const result=await guestApi("/invitations/"+encodeURIComponent(button.dataset.id)+"/approve-send",{
+      method:"POST",body:JSON.stringify({approved_by:editor.trim()})
+    });
+    showToast(result.sent ? "SMTP accepted the invitation. Recipient delivery is not yet confirmed." : "Invitation was not sent.");
+    await refreshGuestRelations();
+  }catch(error){showToast("Invitation not sent: "+error.message);}
+  finally{button.disabled=false;}
+});
+$("guest-poll-mailbox")?.addEventListener("click",async()=>{
+  const button=$("guest-poll-mailbox");
+  button.disabled=true;
+  try{
+    const result=await guestApi("/mailbox/poll",{method:"POST"});
+    showToast(result.responses_processed+" replies processed; "+result.unmatched_left_unread+" unmatched messages left unread.");
+    await refreshGuestRelations();
+  }catch(error){showToast("Mailbox poll unavailable: "+error.message);}
+  finally{button.disabled=false;}
 });
 $("guest-refresh")?.addEventListener("click",()=>refreshGuestRelations().catch(error=>showToast(error.message)));
 document.addEventListener("DOMContentLoaded",()=>{
