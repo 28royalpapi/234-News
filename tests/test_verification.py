@@ -79,3 +79,45 @@ def test_accepted_candidate_link_can_count_only_after_role_changes_to_supporting
     evidence = [SimpleNamespace(article_id="a1", evidence_role="supporting")]
     articles = {"a1": SimpleNamespace(syndication_group="publisher-2", content_hash="h2", feed_summary=False)}
     assert independent_article_groups(evidence, articles) == {"publisher-2"}
+
+
+def test_multiple_articles_from_same_publisher_do_not_count_as_independent():
+    evidence = [
+        SimpleNamespace(article_id="same-publisher-a", evidence_role="supporting"),
+        SimpleNamespace(article_id="same-publisher-b", evidence_role="supporting"),
+        SimpleNamespace(article_id="independent", evidence_role="supporting"),
+    ]
+    articles = {
+        "same-publisher-a": SimpleNamespace(
+            source_id="publisher-a", publisher="Publisher A",
+            syndication_group="story-version-1", content_hash="h1", feed_summary=False,
+        ),
+        "same-publisher-b": SimpleNamespace(
+            source_id="publisher-a", publisher="Publisher A",
+            syndication_group="story-version-2", content_hash="h2", feed_summary=False,
+        ),
+        "independent": SimpleNamespace(
+            source_id="publisher-b", publisher="Publisher B",
+            syndication_group="story-version-3", content_hash="h3", feed_summary=False,
+        ),
+    }
+    groups = independent_article_groups(evidence, articles)
+    assert len(groups) == 2
+
+
+def test_different_publishers_repeating_the_same_wire_story_count_as_one_group():
+    evidence = [
+        SimpleNamespace(article_id="publisher-a", evidence_role="supporting"),
+        SimpleNamespace(article_id="publisher-b", evidence_role="supporting"),
+    ]
+    articles = {
+        "publisher-a": SimpleNamespace(
+            source_id="publisher-a", syndication_group="same-wire-copy",
+            content_hash="h1", feed_summary=False,
+        ),
+        "publisher-b": SimpleNamespace(
+            source_id="publisher-b", syndication_group="same-wire-copy",
+            content_hash="h2", feed_summary=False,
+        ),
+    }
+    assert len(independent_article_groups(evidence, articles)) == 1
