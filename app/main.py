@@ -24,7 +24,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
+    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
 )
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
@@ -2042,13 +2042,24 @@ class VisualAssetUpdate(BaseModel):
 def list_visual_asset_rights_history(asset_id: str, db: Session = Depends(get_db)):
     if not db.query(VisualAsset).filter(VisualAsset.id == asset_id).first():
         raise HTTPException(404, "Visual asset not found")
-    rows = db.execute(text("""
-        select id,reviewer,decision,licence_status,source_page_url,license_url,
-               attribution_requirements,illustrative_only,review_note,created_at
-        from public.visual_asset_rights_reviews
-        where visual_asset_id=:id order by created_at desc
-    """), {"id": asset_id}).mappings().all()
-    return [dict(row) for row in rows]
+    rows = (
+        db.query(VisualAssetRightsReview)
+        .filter(VisualAssetRightsReview.visual_asset_id == asset_id)
+        .order_by(VisualAssetRightsReview.created_at.desc())
+        .all()
+    )
+    return [{
+        "id": row.id,
+        "reviewer": row.reviewer,
+        "decision": row.decision,
+        "licence_status": row.licence_status,
+        "source_page_url": row.source_page_url,
+        "license_url": row.license_url,
+        "attribution_requirements": row.attribution_requirements,
+        "illustrative_only": row.illustrative_only,
+        "review_note": row.review_note,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
 
 
 @app.patch("/api/visual-assets/{asset_id}", dependencies=[Depends(require_operator)])
@@ -2099,23 +2110,18 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
     review_event_id = None
     if requested_clearance_change:
         review_event_id = str(uuid4())
-        db.execute(text("""
-            insert into public.visual_asset_rights_reviews
-              (id,visual_asset_id,reviewer,decision,licence_status,source_page_url,
-               license_url,attribution_requirements,illustrative_only,review_note)
-            values (:id,:asset,:reviewer,:decision,:licence,:page,:licence_url,:attribution,:illustrative,:note)
-        """), {
-            "id": review_event_id,
-            "asset": asset.id,
-            "reviewer": reviewer,
-            "decision": "cleared" if asset.reuse_approved else "revoked",
-            "licence": asset.licence_status,
-            "page": asset.source_page_url,
-            "licence_url": asset.license_url,
-            "attribution": asset.attribution_requirements or "",
-            "illustrative": bool(asset.illustrative_only),
-            "note": review_note,
-        })
+        db.add(VisualAssetRightsReview(
+            id=review_event_id,
+            visual_asset_id=asset.id,
+            reviewer=reviewer,
+            decision="cleared" if asset.reuse_approved else "revoked",
+            licence_status=asset.licence_status,
+            source_page_url=asset.source_page_url,
+            license_url=asset.license_url,
+            attribution_requirements=asset.attribution_requirements or "",
+            illustrative_only=bool(asset.illustrative_only),
+            review_note=review_note,
+        ))
     db.commit()
     return {
         "updated": True, "id": asset.id,
