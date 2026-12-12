@@ -17,6 +17,7 @@ class GuestReplyMessage:
     uid: str
     message_id: str
     thread_id: str
+    references: tuple[str, ...]
     subject: str
     body: str
     received_at: datetime
@@ -54,8 +55,9 @@ def parse_reply_message(raw: bytes, uid: str) -> GuestReplyMessage | None:
     message = message_from_bytes(raw, policy=default)
     message_id = str(message.get("Message-ID") or "").strip()
     in_reply_to = str(message.get("In-Reply-To") or "").strip()
-    references = str(message.get("References") or "").strip()
-    thread_id = in_reply_to or (references.split()[-1] if references else "")
+    references_header = str(message.get("References") or "").strip()
+    references = tuple(re.findall(r"<[^>]+>", references_header))
+    thread_id = in_reply_to or (references[-1] if references else "")
     if not thread_id or not _message_body(message):
         return None
     raw_date = message.get("Date")
@@ -69,6 +71,7 @@ def parse_reply_message(raw: bytes, uid: str) -> GuestReplyMessage | None:
         uid=uid,
         message_id=message_id,
         thread_id=thread_id,
+        references=references,
         subject=_decode_header_value(message.get("Subject")),
         body=_message_body(message),
         received_at=received,
