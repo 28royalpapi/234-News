@@ -2317,7 +2317,7 @@ class ObservationReviewRequest(BaseModel):
 
 
 def _normalized_observation_value(value: str) -> str:
-    return re.sub(r"[^0-9.\\-]", "", str(value or "")).strip()
+    return str(value or "").replace(",", "").replace(" ", "").strip()
 
 
 def _normalized_host(url: str | None) -> str:
@@ -2463,7 +2463,33 @@ def review_observation(
                 raise HTTPException(409, "The corroborating observation reports a different value.")
             corroborating_id = corroborating.id
 
-        row.verified_at = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        row.verified_at = now
+        if corroborating_id and corroborating and corroborating.verified_at is None:
+            # This editorial decision checks both independent source pages at
+            # once, so the matching corroborating value receives its own audit.
+            corroborating.verified_at = now
+            corroborating.freshness_classification = classify_freshness(
+                corroborating.published_at,
+                corroborating.freshness_window_minutes,
+                corroborating.reported_delay_minutes,
+                now=now,
+            )["classification"]
+            db.add(SourceObservationReview(
+                id=str(uuid4()),
+                observation_id=corroborating.id,
+                reviewer_name=payload.reviewer_name.strip(),
+                decision="verified",
+                source_page_checked=payload.source_page_checked,
+                metric_label_checked=payload.metric_label_checked,
+                unit_checked=payload.unit_checked,
+                reference_period_checked=payload.reference_period_checked,
+                corroborating_observation_id=row.id,
+                review_note=(
+                    "Jointly verified with observation " + row.id + ". " +
+                    payload.review_note.strip()
+                )[:3000],
+            ))
     else:
         row.verified_at = None
 
