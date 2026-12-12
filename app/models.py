@@ -128,6 +128,7 @@ class SourceObservationReview(Base):
     metric_label_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     unit_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     reference_period_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    corroborating_source_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     corroborating_observation_id: Mapped[str | None] = mapped_column(
         ForeignKey("source_observations.id", ondelete="SET NULL"), nullable=True
     )
