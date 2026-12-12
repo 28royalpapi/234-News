@@ -24,7 +24,7 @@ class MeetingProvider(Protocol):
 
     def create_participant_token(
         self, room_name: str, *, identity: str, display_name: str,
-        ttl_minutes: int = 15, can_publish: bool = True,
+        ttl_minutes: int = 15, can_publish: bool = True, room_admin: bool = False,
     ) -> str:
         ...
 
@@ -110,6 +110,7 @@ class LiveKitMeetingProvider:
         display_name: str,
         ttl_minutes: int = 15,
         can_publish: bool = True,
+        room_admin: bool = False,
     ) -> str:
         self._require_configured()
         from livekit import api
@@ -120,6 +121,7 @@ class LiveKitMeetingProvider:
         token.with_ttl(timedelta(minutes=max(1, min(ttl_minutes, 60))))
         token.with_grants(api.VideoGrants(
             room_join=True,
+            room_admin=bool(room_admin),
             room=room_name,
             can_publish=bool(can_publish),
             can_subscribe=True,
