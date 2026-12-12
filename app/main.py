@@ -1023,7 +1023,10 @@ def review_candidate_evidence(
         raise HTTPException(409, "This evidence record is not awaiting candidate-link review")
     if payload.decision not in {"accept", "reject"}:
         raise HTTPException(422, "Decision must be accept or reject")
+    if len(payload.editor_name.strip()) < 2 or len(payload.reason.strip()) < 8:
+        raise HTTPException(422, "Provide an editor name and a meaningful review reason")
 
+    separate_dossier_story_id = None
     if payload.decision == "accept":
         allowed_roles = {"supporting", "primary", "context", "contradictory"}
         if payload.evidence_role not in allowed_roles:
@@ -1045,12 +1048,46 @@ def review_candidate_evidence(
     else:
         evidence.evidence_role = "rejected_candidate"
         evidence.claim_text = "EDITOR REJECTED CANDIDATE LINK: " + evidence.claim_text
+        article = db.query(Article).filter(Article.id == evidence.article_id).first() if evidence.article_id else None
+        if article and not article.feed_summary and len((article.text or "").split()) >= 60:
+            already_dossier_evidence = db.query(Evidence).filter(
+                Evidence.article_id == article.id,
+                Evidence.evidence_role.in_(["supporting", "primary"]),
+            ).first()
+            if already_dossier_evidence:
+                separate_dossier_story_id = already_dossier_evidence.story_id
+            else:
+                source = db.query(Source).filter(Source.id == article.source_id).first()
+                new_story = Story(
+                    headline=article.title,
+                    summary=(
+                        "Unverified source-derived candidate. An editor rejected an earlier "
+                        "association with another dossier; this report is retained separately "
+                        "for independent review."
+                    ),
+                    category=source.category if source and source.category else "general",
+                    verification_status="unverified",
+                    editorial_status="needs_review",
+                    requires_editorial_review=True,
+                )
+                db.add(new_story)
+                db.flush()
+                db.add(Evidence(
+                    story_id=new_story.id,
+                    article_id=article.id,
+                    claim_text="Source-reported headline: " + article.title,
+                    evidence_excerpt=(article.text or "")[:4000],
+                    source_url=article.original_url,
+                    evidence_role="supporting",
+                    independent_source_key=article.syndication_group or article.content_hash,
+                ))
+                separate_dossier_story_id = new_story.id
 
     audit = EditorialDecision(
         story_id=evidence.story_id,
         decision="evidence_accept" if payload.decision == "accept" else "evidence_reject",
-        editor_name=payload.editor_name,
-        reason="Evidence " + evidence.id + ": " + payload.reason,
+        editor_name=payload.editor_name.strip(),
+        reason="Evidence " + evidence.id + ": " + payload.reason.strip(),
     )
     db.add(audit)
     db.commit()
@@ -1061,6 +1098,7 @@ def review_candidate_evidence(
         "evidence_role": evidence.evidence_role,
         "story_verification_status": db.query(Story.verification_status)
             .filter(Story.id == evidence.story_id).scalar(),
+        "separate_dossier_story_id": separate_dossier_story_id,
     }
 
 
