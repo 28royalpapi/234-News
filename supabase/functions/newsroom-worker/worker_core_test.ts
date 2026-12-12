@@ -3,6 +3,7 @@ import {
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
   observationRecordIdFromHash,
+  syndicationTextSimilarity,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk, segmentDurations, stripHtml,
@@ -154,6 +155,48 @@ Deno.test("source retrieval retry delay is bounded and honours Retry-After", () 
   if (boundedRetryDelayMs(null, 2) !== 0) throw new Error("Unexpected extra retry delay");
 });
 
+
+Deno.test("structured Nigerian macroeconomic and utility observations preserve units and reference periods", () => {
+  const economy = extractObservationCandidates(
+    "economy",
+    "NBS labour force and debt report",
+    "The NBS reported an unemployment rate of 5.2% in Q2 2026. The report noted a poverty rate of 31.4% for the same period and public debt of ₦152.4 trillion as at June 2026. Federal government revenue reached ₦25.7 trillion in 2025.",
+  );
+  const metrics = new Map(economy.map(row => [row.metric_name, row]));
+  if (metrics.get("unemployment_rate")?.value_text !== "5.2" ||
+      metrics.get("unemployment_rate")?.reference_period !== "Q2 2026") throw new Error(JSON.stringify(economy));
+  if (metrics.get("poverty_rate")?.unit !== "%" ||
+      metrics.get("public_debt")?.unit !== "NGN trillion" ||
+      metrics.get("public_debt")?.value_text !== "152.4" ||
+      metrics.get("federal_government_revenue")?.unit !== "NGN trillion") throw new Error(JSON.stringify(economy));
+
+  const energy = extractObservationCandidates(
+    "energy",
+    "Downstream retail update",
+    "The regulator said the petrol pump price was ₦1,045 per litre in November 2026. The agency also discussed refinery operations, consumer access and distribution logistics across the country.",
+  );
+  if (energy.length !== 1 || energy[0].metric_name !== "petrol_retail_price" ||
+      energy[0].unit !== "NGN per litre" || energy[0].value_text !== "1,045" ||
+      energy[0].reference_period !== "November 2026") throw new Error(JSON.stringify(energy));
+
+  const power = extractObservationCandidates(
+    "electricity",
+    "Tariff order",
+    "The electricity tariff was ₦225 per kWh under the approved tariff schedule in July 2026. The order also explains customer bands, billing rules and implementation responsibilities.",
+  );
+  if (power.length !== 1 || power[0].metric_name !== "electricity_tariff" ||
+      power[0].unit !== "NGN per kWh" || power[0].value_text !== "225") throw new Error(JSON.stringify(power));
+});
+
+Deno.test("same headlines with independently written full articles are not automatically syndicated", () => {
+  const reportA = "Nigeria central bank announces policy decision after its committee meeting. The governor explained that inflation expectations, credit conditions and financial stability informed the latest decision. Analysts said the announcement could influence investment, borrowing and prices during the coming months.";
+  const syndicated = "Nigeria central bank announces policy decision after its committee meeting. The governor explained that inflation expectations, credit conditions and financial stability informed the latest decision. Analysts said the announcement could influence investment, borrowing and prices during the coming months. The statement was released after the official meeting.";
+  const independent = "Nigeria central bank announces policy decision after its committee meeting. Officials published a separate notice explaining that the committee reviewed liquidity, reserve levels and recent market movements. The document lists the votes recorded and the effective date for implementation.";
+  const nearDuplicateScore = syndicationTextSimilarity(reportA, syndicated);
+  const independentScore = syndicationTextSimilarity(reportA, independent);
+  if (nearDuplicateScore < 0.65) throw new Error("Near-identical syndication was not grouped: " + nearDuplicateScore);
+  if (independentScore >= 0.35) throw new Error("Distinct reporting was incorrectly grouped: " + independentScore);
+});
 
 Deno.test("structured observations capture only explicitly labelled full-text metrics", () => {
   const economy = extractObservationCandidates(

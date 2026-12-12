@@ -29,6 +29,7 @@
         <a class="nav-link" href="#stories"><span>▤</span> Recent source material</a>
         <a class="nav-link" href="#visuals"><span>▧</span> Visual research</a>
         <a class="nav-link" href="#sources"><span>◎</span> Source health</a>
+        <a class="nav-link" href="#guest-relations"><span>◉</span> Guest relations</a>
       </nav>
       <div class="sidebar-bottom">
         <div class="system-card"><span class="pulse"></span><div><strong>Newsroom engine</strong><small id="engine-state">Checking services…</small></div></div>
@@ -110,7 +111,12 @@
         <div id="archive-list" class="archive-list"><div class="empty-state">No programmes have been archived yet.</div></div>
         <div id="selected-archive" class="selected-archive"></div>
       </section>
-      <section class="panel" id="story-dossiers">
+      <section class="panel" id="story-link-review">
+  <div class="panel-heading"><div><div class="eyebrow">CORROBORATION WORKFLOW</div><h3>Independent evidence link review</h3></div><button class="button button-secondary" type="button" onclick="refreshStoryLinkCandidates()">Refresh suggestions</button></div>
+  <p class="muted small">Only exact-headline candidates from different full-article source groups are suggested. Editors must check the original articles and same-event identity before linking evidence.</p>
+  <div id="story-link-review-list" class="article-list"><div class="empty-state">Loading story-link candidates…</div></div>
+</section>
+<section class="panel" id="story-dossiers">
         <div class="panel-heading"><div><div class="eyebrow">EDITORIAL RECORDS</div><h3>Structured story dossiers</h3></div><span class="subtle-tag">Unverified until reviewed</span></div>
         <div id="story-list" class="article-list"><div class="empty-state">Dossiers created from source articles will appear here.</div></div>
         <div id="selected-dossier" class="selected-dossier"></div>
@@ -149,10 +155,89 @@
           <div id="source-registry" class="source-registry"><div class="empty-state">Loading source registry…</div></div>
         </div>
       </section>
+
+      <section class="panel" id="guest-relations">
+        <div class="panel-heading"><div><div class="eyebrow">INTERVIEW DEPARTMENT</div><h3>Guest Relations</h3></div><div><button class="button button-secondary" id="guest-poll-mailbox" type="button">Poll replies</button> <button class="button button-secondary" id="guest-refresh" type="button">Refresh</button></div></div>
+        <div class="stat-grid" id="guest-summary"><div class="empty-state">Loading Guest Relations…</div></div>
+        <p class="notice" id="guest-status-note">Guest discovery and correspondence require public professional evidence, editorial approval and configured infrastructure.</p>
+        <div class="panel">
+          <h3>Discover relevant professionals</h3>
+          <p class="muted small">Uses self-hosted SearXNG and public institutional pages when configured. Search leads are not verified credentials or invitations.</p>
+          <form id="guest-discovery-form" class="visual-search-form">
+            <label>Programme topic<input id="guest-discovery-topic" required minlength="3" maxlength="500" placeholder="Nigeria national security policy"></label>
+            <label>Expertise sought<input id="guest-discovery-expertise" required minlength="3" maxlength="300" placeholder="Security studies, conflict research, public policy"></label>
+            <button class="button button-primary" type="submit">Search public professional sources</button>
+          </form>
+          <div id="guest-discovery-results" class="article-list"><div class="empty-state">Configure SEARXNG_BASE_URL on the newsroom host to enable public-source search.</div></div>
+        </div>
+        <div class="content-grid">
+          <div class="panel">
+            <h3>Add a source-backed guest candidate</h3>
+            <form id="guest-create-form" class="visual-search-form">
+              <label>Full name<input id="guest-name" required maxlength="240"></label>
+              <label>Professional title<input id="guest-title" maxlength="240"></label>
+              <label>Institution / organisation<input id="guest-organisation" maxlength="300"></label>
+              <label>Expertise<input id="guest-expertise" maxlength="240" required></label>
+              <label>Programme topic<input id="guest-topic" maxlength="1000" placeholder="Topic this expert may contribute to"></label>
+              <label>Relevance score (0–100)<input id="guest-relevance" type="number" min="0" max="100" value="0"></label>
+              <label>Why this person is relevant<textarea id="guest-relevance-reason" rows="3" required minlength="10"></textarea></label>
+              <label>Official profile URL<input id="guest-profile-url" type="url"></label>
+              <label>Public source URL<input id="guest-source-url" type="url" required placeholder="https://institution.edu.ng/staff/..."></label>
+              <label>Source publisher<input id="guest-source-publisher"></label>
+              <label>Evidence excerpt<textarea id="guest-source-excerpt" rows="2"></textarea></label>
+              <label>Public professional email (optional)<input id="guest-professional-email" type="email"></label>
+              <label>Source URL for email (optional)<input id="guest-contact-source" type="url"></label>
+              <button class="button button-primary" type="submit">Save candidate for review</button>
+            </form>
+          </div>
+          <div class="panel">
+            <h3>Prepare an interview invitation</h3>
+            <form id="guest-invitation-form" class="visual-search-form">
+              <label>Guest<select id="invite-guest" required><option value="">Choose a guest</option></select></label>
+              <label>Public professional contact<select id="invite-contact" required><option value="">Choose a guest first</option></select></label>
+              <label>Programme<select id="invite-programme" required><option value="">Loading programmes…</option></select></label>
+              <label>Discussion topic<textarea id="invite-topic" required minlength="10" rows="2"></textarea></label>
+              <label>Proposed date and time (WAT)<input id="invite-start" type="datetime-local" required></label>
+              <label>Duration in minutes<input id="invite-duration" type="number" min="5" max="240" value="20" required></label>
+              <label>Format<select id="invite-format"><option value="remote">Remote video</option><option value="in_person">In person</option><option value="pre_recorded">Pre-recorded</option><option value="panel">Panel</option></select></label>
+              <label>Recording and publication notice<textarea id="invite-recording-notice" rows="3" required minlength="20">The interview may be recorded and published only after the necessary notice and your explicit consent.</textarea></label>
+              <button class="button button-primary" type="submit">Prepare invitation draft</button>
+            </form>
+            <pre id="invitation-preview" class="article-meta" style="white-space:pre-wrap"></pre>
+          </div>
+        </div>
+        <pre id="guest-research-preview" class="article-meta" style="white-space:pre-wrap"></pre>
+        <div class="content-grid">
+          <div class="panel"><h3>Guest profiles</h3><div id="guest-list" class="article-list"><div class="empty-state">No guest profiles.</div></div></div>
+          <div class="panel"><h3>Invitation history</h3><div id="guest-invitations" class="article-list"><div class="empty-state">No invitations.</div></div></div>
+        </div>
+        <div class="panel">
+          <h3>Propose an interview and prepare its fallback</h3>
+          <p class="muted small">A proposal is not a booking. The guest must explicitly agree on a precise time before the interview can be confirmed.</p>
+          <form id="interview-proposal-form" class="visual-search-form">
+            <label>Guest<select id="interview-guest" required><option value="">Choose a guest</option></select></label>
+            <label>Related invitation<select id="interview-invitation" required><option value="">Choose the related invitation</option></select></label>
+            <label>Programme<select id="interview-programme" required><option value="">Loading programmes…</option></select></label>
+            <label>Discussion topic<textarea id="interview-topic" required minlength="10" rows="2"></textarea></label>
+            <label>Proposed date/time (WAT)<input id="interview-proposed-start" type="datetime-local" required></label>
+            <label>Duration in minutes<input id="interview-duration" type="number" min="5" max="240" value="20" required></label>
+            <label>Format<select id="interview-format"><option value="remote">Remote video</option><option value="in_person">In person</option><option value="pre_recorded">Pre-recorded</option><option value="panel">Panel</option></select></label>
+            <label>Backup programme segment title<input id="interview-backup-title" required minlength="5" maxlength="300" value="Prepared evidence-led analysis"></label>
+            <label>Guest waiting period before fallback (minutes)<input id="interview-fallback-minutes" type="number" min="1" max="60" value="5" required></label>
+            <button class="button button-primary" type="submit">Create interview proposal and fallback</button>
+          </form>
+        </div>
+        <div class="panel"><h3>Guest replies and response intelligence</h3><div id="guest-responses" class="article-list"><div class="empty-state">No guest responses.</div></div><p class="muted small">Replies are classified for triage, not automatically accepted as a booking. Review the original message and agree an exact time before confirming.</p></div>
+        <div class="panel"><h3>Interview calendar and attendance</h3><div id="guest-interviews" class="article-list"><div class="empty-state">No interviews.</div></div></div>
+        <div class="panel"><h3>Meeting rooms and waiting-room admission</h3><div id="guest-meeting-rooms" class="article-list"><div class="empty-state">No meeting rooms have been provisioned.</div></div><div id="meeting-room-links" class="article-meta"></div></div>
+        <p class="muted small">Sending is never automatic in this foundation. Each message requires an individual editor approval. A guest's general interest is not treated as a confirmed booking.</p>
+      </section>
       <footer class="footer"><span>234 Newsroom · Foundation build</span><span>Evidence first. No invented stories. No false live labels.</span></footer>
     </main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/static/app.js"></script>
+  <script src="/static/guest-relations.js"></script>
+  <script src="/static/story-link-review.js"></script>
 </body>
 </html>

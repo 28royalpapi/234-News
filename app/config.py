@@ -28,3 +28,11 @@ OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/"
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "").strip()
 OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120"))
 SPEAKING_RATE_WPM = int(os.getenv("SPEAKING_RATE_WPM", "135"))
+
+# Self-hosted LiveKit: API endpoint is HTTPS; browser media endpoint is WSS in production.
+LIVEKIT_API_URL = os.getenv("LIVEKIT_API_URL", "").rstrip("/")
+LIVEKIT_PUBLIC_URL = os.getenv("LIVEKIT_PUBLIC_URL", "").rstrip("/")
+LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY", "")
+LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
+MEETING_PROVIDER = os.getenv("MEETING_PROVIDER", "none").strip().lower()
+APP_PUBLIC_URL = os.getenv("APP_PUBLIC_URL", "").rstrip("/")

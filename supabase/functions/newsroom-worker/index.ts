@@ -15,6 +15,7 @@ import {
   scoreForDesk,
   segmentDurations,
   stripHtml,
+  syndicationTextSimilarity,
 } from "./worker_core.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
@@ -477,20 +478,28 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
     return {id:existingResult.data.id, saved:false};
   }
 
-  const [sameHeadline,sameContent] = await Promise.all([
-    supabase.from("articles").select("id,syndication_group,content_hash")
-      .eq("title_signature",titleSignature).limit(1).maybeSingle(),
+  const [sameHeadlineResult,sameContent] = await Promise.all([
+    supabase.from("articles").select("id,source_id,syndication_group,content_hash,text,feed_summary")
+      .eq("title_signature",titleSignature).limit(20),
     supabase.from("articles").select("id,syndication_group,content_hash")
       .eq("content_hash",contentHash).limit(1).maybeSingle(),
   ]);
-  if (sameHeadline.error) throw sameHeadline.error;
+  if (sameHeadlineResult.error) throw sameHeadlineResult.error;
   if (sameContent.error) throw sameContent.error;
+  const syndicatedMatch = isFullArticle
+    ? (sameHeadlineResult.data || []).find(existing =>
+        !existing.feed_summary &&
+        syndicationTextSimilarity(text, String(existing.text || "")) >= 0.78
+      )
+    : null;
+  // Exact or near-identical reporting shares a syndication group. Same headline
+  // with materially different full text remains a distinct evidence group.
   const syndicationGroup =
-    sameHeadline.data?.syndication_group ||
     sameContent.data?.syndication_group ||
-    sameHeadline.data?.content_hash ||
     sameContent.data?.content_hash ||
-    titleSignature;
+    syndicatedMatch?.syndication_group ||
+    syndicatedMatch?.content_hash ||
+    contentHash;
   const article: ArticleItem = {
     id: crypto.randomUUID(),
     source_id:source.id,
@@ -540,6 +549,40 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
       independent_source_key:syndicationGroup,
     });
     if (evidence.error) throw evidence.error;
+
+    // Exact headline matches from another publisher with distinct full-text
+    // syndication groups become editor-review candidates, never automatic merges.
+    const priorArticleIds = (sameHeadlineResult.data || [])
+      .filter(existing => existing.id !== article.id &&
+        existing.source_id !== source.id &&
+        !existing.feed_summary &&
+        (existing.syndication_group || existing.content_hash) !== syndicationGroup)
+      .map(existing => existing.id);
+    if (priorArticleIds.length) {
+      const {data:priorEvidence,error:priorEvidenceError} = await supabase.from("evidence")
+        .select("article_id,story_id").in("article_id",priorArticleIds);
+      if (priorEvidenceError) throw priorEvidenceError;
+      const candidates = new Map<string,string>();
+      for (const row of priorEvidence || []) {
+        if (row.story_id && row.article_id && !candidates.has(row.story_id)) {
+          candidates.set(row.story_id,row.article_id);
+        }
+      }
+      const suggested = [...candidates.entries()].map(([priorStoryId,priorArticleId]) => ({
+        id:crypto.randomUUID(),
+        candidate_story_id:storyId,
+        candidate_article_id:priorArticleId,
+        match_score:60,
+        match_reason:"Exact headline signature from a different registered publisher and a distinct full-article syndication group. This is only a review suggestion; an editor must confirm both articles concern the same event before linking.",
+        status:"pending_review",
+      }));
+      if (suggested.length) {
+        const {error:suggestionError} = await supabase.from("story_link_candidates").upsert(
+          suggested,{onConflict:"candidate_story_id,candidate_article_id",ignoreDuplicates:true},
+        );
+        if (suggestionError) throw suggestionError;
+      }
+    }
   }
   if (isFullArticle) {
     await storeStructuredObservations(

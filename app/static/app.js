@@ -608,12 +608,19 @@ document.addEventListener("click", async (event) => {
   const button = event.target.closest(".approve-visual");
   if (!button) return;
   const assetId = button.dataset.assetId;
+  const reviewedBy = window.prompt("Enter the editor's name confirming the licence and attribution:");
+  if (!reviewedBy || !reviewedBy.trim()) return;
+  const reviewNote = window.prompt("Record what you checked: licence terms, attribution, source page and permitted broadcast use:");
+  if (!reviewNote || reviewNote.trim().length < 10) {
+    showToast("A written rights review note is required. The asset remains uncleared.");
+    return;
+  }
   button.disabled = true;
   button.textContent = "Saving review…";
   try {
     const result = await api("/api/visual-assets/"+encodeURIComponent(assetId), {
       method: "PATCH",
-      body: JSON.stringify({reuse_approved:true})
+      body: JSON.stringify({reuse_approved:true, reviewed_by:reviewedBy.trim(), review_note:reviewNote.trim()})
     });
     button.textContent = result.reuse_approved ? "Rights cleared" : "Not cleared";
     showToast("Rights review saved. Event authenticity still requires separate editorial confirmation.");
