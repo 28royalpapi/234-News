@@ -112,6 +112,29 @@ class SourceObservation(Base):
     )
 
 
+class SourceObservationReview(Base):
+    __tablename__ = "source_observation_reviews"
+    __table_args__ = (
+        Index("ix_source_observation_reviews_observation", "observation_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    observation_id: Mapped[str] = mapped_column(
+        ForeignKey("source_observations.id", ondelete="CASCADE")
+    )
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(20))
+    source_page_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    metric_label_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    unit_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    reference_period_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    corroborating_observation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("source_observations.id", ondelete="SET NULL"), nullable=True
+    )
+    review_note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Article(Base):
     __tablename__ = "articles"
     __table_args__ = (
