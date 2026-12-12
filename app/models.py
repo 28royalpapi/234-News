@@ -353,6 +353,9 @@ class VisualAssetReview(Base):
     attribution_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     event_relevance_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     event_date_checked_or_unavailable: Mapped[bool] = mapped_column(Boolean, default=False)
+    event_date_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    event_location_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    depicts_reported_event: Mapped[bool] = mapped_column(Boolean, default=False)
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
