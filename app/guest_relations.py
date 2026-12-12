@@ -111,6 +111,16 @@ class GuestResponseInput(BaseModel):
     received_at: datetime | None = None
     proposed_times: list[str] = Field(default_factory=list, max_length=10)
 
+class GuestResponseReview(BaseModel):
+    intent: str = Field(pattern=r"^(acceptance|decline|reschedule|request_information|delegate|meeting_format_question|needs_human_review)$")
+    reviewed_by: str = Field(min_length=2, max_length=180)
+    review_note: str = Field(default="", max_length=1500)
+
+class GuestTimeOptions(BaseModel):
+    interview_id: str
+    available_starts: list[datetime] = Field(min_length=1, max_length=10)
+    recorded_by: str = Field(min_length=2, max_length=180)
+
 class InterviewCreate(BaseModel):
     guest_id: str
     programme_id: str
@@ -587,6 +597,102 @@ def poll_guest_mailbox(limit: int = Query(default=30, ge=1, le=100), db: Session
         "booking_confirmed_automatically": False,
     }
 
+
+@router.post("/responses/{response_id}/review", dependencies=[Depends(require_guest_operator)])
+def review_guest_response(response_id: str, payload: GuestResponseReview, db: Session = Depends(get_db)):
+    response = db.execute(text("""
+        select r.*,i.guest_id,i.id as invitation_id
+        from public.guest_responses r
+        join public.guest_invitations i on i.id=r.invitation_id
+        where r.id=:id
+    """), {"id": response_id}).mappings().first()
+    if not response:
+        raise HTTPException(404, "Guest response not found")
+    status_map = {
+        "acceptance": ("interested", "interested"),
+        "decline": ("declined", "declined"),
+        "reschedule": ("reschedule_requested", "negotiating_availability"),
+        "request_information": ("requested_information", "requested_information"),
+        "delegate": ("requested_information", "requested_information"),
+        "meeting_format_question": ("requested_information", "requested_information"),
+        "needs_human_review": ("awaiting_response", "awaiting_response"),
+    }
+    invitation_status, guest_status = status_map[payload.intent]
+    db.execute(text("""
+        update public.guest_responses set intent=:intent,reviewed_by=:editor,
+        reviewed_at=now(),review_note=:note,requires_human_review=false
+        where id=:id
+    """), {"intent": payload.intent, "editor": payload.reviewed_by,
+           "note": payload.review_note, "id": response_id})
+    db.execute(text("""
+        update public.guest_invitations set status=:status,updated_at=now() where id=:id
+    """), {"status": invitation_status, "id": response["invitation_id"]})
+    db.execute(text("""
+        update public.guests set relationship_status=:status,updated_at=now() where id=:id
+    """), {"status": guest_status, "id": response["guest_id"]})
+    db.execute(text("""
+        insert into public.guest_relationship_events
+          (id,guest_id,event_type,previous_status,new_status,actor_type,actor_ref,details)
+        values (:id,:guest,'guest_response_reviewed',:old,:new,'editor',:editor,cast(:details as jsonb))
+    """), {"id": str(uuid4()), "guest": response["guest_id"], "old": None,
+           "new": guest_status, "editor": payload.reviewed_by,
+           "details": json.dumps({"response_id": response_id, "intent": payload.intent, "note": payload.review_note})})
+    db.commit()
+    return {"reviewed": True, "intent": payload.intent, "reviewed_by": payload.reviewed_by,
+            "requires_human_review": False, "booking_confirmed": False}
+
+
+@router.post("/responses/{response_id}/time-options", dependencies=[Depends(require_guest_operator)])
+def record_guest_time_options(response_id: str, payload: GuestTimeOptions, db: Session = Depends(get_db)):
+    response = db.execute(text("""
+        select r.*,i.guest_id from public.guest_responses r
+        join public.guest_invitations i on i.id=r.invitation_id
+        where r.id=:id
+    """), {"id": response_id}).mappings().first()
+    if not response:
+        raise HTTPException(404, "Guest response not found")
+    if response["intent"] != "acceptance" or not response["reviewed_by"]:
+        raise HTTPException(409, "An editor must first review the original reply as an acceptance.")
+    interview = db.execute(text("""
+        select i.id,i.proposed_start_at,i.end_at,ig.guest_id
+        from public.interviews i join public.interview_guests ig on ig.interview_id=i.id
+        where i.id=:interview and ig.guest_id=:guest and ig.invitation_id=:invitation
+    """), {"interview": payload.interview_id, "guest": response["guest_id"],
+           "invitation": response["invitation_id"]}).mappings().first()
+    if not interview:
+        raise HTTPException(404, "The interview is not linked to this guest and invitation.")
+    duration = max(5, int((interview["end_at"] - interview["proposed_start_at"]).total_seconds() // 60))
+    options = []
+    for starts_at in payload.available_starts:
+        if starts_at.tzinfo is None:
+            raise HTTPException(422, "Every guest availability time must contain an explicit timezone.")
+        if starts_at <= datetime.now(timezone.utc):
+            raise HTTPException(422, "Past interview availability cannot be recorded.")
+        ends_at = starts_at + timedelta(minutes=duration)
+        options.append(starts_at.isoformat())
+        db.execute(text("""
+            insert into public.interview_availability
+              (id,guest_id,interview_id,starts_at,ends_at,timezone_name,availability_status,source_response_id)
+            values (:id,:guest,:interview,:start,:end,'Africa/Lagos','available',:response)
+            on conflict do nothing
+        """), {"id": str(uuid4()), "guest": response["guest_id"], "interview": payload.interview_id,
+               "start": starts_at, "end": ends_at, "response": response_id})
+    unique_options = list(dict.fromkeys(options))
+    db.execute(text("""
+        update public.guest_responses set proposed_times=cast(:times as jsonb) where id=:id
+    """), {"times": json.dumps(unique_options), "id": response_id})
+    db.execute(text("""
+        insert into public.guest_relationship_events
+          (id,guest_id,event_type,actor_type,actor_ref,details)
+        values (:id,:guest,'guest_availability_recorded','editor',:editor,cast(:details as jsonb))
+    """), {"id": str(uuid4()), "guest": response["guest_id"], "editor": payload.recorded_by,
+           "details": json.dumps({"response_id": response_id, "interview_id": payload.interview_id,
+                                  "available_starts": unique_options})})
+    db.commit()
+    return {"recorded": True, "response_id": response_id,
+            "availability_options": unique_options, "booking_confirmed": False}
+
+
 @router.post("/responses/ingest", status_code=201, dependencies=[Depends(require_guest_operator)])
 def ingest_guest_response(payload: GuestResponseInput, db: Session = Depends(get_db)):
     invitation = db.execute(text("select * from public.guest_invitations where id=:id"), {"id": payload.invitation_id}).mappings().first()
@@ -696,21 +802,31 @@ def confirm_interview(interview_id: str, payload: GuestConfirmation, db: Session
     response = db.execute(text("""
         select r.*,i.guest_id from public.guest_responses r
         join public.guest_invitations i on i.id=r.invitation_id
-        join public.interview_guests ig on ig.interview_id=:interview and ig.guest_id=i.guest_id
+        join public.interview_guests ig on ig.interview_id=:interview
+          and ig.guest_id=i.guest_id and ig.invitation_id=r.invitation_id
         where r.id=:response
     """), {"interview": interview_id, "response": payload.response_id}).mappings().first()
-    if not response or response["intent"] != "acceptance":
-        raise HTTPException(409, "A recorded guest acceptance is required; interest or a reschedule request is insufficient.")
-    if payload.accepted_start_at.tzinfo is None or payload.accepted_start_at != interview["proposed_start_at"]:
-        raise HTTPException(409, "The exact confirmed time must match the proposed time. Create a new proposal to reschedule.")
-    import json
+    if not response or response["intent"] != "acceptance" or not response["reviewed_by"]:
+        raise HTTPException(409, "A human-reviewed guest acceptance is required before booking.")
+    if payload.accepted_start_at.tzinfo is None:
+        raise HTTPException(422, "The confirmed interview time must include an explicit timezone.")
     accepted_options = response["proposed_times"] or []
     if payload.accepted_start_at.isoformat() not in accepted_options:
-        raise HTTPException(409, "The guest reply must explicitly contain or be recorded against this exact accepted date and time.")
+        raise HTTPException(409, "The exact time must first be recorded as guest availability from this reviewed reply.")
+    availability = db.execute(text("""
+        select id from public.interview_availability
+        where interview_id=:interview and guest_id=:guest
+          and source_response_id=:response and starts_at=:start
+          and availability_status='available'
+        limit 1
+    """), {"interview": interview_id, "guest": response["guest_id"],
+           "response": payload.response_id, "start": payload.accepted_start_at}).scalar()
+    if not availability:
+        raise HTTPException(409, "The guest's exact availability is not recorded against this interview.")
     duration = int((interview["end_at"] - interview["proposed_start_at"]).total_seconds() // 60)
     end_at = payload.accepted_start_at + timedelta(minutes=max(5, duration))
     db.execute(text("""
-        update public.interviews set confirmed_start_at=:start,end_at=:end,status='confirmed',
+        update public.interviews set proposed_start_at=:start,confirmed_start_at=:start,end_at=:end,status='confirmed',
         updated_at=now() where id=:id
     """), {"start": payload.accepted_start_at, "end": end_at, "id": interview_id})
     db.execute(text("""
