@@ -1,4 +1,5 @@
 const guestApi = (path, options={}) => api("/api/guest-relations"+path, options);
+let guestDiscoveryCandidates = [];
 function renderGuestSummary(data) {
   const total = Object.values(data.guests || {}).reduce((a,b)=>a+Number(b),0);
   const invites = Object.values(data.invitations || {}).reduce((a,b)=>a+Number(b),0);
@@ -37,6 +38,51 @@ function renderInterviewList(rows) {
     '</div></article>'
   ).join("") : '<div class="empty-state">No interviews are scheduled.</div>';
 }
+function renderGuestDiscovery(result) {
+  guestDiscoveryCandidates = result.candidates || [];
+  $("guest-discovery-results").innerHTML = guestDiscoveryCandidates.length ? guestDiscoveryCandidates.map((item,index)=>
+    '<article class="article-row"><div class="article-main"><strong>'+esc(item.name_hint || item.title)+'</strong>'+
+    '<div class="article-meta">'+esc(item.publisher)+' · relevance '+Number(item.relevance_score)+'/100 · unreviewed</div>'+
+    '<p class="muted small">'+esc(item.snippet || item.evidence_excerpt)+'</p>'+
+    '<a class="text-link" href="'+esc(item.source_url)+'" target="_blank" rel="noopener noreferrer">Open source page</a> '+
+    '<button class="button button-secondary use-guest-candidate" data-index="'+index+'" type="button">Review this candidate</button>'+
+    '</div></article>'
+  ).join("") : '<div class="empty-state">No candidates were found. Try a more specific area of expertise.</div>';
+}
+$("guest-discovery-form")?.addEventListener("submit",async event=>{
+  event.preventDefault();
+  const topic=$("guest-discovery-topic").value.trim();
+  const expertise=$("guest-discovery-expertise").value.trim();
+  $("guest-discovery-results").innerHTML='<div class="empty-state">Searching public professional directories…</div>';
+  try{
+    const query=new URLSearchParams({topic,expertise,limit:"8"});
+    const result=await guestApi("/discover?"+query.toString());
+    renderGuestDiscovery(result);
+    showToast("Found "+result.candidate_count+" public-source research leads. Credentials remain unverified.");
+  }catch(error){
+    $("guest-discovery-results").innerHTML='<div class="empty-state">'+esc(error.message)+'</div>';
+    showToast("Guest discovery is unavailable: "+error.message);
+  }
+});
+document.addEventListener("click",event=>{
+  const button=event.target.closest(".use-guest-candidate");
+  if(!button)return;
+  const item=guestDiscoveryCandidates[Number(button.dataset.index)];
+  if(!item)return;
+  $("guest-name").value=item.name_hint || item.title || "";
+  $("guest-title").value=item.title || "";
+  $("guest-organisation").value=item.publisher || "";
+  $("guest-source-url").value=item.source_url || "";
+  $("guest-profile-url").value=item.source_url || "";
+  $("guest-source-publisher").value=item.publisher || "";
+  $("guest-source-excerpt").value=item.evidence_excerpt || item.snippet || "";
+  $("guest-relevance").value=Number(item.relevance_score || 0);
+  $("guest-relevance-reason").value="Potential match for the programme topic based on the linked public page and these matching terms: "+(item.matched_terms||[]).join(", ")+". Credentials still require editorial verification.";
+  $("guest-professional-email").value=(item.public_professional_emails||[])[0] || "";
+  $("guest-contact-source").value=item.contact_source_url || item.source_url || "";
+  showToast("Candidate details copied into the review form. Check every field before saving.");
+  $("guest-create-form").scrollIntoView({behavior:"smooth",block:"start"});
+});
 async function refreshGuestRelations() {
   const [summary, guests, invitations, interviews] = await Promise.all([
     guestApi("/summary"), guestApi("/guests"), guestApi("/invitations"), guestApi("/interviews")
