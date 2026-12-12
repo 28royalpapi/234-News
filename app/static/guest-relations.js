@@ -34,6 +34,18 @@ function renderInvitationList(rows) {
   ).join("") : '<div class="empty-state">No invitations have been prepared.</div>';
 }
 
+function renderGuestResponseList(rows) {
+  $("guest-responses").innerHTML = rows.length ? rows.map(row =>
+    '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name)+' · '+esc(row.programme || "Programme")+'</strong>'+
+    '<div class="article-meta">'+esc(row.intent.replaceAll("_"," "))+' · '+esc(row.received_at || "")+
+    ' · '+(row.requires_human_review ? "editor review required" : "reviewed")+'</div>'+
+    '<p>'+esc(row.subject || "Guest response")+'</p>'+
+    '<p class="muted small">'+esc(row.body_excerpt || "")+'</p>'+
+    '<small>Topic: '+esc(row.topic)+' · invitation: '+esc(row.invitation_status)+
+    (row.proposed_times && row.proposed_times.length ? ' · proposed: '+esc(row.proposed_times.join(", ")) : '')+
+    '</small></div></article>'
+  ).join("") : '<div class="empty-state">No guest responses have been received.</div>';
+}
 function renderInterviewList(rows) {
   $("guest-interviews").innerHTML = rows.length ? rows.map(row =>
     '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name || "Guest pending")+' · '+esc(row.programme || "Programme")+'</strong>'+
@@ -88,12 +100,14 @@ document.addEventListener("click",event=>{
   $("guest-create-form").scrollIntoView({behavior:"smooth",block:"start"});
 });
 async function refreshGuestRelations() {
-  const [summary, guests, invitations, interviews] = await Promise.all([
-    guestApi("/summary"), guestApi("/guests"), guestApi("/invitations"), guestApi("/interviews")
+  const [summary, guests, invitations, responses, interviews] = await Promise.all([
+    guestApi("/summary"), guestApi("/guests"), guestApi("/invitations"),
+    guestApi("/responses"), guestApi("/interviews")
   ]);
   renderGuestSummary(summary);
   renderGuestList(guests);
   renderInvitationList(invitations);
+  renderGuestResponseList(responses);
   renderInterviewList(interviews);
   const guestSelect = $("invite-guest");
   guestSelect.innerHTML = '<option value="">Choose a guest</option>'+guests.map(g=>'<option value="'+esc(g.id)+'">'+esc(g.full_name)+'</option>').join("");
