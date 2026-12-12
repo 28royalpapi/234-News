@@ -5,7 +5,7 @@ import {
   observationRecordIdFromHash,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
-  scoreForDesk, segmentDurations, stripHtml,
+  scoreForDesk, scoreRelatedStoryTitles, segmentDurations, stripHtml,
 } from "./worker_core.ts";
 
 Deno.test("RSS and Atom items preserve link, title and publication timestamp", () => {
@@ -46,6 +46,47 @@ Deno.test("rundown durations add up exactly for 15, 30, 60 and custom durations"
       throw new Error(`Duration mismatch for ${duration}`);
     }
   }
+});
+
+Deno.test("structured observations capture named Nigerian indicators with units and periods", () => {
+  const body = [
+    "The unemployment rate stood at 5.3 per cent in Q3 2026.",
+    "Gross external reserves rose to $42.8 billion in November 2026.",
+    "The exchange rate stood at NGN 1,455 per USD on 11 December 2026.",
+    "Petrol pump price reached N890 per litre in December 2026.",
+    "Natural gas production was 7.2 bscf/d in October 2026.",
+    "Electricity tariff was N225.50 per kWh in November 2026.",
+  ].join(" ");
+  const rows = [
+    ...extractObservationCandidates("economy", "Economic data", body),
+    ...extractObservationCandidates("finance", "Financial indicators", body),
+    ...extractObservationCandidates("energy", "Energy output", body),
+    ...extractObservationCandidates("electricity", "Power tariff", body),
+  ];
+  for (const metric of [
+    "unemployment_rate","external_reserves_usd","exchange_rate_ngn_usd",
+    "petrol_pump_price","natural_gas_production","electricity_tariff_ngn_kwh",
+  ]) {
+    if (!rows.some(row => row.metric_name === metric && row.unit)) {
+      throw new Error(\`Missing structured observation: \${metric} :: \${JSON.stringify(rows)}\`);
+    }
+  }
+  if (observationFreshnessWindowMinutes("exchange_rate_ngn_usd") !== 1440) {
+    throw new Error("Exchange-rate freshness window is incorrect");
+  }
+});
+
+Deno.test("independent story title matching is conservative and rejects broad topic overlap", () => {
+  const matching = scoreRelatedStoryTitles(
+    "CBN raises monetary policy rate after inflation review",
+    "Central Bank of Nigeria raises monetary policy rate following review",
+  );
+  const unrelated = scoreRelatedStoryTitles(
+    "Nigeria launches new national security strategy",
+    "Nigeria announces education reform and school funding",
+  );
+  if (matching < 0.65) throw new Error(\`A closely related report was not matched: \${matching}\`);
+  if (unrelated >= 0.5) throw new Error(\`Unrelated headlines were linked: \${unrelated}\`);
 });
 
 Deno.test("unknown Commons rights are not auto-cleared", () => {
