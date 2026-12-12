@@ -38,6 +38,8 @@ jobs:
         run: |
           node --check app/static/app.js
           node --check app/static/guest-relations.js
+          node --check app/static/guest-meeting.js
+          node --check app/static/meeting-producer.js
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
@@ -88,15 +90,35 @@ jobs:
           assert "/api/guest-relations/mailbox/poll" in paths
           assert "/api/guest-relations/interviews" in paths
           assert "/api/guest-relations/interviews/{interview_id}/attendance" in paths
+          assert "/api/guest-relations/meeting-rooms" in paths
+          assert "/api/guest-relations/responses" in paths
+          assert "/api/guest-relations/webhooks/livekit" in paths
+          assert "/api/guest-relations/producer/interview/{room_id}" in paths
+          assert "/api/guest-relations/guest/interview/{access_code}" in paths
+          assert "/api/guest-relations/public/meeting-access/{access_code}/token" in paths
+          assert "/api/guest-relations/meeting-rooms/{room_id}/end" in paths
+          assert "/api/guest-relations/meeting-rooms/{room_id}/producer-link" in paths
+          assert "/api/guest-relations/meeting-rooms/{room_id}/admit/{guest_id}" in paths
+          assert "/api/guest-relations/interviews/{interview_id}/meeting-room" in paths
+          assert "/api/guest-relations/interviews/{interview_id}/editorial-approval" in paths
 
           dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
           dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
           guest_dashboard_js = Path("app/static/guest-relations.js").read_text(encoding="utf-8")
+          guest_meeting_js = Path("app/static/guest-meeting.js").read_text(encoding="utf-8")
+          producer_meeting_js = Path("app/static/meeting-producer.js").read_text(encoding="utf-8")
           for panel_id in ("weekly-timetable", "pipeline", "rundowns", "archives",
                            "story-dossiers", "briefs", "findings", "visuals", "sources", "guest-relations"):
               assert f'id="{panel_id}"' in dashboard_html
           assert "refreshGuestRelations" in guest_dashboard_js
+          assert "meeting-room" in guest_dashboard_js
+          assert "waiting_for_host" in guest_meeting_js
+          assert "LivekitClient" in producer_meeting_js
           assert "guest-discovery-form" in dashboard_html
+          assert "guest-responses" in dashboard_html
+          assert "meeting-room-links" in dashboard_html
+          assert Path("app/static/guest-meeting.html").exists()
+          assert Path("app/static/meeting-producer.html").exists()
           for renderer in ("renderWeeklyTimetable", "renderResearchPipeline",
                            "renderRundowns", "renderArchives", "renderSavedVisualAssets",
                            "renderSelectedDossier"):
