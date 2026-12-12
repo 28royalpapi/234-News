@@ -46,13 +46,44 @@ function renderGuestResponseList(rows) {
     '</small></div></article>'
   ).join("") : '<div class="empty-state">No guest responses have been received.</div>';
 }
+async function renderMeetingRooms(rows) {
+  if (!rows.length) {
+    $("guest-meeting-rooms").innerHTML = '<div class="empty-state">No meeting rooms have been provisioned.</div>';
+    return;
+  }
+  const roomHtml = [];
+  for (const room of rows) {
+    let guests = [];
+    try { guests = await guestApi("/meeting-rooms/"+encodeURIComponent(room.id)+"/guests"); }
+    catch (_) { /* Keep the room row visible even if its roster endpoint fails. */ }
+    roomHtml.push(
+      '<article class="article-row"><div class="article-main"><strong>'+esc(room.topic || "Interview room")+'</strong>'+
+      '<div class="article-meta">'+esc(room.provider)+' · '+esc(room.status)+' · '+Number(room.admitted_count)+'/'+Number(room.guest_access_count)+' guests admitted</div>'+
+      '<small>Expires: '+esc(room.expires_at || "")+'</small>'+
+      guests.map(g=>'<div class="guest-admission-row"><span>'+esc(g.full_name)+' · '+(g.admitted_at ? "admitted" : "waiting")+'</span>'+
+        (g.admitted_at ? '' : '<button class="button button-secondary admit-meeting-guest" data-room="'+esc(room.id)+'" data-guest="'+esc(g.guest_id)+'" type="button">Admit guest</button>')+
+        '</div>').join("")+
+      '<div class="button-row"><button class="button button-secondary producer-meeting-link" data-id="'+esc(room.id)+'" type="button">Open producer room</button>'+
+      '<button class="button button-danger end-meeting-room" data-id="'+esc(room.id)+'" type="button">End room</button></div>'+
+      '</div></article>'
+    );
+  }
+  $("guest-meeting-rooms").innerHTML = roomHtml.join("");
+}
 function renderInterviewList(rows) {
-  $("guest-interviews").innerHTML = rows.length ? rows.map(row =>
-    '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name || "Guest pending")+' · '+esc(row.programme || "Programme")+'</strong>'+
-    '<div class="article-meta">'+esc(row.topic)+' · '+esc(row.status)+' · '+esc(row.attendance_status)+'</div>'+
-    '<small>Proposed: '+esc(row.proposed_start_at || "Not set")+' · Confirmed: '+esc(row.confirmed_start_at || "Not confirmed")+'</small>'+
-    '</div></article>'
-  ).join("") : '<div class="empty-state">No interviews are scheduled.</div>';
+  $("guest-interviews").innerHTML = rows.length ? rows.map(row => {
+    const controls = row.status === "confirmed" && !row.editorial_approved
+      ? '<button class="button button-secondary approve-interview" data-id="'+esc(row.id)+'" type="button">Approve interview for production</button>'
+      : row.status === "confirmed" && row.editorial_approved && !row.meeting_room_id
+        ? '<button class="button button-primary create-meeting-room" data-id="'+esc(row.id)+'" type="button">Create secure meeting room</button>'
+        : row.meeting_room_id
+          ? '<small>Meeting room: '+esc(row.meeting_room_status || "provisioned")+'</small>'
+          : '';
+    return '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name || "Guest pending")+' · '+esc(row.programme || "Programme")+'</strong>'+
+      '<div class="article-meta">'+esc(row.topic)+' · '+esc(row.status)+' · '+esc(row.attendance_status)+'</div>'+
+      '<small>Proposed: '+esc(row.proposed_start_at || "Not set")+' · Confirmed: '+esc(row.confirmed_start_at || "Not confirmed")+'</small>'+
+      '<div class="button-row">'+controls+'</div></div></article>';
+  }).join("") : '<div class="empty-state">No interviews are scheduled.</div>';
 }
 function renderGuestDiscovery(result) {
   guestDiscoveryCandidates = result.candidates || [];
@@ -100,15 +131,16 @@ document.addEventListener("click",event=>{
   $("guest-create-form").scrollIntoView({behavior:"smooth",block:"start"});
 });
 async function refreshGuestRelations() {
-  const [summary, guests, invitations, responses, interviews] = await Promise.all([
+  const [summary, guests, invitations, responses, interviews, meetings] = await Promise.all([
     guestApi("/summary"), guestApi("/guests"), guestApi("/invitations"),
-    guestApi("/responses"), guestApi("/interviews")
+    guestApi("/responses"), guestApi("/interviews"), guestApi("/meeting-rooms")
   ]);
   renderGuestSummary(summary);
   renderGuestList(guests);
   renderInvitationList(invitations);
   renderGuestResponseList(responses);
   renderInterviewList(interviews);
+  await renderMeetingRooms(meetings);
   const guestSelect = $("invite-guest");
   guestSelect.innerHTML = '<option value="">Choose a guest</option>'+guests.map(g=>'<option value="'+esc(g.id)+'">'+esc(g.full_name)+'</option>').join("");
   $("invite-programme").innerHTML = '<option value="">Choose a programme</option>'+
@@ -200,6 +232,92 @@ $("guest-poll-mailbox")?.addEventListener("click",async()=>{
     await refreshGuestRelations();
   }catch(error){showToast("Mailbox poll unavailable: "+error.message);}
   finally{button.disabled=false;}
+});
+document.addEventListener("click",async event=>{
+  const approve=event.target.closest(".approve-interview");
+  if(approve){
+    const editor=window.prompt("Enter the editor's name to approve this interview:");
+    if(!editor || !editor.trim())return;
+    approve.disabled=true;
+    try{
+      await guestApi("/interviews/"+encodeURIComponent(approve.dataset.id)+"/editorial-approval",{
+        method:"POST",body:JSON.stringify({approved_by:editor.trim()})
+      });
+      showToast("Interview approved for meeting-room preparation.");
+      await refreshGuestRelations();
+    }catch(error){showToast("Interview approval failed: "+error.message);}
+    finally{approve.disabled=false;}
+    return;
+  }
+  const create=event.target.closest(".create-meeting-room");
+  if(create){
+    if(!window.confirm("Create a private LiveKit room and one-time join links for the confirmed guests?"))return;
+    create.disabled=true;
+    try{
+      const result=await guestApi("/interviews/"+encodeURIComponent(create.dataset.id)+"/meeting-room",{
+        method:"POST",body:JSON.stringify({max_participants:6})
+      });
+      $("meeting-room-links").innerHTML='<h4>Private guest links — shown once</h4>'+
+        (result.guest_links||[]).map(item=>'<p><strong>'+esc(item.guest_name)+'</strong>: <a href="'+esc(item.join_url)+'" target="_blank" rel="noopener noreferrer">Open secure join page</a> '+
+        '<button class="button button-secondary copy-meeting-link" data-link="'+esc(item.join_url)+'" type="button">Copy link</button></p>').join("")+
+        '<p class="muted small">Send each link only to its named guest. The link itself is not stored in plain text.</p>';
+      showToast("Meeting room created. Guests must be admitted by the producer before receiving room tokens.");
+      await refreshGuestRelations();
+    }catch(error){showToast("Meeting room could not be created: "+error.message);}
+    finally{create.disabled=false;}
+    return;
+  }
+  const admit=event.target.closest(".admit-meeting-guest");
+  if(admit){
+    const editor=window.prompt("Enter the producer/editor name to admit this guest:");
+    if(!editor || !editor.trim())return;
+    admit.disabled=true;
+    try{
+      await guestApi("/meeting-rooms/"+encodeURIComponent(admit.dataset.room)+"/admit/"+encodeURIComponent(admit.dataset.guest),{
+        method:"POST",body:JSON.stringify({approved_by:editor.trim()})
+      });
+      showToast("Guest admitted to the meeting room.");
+      await refreshGuestRelations();
+    }catch(error){showToast("Guest admission failed: "+error.message);}
+    finally{admit.disabled=false;}
+    return;
+  }
+  const producer=event.target.closest(".producer-meeting-link");
+  if(producer){
+    const editor=window.prompt("Enter the assigned producer's name:");
+    if(!editor || !editor.trim())return;
+    producer.disabled=true;
+    try{
+      const result=await guestApi("/meeting-rooms/"+encodeURIComponent(producer.dataset.id)+"/producer-link",{
+        method:"POST",body:JSON.stringify({approved_by:editor.trim()})
+      });
+      window.open(result.producer_url,"_blank","noopener,noreferrer");
+      showToast("A 15-minute room-scoped producer link was issued. Keep it private.");
+    }catch(error){showToast("Producer link could not be issued: "+error.message);}
+    finally{producer.disabled=false;}
+    return;
+  }
+  const end=event.target.closest(".end-meeting-room");
+  if(end){
+    const editor=window.prompt("Enter the producer/editor name to end the room:");
+    if(!editor || !editor.trim())return;
+    if(!window.confirm("End the room for everyone and revoke all guest access links?"))return;
+    end.disabled=true;
+    try{
+      await guestApi("/meeting-rooms/"+encodeURIComponent(end.dataset.id)+"/end",{
+        method:"POST",body:JSON.stringify({approved_by:editor.trim()})
+      });
+      showToast("Meeting room ended and guest links revoked.");
+      await refreshGuestRelations();
+    }catch(error){showToast("Meeting room was not ended: "+error.message);}
+    finally{end.disabled=false;}
+    return;
+  }
+  const copy=event.target.closest(".copy-meeting-link");
+  if(copy){
+    try{await navigator.clipboard.writeText(copy.dataset.link);showToast("Private guest link copied.");}
+    catch(error){showToast("Copy failed. Open the link and copy it manually.");}
+  }
 });
 document.addEventListener("click",async event=>{
   const button=event.target.closest(".research-guest-profile");
