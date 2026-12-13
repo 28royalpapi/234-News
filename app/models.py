@@ -130,6 +130,7 @@ class SourceObservationFeedState(Base):
     last_source_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     last_records_received: Mapped[int] = mapped_column(Integer, default=0)
     last_observations_inserted: Mapped[int] = mapped_column(Integer, default=0)
+    poll_interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
