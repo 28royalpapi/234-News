@@ -547,6 +547,7 @@ export type CbnStructuredObservation = {
   unit: string;
   reference_period: string;
   published_at: string;
+  publication_timestamp_precision: "date";
   source_record_id: string;
 };
 
@@ -621,6 +622,7 @@ export function parseCbnNfemFeed(records: unknown): CbnStructuredObservation[] {
         metric_name,value_text,unit,
         reference_period:date,
         published_at:`${date}T00:00:00.000Z`,
+        publication_timestamp_precision:"date",
         source_record_id:String(record.id ?? date),
       });
     }
@@ -648,6 +650,7 @@ export function parseCbnExchangeRateFeed(records: unknown): CbnStructuredObserva
       unit:"NGN per USD (CBN central rate)",
       reference_period:date,
       published_at:`${date}T00:00:00.000Z`,
+      publication_timestamp_precision:"date",
       source_record_id:String(record.id ?? date),
     }];
   });
@@ -675,7 +678,16 @@ export function observationFreshnessWindowMinutes(metricName: string): number {
     case "unemployment_rate":
     case "gdp_growth":
       return 129600;
+    // CBN publishes daily rates by business date, not a timestamp. A
+    // 96-hour window allows a Friday publication to remain the latest
+    // expected publication over a normal Saturday/Sunday closure.
     case "exchange_rate_ngn_usd":
+    case "cbn_central_rate_ngn_usd":
+    case "nfem_high_ngn_usd":
+    case "nfem_low_ngn_usd":
+    case "nfem_close_ngn_usd":
+    case "nfem_simple_avg_ngn_usd":
+      return 5760;
     case "petrol_pump_price":
     case "electricity_tariff_ngn_kwh":
     case "natural_gas_production":
