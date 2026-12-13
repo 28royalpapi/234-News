@@ -14,6 +14,8 @@ import {
   mapCommonsLicence,
   minimumStoryCandidateScore,
   parseFeedItems,
+  parseCbnNfemFeed,
+  parseCbnExchangeRateFeed,
   routeResearchDesks,
   scoreForDesk,
   scoreRelatedStoryTitles,
@@ -766,6 +768,160 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
     if (stamped.error) throw stamped.error;
   }
   return {id:article.id,saved:true};
+}
+
+const CBN_NFEM_JSON_URL = "https://www.cbn.gov.ng/api/GetAllNFEM_Rates";
+const CBN_EXCHANGE_RATES_JSON_URL = "https://www.cbn.gov.ng/api/GetAllExchangeRatesGRAPH";
+const CBN_EXCHANGE_RATES_PAGE_URL = "https://www.cbn.gov.ng/rates/ExchRateByCurrency.html";
+
+async function stableObservationId(material: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(material),
+  );
+  const hex = [...new Uint8Array(digest)]
+    .map(value=>value.toString(16).padStart(2,"0")).join("");
+  return observationRecordIdFromHash(hex);
+}
+
+function observationFreshnessLabel(publishedAt: string, nowMs: number): string {
+  const ageMinutes = (nowMs-Date.parse(publishedAt))/60_000;
+  if (!Number.isFinite(ageMinutes)) return "timestamp_unknown";
+  if (ageMinutes < -5) return "future_timestamp_review";
+  if (ageMinutes > 1440) return "stale";
+  return "recent_as_of_source_timestamp";
+}
+
+/**
+ * Read official CBN JSON feeds without a commercial data API. Values stay unverified:
+ * a human must complete the source, metric, unit, period and corroboration review.
+ */
+async function ingestCbnStructuredObservations(): Promise<{
+  feeds_checked:number;
+  observations_created:number;
+  feed_errors:number;
+}> {
+  const stats = {feeds_checked:0,observations_created:0,feed_errors:0};
+  const {data:source,error:sourceError} = await supabase.from("sources")
+    .select("id,name,authority_level,source_type,active")
+    .eq("name","Central Bank of Nigeria").maybeSingle();
+  if (sourceError || !source || !source.active) {
+    stats.feed_errors++;
+    console.error("cbn_structured_observation_source_unavailable",
+      sourceError?.message || "Central Bank of Nigeria is not active in the source registry.");
+    return stats;
+  }
+  if (source.authority_level !== "primary" ||
+      !["regulator","primary_institution"].includes(source.source_type)) {
+    stats.feed_errors++;
+    console.error("cbn_structured_observation_source_not_primary",
+      "The CBN source registry classification is not primary/regulator.");
+    return stats;
+  }
+
+  const feeds = [
+    {
+      key:"cbn_nfem_daily",
+      url:CBN_NFEM_JSON_URL,
+      pageUrl:CBN_EXCHANGE_RATES_PAGE_URL,
+      parse:parseCbnNfemFeed,
+    },
+    {
+      key:"cbn_central_exchange_rates_daily",
+      url:CBN_EXCHANGE_RATES_JSON_URL,
+      pageUrl:CBN_EXCHANGE_RATES_PAGE_URL,
+      parse:parseCbnExchangeRateFeed,
+    },
+  ];
+
+  for (const feed of feeds) {
+    const {data:state,error:stateError} = await supabase.from("source_observation_feed_state")
+      .select("*").eq("source_id",source.id).eq("feed_key",feed.key).maybeSingle();
+    if (stateError) {
+      stats.feed_errors++;
+      console.error("cbn_structured_feed_state_read_failed",feed.key,stateError.message);
+      continue;
+    }
+    const lastAttemptMs = state?.last_attempted_at ? Date.parse(state.last_attempted_at) : 0;
+    if (lastAttemptMs && Date.now()-lastAttemptMs < 60*60_000) continue;
+
+    const attemptAt = new Date().toISOString();
+    const stateId = state?.id || crypto.randomUUID();
+    const beginState = await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feed.key,source_url:feed.url,
+      last_attempted_at:attemptAt,last_error:null,updated_at:attemptAt,
+    },{onConflict:"source_id,feed_key"});
+    if (beginState.error) {
+      stats.feed_errors++;
+      console.error("cbn_structured_feed_state_write_failed",feed.key,beginState.error.message);
+      continue;
+    }
+
+    stats.feeds_checked++;
+    try {
+      const response = await fetch(feed.url,{
+        method:"GET",
+        headers:{
+          "Accept":"application/json",
+          "User-Agent":USER_AGENT,
+        },
+        signal:AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) throw new Error("CBN feed HTTP "+response.status);
+      const payload:unknown = await response.json();
+      const candidates = feed.parse(payload);
+      const retrievedAt = new Date().toISOString();
+      const nowMs = Date.now();
+      const rows = [];
+      for (const candidate of candidates) {
+        const id = await stableObservationId([
+          "cbn",feed.key,source.id,candidate.source_record_id,
+          candidate.metric_name,candidate.reference_period,
+        ].join("|"));
+        rows.push({
+          id,
+          source_id:source.id,
+          metric_name:candidate.metric_name,
+          value_text:candidate.value_text,
+          unit:candidate.unit,
+          reference_period:candidate.reference_period,
+          source_url:feed.url,
+          published_at:candidate.published_at,
+          retrieved_at:retrievedAt,
+          verified_at:null,
+          freshness_window_minutes:1440,
+          reported_delay_minutes:0,
+          freshness_classification:observationFreshnessLabel(candidate.published_at,nowMs),
+        });
+      }
+      let insertedCount = 0;
+      if (rows.length) {
+        const inserted = await supabase.from("source_observations")
+          .upsert(rows,{onConflict:"id",ignoreDuplicates:true}).select("id");
+        if (inserted.error) throw inserted.error;
+        insertedCount = inserted.data?.length || 0;
+      }
+      const latestSourceDate = candidates
+        .map(row=>row.reference_period).sort().at(-1) || null;
+      const finishState = await supabase.from("source_observation_feed_state").upsert({
+        id:stateId,source_id:source.id,feed_key:feed.key,source_url:feed.url,
+        last_attempted_at:attemptAt,last_success_at:retrievedAt,
+        last_source_date:latestSourceDate,last_records_received:Array.isArray(payload)?payload.length:0,
+        last_observations_inserted:insertedCount,last_error:null,updated_at:retrievedAt,
+      },{onConflict:"source_id,feed_key"});
+      if (finishState.error) throw finishState.error;
+      stats.observations_created += insertedCount;
+    } catch (error) {
+      stats.feed_errors++;
+      const message = String(error).slice(0,1200);
+      await supabase.from("source_observation_feed_state").upsert({
+        id:stateId,source_id:source.id,feed_key:feed.key,source_url:feed.url,
+        last_attempted_at:attemptAt,last_error:message,updated_at:new Date().toISOString(),
+      },{onConflict:"source_id,feed_key"});
+      console.error("cbn_structured_feed_failed",feed.key,message);
+    }
+  }
+  return stats;
 }
 
 async function runArticleEditorialBackfill(limit = 20): Promise<{
@@ -1674,6 +1830,7 @@ Deno.serve(async (request: Request) => {
     tasks_scheduled:0,assignments_created:0,
     backfill_articles_checked:0,backfill_story_links_processed:0,
     backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
+    structured_feeds_checked:0,structured_observations_created:0,structured_feed_errors:0,
   });
 
   let scheduleStats = {occurrences_created:0,tasks_scheduled:0,assignments_created:0};
@@ -1694,7 +1851,12 @@ Deno.serve(async (request: Request) => {
     rundowns_created:0,archives_created:0,
     backfill_articles_checked:0,backfill_story_links_processed:0,
     backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
+    structured_feeds_checked:0,structured_observations_created:0,structured_feed_errors:0,
   };
+  const structured = await ingestCbnStructuredObservations();
+  totals.structured_feeds_checked = structured.feeds_checked;
+  totals.structured_observations_created = structured.observations_created;
+  totals.structured_feed_errors = structured.feed_errors;
   try {
     const backfill = await runArticleEditorialBackfill(25);
     totals.backfill_articles_checked = backfill.articles_checked;
@@ -1747,7 +1909,7 @@ Deno.serve(async (request: Request) => {
     }
   }
 
-  const hasExecutionErrors = totals.tasks_failed > 0 || totals.backfill_failures > 0;
+  const hasExecutionErrors = totals.tasks_failed > 0 || totals.backfill_failures > 0 || totals.structured_feed_errors > 0;
   const hasCompletedWork = totals.tasks_completed > 0 || totals.backfill_articles_checked > 0;
   const status = hasExecutionErrors ? (hasCompletedWork ? "completed_with_errors" : "failed") : "healthy";
   const finished = new Date().toISOString();
