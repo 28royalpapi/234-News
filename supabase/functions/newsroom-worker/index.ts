@@ -277,6 +277,42 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     const {data:existingStory,error:existingStoryError} = await supabase.from("stories")
       .select("headline").eq("id",existingCandidate.story_id).maybeSingle();
     if (existingStoryError) throw existingStoryError;
+    const {data:priorEvidence,error:priorEvidenceError} = await supabase.from("evidence")
+      .select("article_id").eq("story_id",existingCandidate.story_id)
+      .in("evidence_role",["supporting","primary"]);
+    if (priorEvidenceError) throw priorEvidenceError;
+    const priorIds = (priorEvidence||[]).map(row=>row.article_id).filter(Boolean);
+    const {data:priorArticles,error:priorArticlesError} = priorIds.length
+      ? await supabase.from("articles")
+        .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
+        .in("id",priorIds)
+      : {data:[],error:null};
+    if (priorArticlesError) throw priorArticlesError;
+    const currentHost = canonicalPublisherHost(article.original_url || article.canonical_url);
+    const currentGroup = article.syndication_group || article.content_hash;
+    const samePublisherGroup = (priorArticles||[]).some(row => !row.feed_summary && (
+      row.source_id === article.source_id ||
+      (currentGroup && (row.syndication_group || row.content_hash) === currentGroup) ||
+      (currentHost && currentHost === canonicalPublisherHost(row.original_url || ""))
+    ));
+    if (samePublisherGroup) {
+      const note = "Automated source-independence exclusion: this article shares a publisher host, source ID or syndication/content fingerprint with the existing dossier evidence. It cannot count as independent corroboration.";
+      const {error:evidenceReviewError} = await supabase.from("evidence").update({
+        evidence_role:"rejected_candidate",
+        claim_text:"SYSTEM EXCLUDED SAME-PUBLISHER REPORT: " + note,
+      }).eq("id",existingCandidate.id);
+      if (evidenceReviewError) throw evidenceReviewError;
+      const {error:queueReviewError} = await supabase.from("story_link_candidates").update({
+        status:"rejected",
+        reviewed_by:"system:source-host-independence-guard",
+        reviewed_at:new Date().toISOString(),
+        review_note:note,
+      }).eq("candidate_story_id",existingCandidate.story_id)
+        .eq("candidate_article_id",article.id)
+        .eq("status","pending_review");
+      if (queueReviewError) throw queueReviewError;
+      return true;
+    }
     if (existingStory?.headline) {
       const existingScore = scoreRelatedStoryTitles(article.title,existingStory.headline);
       const {error:queueError} = await supabase.from("story_link_candidates").upsert({
@@ -322,18 +358,18 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     .map(row=>row.article_id).filter(Boolean);
   if (linkedArticleIds.length) {
     const {data:linkedArticles,error:linkedError} = await supabase.from("articles")
-      .select("id,source_id,syndication_group,content_hash,original_url")
+      .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
       .in("id",linkedArticleIds);
     if (linkedError) throw linkedError;
     const currentGroup = article.syndication_group || article.content_hash;
     const currentHost = canonicalPublisherHost(article.original_url || article.canonical_url);
     // Same publisher host or same syndication family is one reporting source,
     // even when the source registry contains multiple labels/IDs for that site.
-    if ((linkedArticles||[]).some(row =>
+    if ((linkedArticles||[]).some(row => !row.feed_summary && (
       row.source_id === article.source_id ||
       (currentGroup && (row.syndication_group || row.content_hash) === currentGroup) ||
       (currentHost && currentHost === canonicalPublisherHost(row.original_url || ""))
-    )) return false;
+    ))) return false;
   }
 
   const {error:insertError} = await supabase.from("evidence").insert({
