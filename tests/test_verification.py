@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from app.services.verification import (
     has_primary_source_evidence,
     independent_article_groups,
+    canonical_publisher_host,
+    shares_reporting_group,
 )
 
 
@@ -87,3 +89,65 @@ def test_accepted_candidate_can_count_only_after_editor_changes_its_role_to_supp
     assert independent_article_groups(evidence, articles) == {"publisher-1"}
     evidence[1].evidence_role = "supporting"
     assert independent_article_groups(evidence, articles) == {"publisher-1", "publisher-2"}
+
+
+
+def test_distinct_source_registry_rows_on_same_publisher_host_are_not_independent():
+    first = SimpleNamespace(
+        id="ngx-library", source_id="source-a", syndication_group="hash-a",
+        content_hash="hash-a", feed_summary=False,
+        original_url="https://www.ngxgroup.com/market/report-a",
+    )
+    second = SimpleNamespace(
+        id="ngx-news", source_id="source-b", syndication_group="hash-b",
+        content_hash="hash-b", feed_summary=False,
+        original_url="https://ngxgroup.com/market/report-b",
+    )
+    assert canonical_publisher_host(first.original_url) == "ngxgroup.com"
+    assert shares_reporting_group(first, second)
+    evidence = [
+        SimpleNamespace(article_id="first", evidence_role="supporting"),
+        SimpleNamespace(article_id="second", evidence_role="supporting"),
+    ]
+    assert len(independent_article_groups(evidence, {"first": first, "second": second})) == 1
+
+
+def test_same_syndication_family_across_different_hosts_is_not_independent():
+    first = SimpleNamespace(
+        id="first", syndication_group="shared-wire-item", content_hash="hash-a",
+        feed_summary=False, original_url="https://publisher-a.example/news",
+    )
+    second = SimpleNamespace(
+        id="second", syndication_group="shared-wire-item", content_hash="hash-b",
+        feed_summary=False, original_url="https://publisher-b.example/news",
+    )
+    assert shares_reporting_group(first, second)
+
+
+def test_different_hosts_and_distinct_syndication_fingerprints_remain_independent():
+    first = SimpleNamespace(
+        id="first", syndication_group="hash-a", content_hash="hash-a",
+        feed_summary=False, original_url="https://publisher-a.example/story",
+    )
+    second = SimpleNamespace(
+        id="second", syndication_group="hash-b", content_hash="hash-b",
+        feed_summary=False, original_url="https://publisher-b.example/story",
+    )
+    evidence = [
+        SimpleNamespace(article_id="first", evidence_role="supporting"),
+        SimpleNamespace(article_id="second", evidence_role="supporting"),
+    ]
+    assert not shares_reporting_group(first, second)
+    assert len(independent_article_groups(evidence, {"first": first, "second": second})) == 2
+
+
+def test_feed_summary_does_not_create_a_shared_publisher_block():
+    full_text = SimpleNamespace(
+        id="full", syndication_group="full-hash", content_hash="full-hash",
+        feed_summary=False, original_url="https://publisher.example/story",
+    )
+    feed = SimpleNamespace(
+        id="feed", syndication_group="feed-hash", content_hash="feed-hash",
+        feed_summary=True, original_url="https://publisher.example/feed-summary",
+    )
+    assert not shares_reporting_group(full_text, feed)
