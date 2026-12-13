@@ -151,3 +151,23 @@ def test_feed_summary_does_not_create_a_shared_publisher_block():
         feed_summary=True, original_url="https://publisher.example/feed-summary",
     )
     assert not shares_reporting_group(full_text, feed)
+
+
+
+def test_same_registered_source_id_is_not_independent_even_when_urls_differ():
+    first = SimpleNamespace(
+        id="a", source_id="same-source", syndication_group="hash-a",
+        content_hash="hash-a", feed_summary=False,
+        original_url="https://data.publisher.example/report-a",
+    )
+    second = SimpleNamespace(
+        id="b", source_id="same-source", syndication_group="hash-b",
+        content_hash="hash-b", feed_summary=False,
+        original_url="https://news.publisher-mirror.example/report-b",
+    )
+    assert shares_reporting_group(first, second)
+    evidence = [
+        SimpleNamespace(article_id="a", evidence_role="supporting"),
+        SimpleNamespace(article_id="b", evidence_role="supporting"),
+    ]
+    assert len(independent_article_groups(evidence, {"a": first, "b": second})) == 1
