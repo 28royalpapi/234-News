@@ -602,6 +602,34 @@ document.addEventListener("click", async (event) => {
   }
 });
 
+function renderObservationFeeds(rows) {
+  const root = $("observation-feed-health");
+  if (!root) return;
+  if (!rows.length) {
+    root.innerHTML = '<div class="empty-state compact">No official structured feeds have reported a poll yet.</div>';
+    return;
+  }
+  root.innerHTML = rows.map(feed => {
+    const failed = feed.status === "failed";
+    const statusText = failed ? "ERROR" : (feed.status === "success" ? "SUCCESS" : "NOT YET SUCCEEDED");
+    const statusClass = failed ? "status-warn" : (feed.status === "success" ? "status-good" : "status-muted");
+    const url = /^https?:\/\//i.test(feed.source_url || "") ? feed.source_url : "#";
+    return '<article class="article-item">'+
+      '<div class="article-meta">'+esc(feed.source)+' · '+esc(feed.feed_key.replaceAll("_"," "))+
+      ' · <span class="'+statusClass+'">'+statusText+'</span></div>'+
+      '<strong>Latest source date: '+esc(feed.last_source_date || "not supplied")+'</strong>'+
+      '<div class="article-meta">Records received: '+Number(feed.records_received)+
+      ' · New observations inserted: '+Number(feed.observations_inserted)+'</div>'+
+      '<div class="article-meta">Last successful poll: '+esc(feed.last_success_at ? dateLabel(feed.last_success_at)+" "+timeLabel(feed.last_success_at)+" WAT" : "none")+
+      ' · Next poll: '+esc(feed.next_poll_at ? dateLabel(feed.next_poll_at)+" "+timeLabel(feed.next_poll_at)+" WAT" : "due")+'</div>'+
+      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open publisher feed</a>'+
+      (feed.last_error ? '<div class="article-meta status-warn">Last error: '+esc(feed.last_error)+'</div>' : '')+
+      '<div class="article-meta">Source authority: '+esc(feed.source_authority || "unknown")+
+      ' · observations are awaiting independent editorial verification.</div></article>';
+  }).join("");
+}
+
+
 function renderSourceRegistry(rows) {
   if (!rows.length) {
     $("source-registry").innerHTML = '<div class="empty-state">No sources are registered.</div>';
@@ -626,9 +654,9 @@ async function refresh() {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
       api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
-      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=100")
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=100"),api("/api/observation-feeds")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17], observationFeeds=results[18];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -654,6 +682,7 @@ async function refresh() {
     renderBriefs(briefs);
     renderSources(sources);
     renderObservations(observations);
+    renderObservationFeeds(observationFeeds);
     renderSourceRegistry(registry);
     const autonomous = health.autonomous_worker || {};
     const worker = health.worker || {};
@@ -663,7 +692,10 @@ async function refresh() {
         Number(autonomous.tasks_completed)+" tasks completed · backfill "+
         Number(autonomous.backfill_articles_checked)+" articles checked / "+
         Number(autonomous.backfill_story_links_processed)+" story links / "+
-        Number(autonomous.backfill_observations_processed)+" observation sets / "+
+        Number(autonomous.backfill_observations_processed)+" article observation checks / "+
+        Number(autonomous.structured_feeds_checked)+" official feeds polled / "+
+        Number(autonomous.structured_observations_created)+" structured records inserted / "+
+        Number(autonomous.structured_feed_errors)+" feed errors / "+
         Number(autonomous.backfill_skipped_inconsistent)+" held out / "+
         Number(autonomous.backfill_failures)+" failures";
       $("readiness-pill").textContent = "Cloud worker active";
