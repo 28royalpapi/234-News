@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
-    Boolean, DateTime, ForeignKey, Integer, JSON, Numeric, SmallInteger,
+    Boolean, Date, DateTime, ForeignKey, Integer, JSON, Numeric, SmallInteger,
     String, Text, Time, UniqueConstraint, Index
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -110,6 +110,26 @@ class SourceObservation(Base):
     freshness_classification: Mapped[str] = mapped_column(
         String(40), default="timestamp_unknown"
     )
+
+
+class SourceObservationFeedState(Base):
+    __tablename__ = "source_observation_feed_state"
+    __table_args__ = (
+        UniqueConstraint("source_id", "feed_key"),
+        Index("ix_source_observation_feed_state_attempted", "last_attempted_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    source_id: Mapped[str] = mapped_column(ForeignKey("sources.id", ondelete="RESTRICT"))
+    feed_key: Mapped[str] = mapped_column(String(120))
+    source_url: Mapped[str] = mapped_column(String(1500))
+    last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_source_date: Mapped[datetime | None] = mapped_column(Date, nullable=True)
+    last_records_received: Mapped[int] = mapped_column(Integer, default=0)
+    last_observations_inserted: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class SourceObservationReview(Base):
