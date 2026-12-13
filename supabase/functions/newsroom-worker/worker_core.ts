@@ -593,16 +593,17 @@ export function parseNuprcRigDispositionXlsx(
   const matrix = XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null}) as unknown[][];
   const headerIndex = matrix.findIndex(row =>
     String(row?.[0] ?? "").trim().toLowerCase() === "month" &&
-    String(row?.[1] ?? "").trim().toLowerCase() === "rig count"
+    String(row?.[1] ?? "").trim().toLowerCase() === "active"
   );
-  if (headerIndex < 0) throw new Error("NUPRC rig-disposition workbook is missing its Month / Rig Count headers.");
-  const top = matrix[headerIndex];
-  const sub = matrix[headerIndex+1];
-  if (!Array.isArray(sub) ||
-      String(top?.[6] ?? "").toLowerCase().includes("vessel") === false ||
+  if (headerIndex <= 0) throw new Error("NUPRC rig-disposition workbook is missing its Month / Active headers.");
+  const groupHeader = matrix[headerIndex-1];
+  const columnHeader = matrix[headerIndex];
+  if (!Array.isArray(columnHeader) ||
+      !String(groupHeader?.[1] ?? "").toLowerCase().includes("rig count") ||
+      !String(groupHeader?.[6] ?? "").toLowerCase().includes("vessel") ||
       ["active","standby","stacked","rig move","total","active","non-active","total"]
-        .some((expected,index)=>String(sub[index+1] ?? "").trim().toLowerCase() !== expected)) {
-    throw new Error("NUPRC rig-disposition workbook has an unrecognised column layout.");
+        .some((expected,index)=>String(columnHeader[index+1] ?? "").trim().toLowerCase() !== expected)) {
+    throw new Error("NUPRC rig-disposition workbook has an unrecognised grouped-column layout.");
   }
   const output:NuprcRigObservation[] = [];
   const fields:Array<[string,number,string]> = [
