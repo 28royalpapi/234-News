@@ -541,6 +541,113 @@ export function scoreRelatedStoryTitles(first: string, second: string): number {
 }
 
 
+export type CbnStructuredObservation = {
+  metric_name: string;
+  value_text: string;
+  unit: string;
+  reference_period: string;
+  published_at: string;
+};
+
+function cbnIsoDate(raw: unknown): string | null {
+  const value = String(raw ?? "").trim();
+  const iso = value.match(/^(20\\d{2})-(\\d{1,2})-(\\d{1,2})(?:[T\\s].*)?$/);
+  if (iso) {
+    const month = Number(iso[2]);
+    const day = Number(iso[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return `${iso[1]}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+  }
+  const named = value.match(/^([A-Za-z]+)[-\\s](\\d{1,2})[-\\s](20\\d{2})$/);
+  if (named) {
+    const months: Record<string,string> = {
+      january:"01",february:"02",march:"03",april:"04",may:"05",june:"06",
+      july:"07",august:"08",september:"09",october:"10",november:"11",december:"12",
+    };
+    const month = months[named[1].toLowerCase()];
+    const day = Number(named[2]);
+    if (!month || day < 1 || day > 31) return null;
+    return `${named[3]}-${month}-${String(day).padStart(2,"0")}`;
+  }
+  return null;
+}
+
+function cbnPositiveNumber(value: unknown): string | null {
+  const parsed = typeof value === "number"
+    ? value
+    : Number(String(value ?? "").replace(/,/g,"").trim());
+  return Number.isFinite(parsed) && parsed > 0 ? String(parsed) : null;
+}
+
+function latestCbnRecords(records: unknown): Array<{date:string;record:Record<string,unknown>}> {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN response: expected a JSON array.");
+  const latest = new Map<string,{id:number;record:Record<string,unknown>}>();
+  for (const raw of records) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const record = raw as Record<string,unknown>;
+    const date = cbnIsoDate(record.ratedate);
+    if (!date) continue;
+    const numericId = Number(record.id ?? 0);
+    const candidateId = Number.isFinite(numericId) ? numericId : 0;
+    const previous = latest.get(date);
+    if (!previous || candidateId >= previous.id) latest.set(date,{id:candidateId,record});
+  }
+  return [...latest.entries()]
+    .map(([date,row])=>({date,record:row.record}))
+    .sort((a,b)=>b.date.localeCompare(a.date))
+    .slice(0,7);
+}
+
+/** Parse CBN's public NFEM JSON feed. It is source-native data, not article inference. */
+export function parseCbnNfemFeed(records: unknown): CbnStructuredObservation[] {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN NFEM response: expected a JSON array.");
+  if (records.length && !records.some(row => row && typeof row === "object" && "weightedAvgRate" in row && "ratedate" in row)) {
+    throw new Error("Unexpected CBN NFEM response schema: weightedAvgRate/ratedate fields are missing.");
+  }
+  const output: CbnStructuredObservation[] = [];
+  for (const {date,record} of latestCbnRecords(records)) {
+    const metrics: Array<[string,unknown,string]> = [
+      ["exchange_rate_ngn_usd",record.weightedAvgRate,"NGN per USD (NFEM volume-weighted average)"],
+      ["nfem_high_ngn_usd",record.highestrate,"NGN per USD"],
+      ["nfem_low_ngn_usd",record.lowestrate,"NGN per USD"],
+      ["nfem_close_ngn_usd",record.closingrate,"NGN per USD"],
+      ["nfem_simple_avg_ngn_usd",record.simpleAvgRate,"NGN per USD"],
+    ];
+    for (const [metric_name,rawValue,unit] of metrics) {
+      const value_text = cbnPositiveNumber(rawValue);
+      if (!value_text) continue;
+      output.push({
+        metric_name,value_text,unit,
+        reference_period:date,
+        published_at:`${date}T00:00:00.000Z`,
+      });
+    }
+  }
+  return output;
+}
+
+/** Parse the CBN exchange-rate table's official central rate, keeping USD distinct from NFEM. */
+export function parseCbnExchangeRateFeed(records: unknown): CbnStructuredObservation[] {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN exchange-rate response: expected a JSON array.");
+  if (records.length && !records.some(row => row && typeof row === "object" && "currency" in row && "ratedate" in row && "centralrate" in row)) {
+    throw new Error("Unexpected CBN exchange-rate response schema: currency/ratedate/centralrate fields are missing.");
+  }
+  const latest = latestCbnRecords(records).filter(({record}) =>
+    String(record.currency ?? "").trim().toUpperCase() === "US DOLLAR"
+  );
+  return latest.flatMap(({date,record}) => {
+    const value_text = cbnPositiveNumber(record.centralrate);
+    if (!value_text) return [];
+    return [{
+      metric_name:"cbn_central_rate_ngn_usd",
+      value_text,
+      unit:"NGN per USD (CBN central rate)",
+      reference_period:date,
+      published_at:`${date}T00:00:00.000Z`,
+    }];
+  });
+}
+
 export function observationFreshnessWindowMinutes(metricName: string): number {
   switch (metricName) {
     case "electricity_generation":
