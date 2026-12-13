@@ -547,6 +547,7 @@ export type CbnStructuredObservation = {
   unit: string;
   reference_period: string;
   published_at: string;
+  source_record_id: string;
 };
 
 function cbnIsoDate(raw: unknown): string | null {
@@ -620,6 +621,7 @@ export function parseCbnNfemFeed(records: unknown): CbnStructuredObservation[] {
         metric_name,value_text,unit,
         reference_period:date,
         published_at:`${date}T00:00:00.000Z`,
+        source_record_id:String(record.id ?? date),
       });
     }
   }
@@ -644,6 +646,7 @@ export function parseCbnExchangeRateFeed(records: unknown): CbnStructuredObserva
       unit:"NGN per USD (CBN central rate)",
       reference_period:date,
       published_at:`${date}T00:00:00.000Z`,
+      source_record_id:String(record.id ?? date),
     }];
   });
 }
