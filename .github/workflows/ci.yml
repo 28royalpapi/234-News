@@ -685,7 +685,7 @@ jobs:
               assert separate_story_id and separate_story_id != dossier_id
               separate_dossier = client.get(f"/api/dossiers/{separate_story_id}")
               assert separate_dossier.status_code == 200
-              assert separate_dossier.json()["verification_status"] == "unverified"
+              assert separate_dossier.json()["story"]["verification_status"] == "unverified"
 
               blocked_approval = client.post(
                   f"/api/stories/{dossier_id}/editorial-decision",
