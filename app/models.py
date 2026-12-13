@@ -103,6 +103,7 @@ class SourceObservation(Base):
     reference_period: Mapped[str | None] = mapped_column(String(180), nullable=True)
     source_url: Mapped[str] = mapped_column(String(1500))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    publication_timestamp_precision: Mapped[str] = mapped_column(String(16), default="timestamp")
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     freshness_window_minutes: Mapped[int] = mapped_column(Integer, default=1440)
