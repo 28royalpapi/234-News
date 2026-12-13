@@ -1,0 +1,80 @@
+from datetime import date, datetime, timezone
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db import Base
+from app.models import Source, SourceObservationFeedState
+
+
+def test_structured_source_feed_state_persists_poll_cadence_and_outcome():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        source = Source(
+            name="Central Bank of Nigeria",
+            url="https://www.cbn.gov.ng/",
+            source_type="regulator",
+            category="finance",
+            authority_level="primary",
+        )
+        db.add(source)
+        db.flush()
+        now = datetime(2026, 12, 13, 8, 0, tzinfo=timezone.utc)
+        state = SourceObservationFeedState(
+            source_id=source.id,
+            feed_key="cbn_nfem_daily",
+            source_url="https://www.cbn.gov.ng/api/GetAllNFEM_Rates",
+            last_attempted_at=now,
+            last_success_at=now,
+            last_source_date=date(2026, 12, 11),
+            last_records_received=7,
+            last_observations_inserted=35,
+        )
+        db.add(state)
+        db.commit()
+
+        saved = db.query(SourceObservationFeedState).one()
+        assert saved.source_id == source.id
+        assert saved.feed_key == "cbn_nfem_daily"
+        assert saved.last_source_date == date(2026, 12, 11)
+        assert saved.last_records_received == 7
+        assert saved.last_observations_inserted == 35
+        assert saved.last_error is None
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_structured_source_feed_state_is_unique_per_source_and_feed():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        source = Source(
+            name="Central Bank of Nigeria",
+            url="https://www.cbn.gov.ng/",
+            source_type="regulator",
+            category="finance",
+            authority_level="primary",
+        )
+        db.add(source)
+        db.flush()
+        for _ in range(2):
+            db.add(SourceObservationFeedState(
+                source_id=source.id,
+                feed_key="cbn_nfem_daily",
+                source_url="https://www.cbn.gov.ng/api/GetAllNFEM_Rates",
+            ))
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+        else:
+            raise AssertionError("A source/feed pair must be unique.")
+    finally:
+        db.close()
+        engine.dispose()
