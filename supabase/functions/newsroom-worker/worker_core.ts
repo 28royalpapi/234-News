@@ -775,6 +775,15 @@ export function observationFreshnessWindowMinutes(metricName: string): number {
     case "crude_oil_production":
     case "ngx_market_capitalisation":
       return 1440;
+    case "nuprc_rig_count_active":
+    case "nuprc_rig_count_standby":
+    case "nuprc_rig_count_stacked":
+    case "nuprc_rig_count_moving":
+    case "nuprc_rig_count_total":
+    case "nuprc_vessel_count_active":
+    case "nuprc_vessel_count_non_active":
+    case "nuprc_vessel_count_total":
+      return 43200;
     case "headline_inflation":
     case "food_inflation":
     case "core_inflation":
