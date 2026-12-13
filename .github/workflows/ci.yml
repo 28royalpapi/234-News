@@ -718,7 +718,7 @@ jobs:
               )
               assert held.status_code == 200, held.text
               updated_dossier = client.get(f"/api/dossiers/{dossier_id}")
-              assert updated_dossier.json()["editorial_decisions"][0]["decision"] == "hold"
+              assert updated_dossier.json()["editorial_decisions"][-1]["decision"] == "hold"
               assert updated_dossier.json()["story"]["editorial_status"] == "on_hold"
               verification = client.post(
                   f"/api/stories/{dossier_id}/verify", json={"status":"developing"}
