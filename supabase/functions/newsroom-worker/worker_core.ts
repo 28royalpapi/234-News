@@ -634,9 +634,11 @@ export function parseCbnExchangeRateFeed(records: unknown): CbnStructuredObserva
   if (records.length && !records.some(row => row && typeof row === "object" && "currency" in row && "ratedate" in row && "centralrate" in row)) {
     throw new Error("Unexpected CBN exchange-rate response schema: currency/ratedate/centralrate fields are missing.");
   }
-  const latest = latestCbnRecords(records).filter(({record}) =>
-    String(record.currency ?? "").trim().toUpperCase() === "US DOLLAR"
-  );
+  // The exchange-rate feed carries multiple currencies per date. Filter USD
+  // before date de-duplication so a later EUR row cannot replace the USD row.
+  const usdRows = records.filter((row) => row && typeof row === "object" &&
+    String((row as Record<string,unknown>).currency ?? "").trim().toUpperCase() === "US DOLLAR");
+  const latest = latestCbnRecords(usdRows);
   return latest.flatMap(({date,record}) => {
     const value_text = cbnPositiveNumber(record.centralrate);
     if (!value_text) return [];
