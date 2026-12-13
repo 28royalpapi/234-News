@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -125,7 +125,7 @@ class SourceObservationFeedState(Base):
     source_url: Mapped[str] = mapped_column(String(1500))
     last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_source_date: Mapped[datetime | None] = mapped_column(Date, nullable=True)
+    last_source_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     last_records_received: Mapped[int] = mapped_column(Integer, default=0)
     last_observations_inserted: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
