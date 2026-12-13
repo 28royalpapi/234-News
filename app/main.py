@@ -2581,6 +2581,8 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
         "id": row.id,
         "freshness_classification": row.freshness_classification,
         "freshness": freshness,
+        "publication_timestamp_precision": row.publication_timestamp_precision or "timestamp",
+        "ingestion_method": row.ingestion_method or "unknown",
         "review_status": "awaiting_editorial_verification",
         "is_live": False,
     }
