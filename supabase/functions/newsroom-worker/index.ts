@@ -784,11 +784,11 @@ async function stableObservationId(material: string): Promise<string> {
   return observationRecordIdFromHash(hex);
 }
 
-function observationFreshnessLabel(publishedAt: string, nowMs: number): string {
+function observationFreshnessLabel(publishedAt: string, nowMs: number, freshnessWindowMinutes: number): string {
   const ageMinutes = (nowMs-Date.parse(publishedAt))/60_000;
   if (!Number.isFinite(ageMinutes)) return "timestamp_unknown";
   if (ageMinutes < -5) return "future_timestamp_review";
-  if (ageMinutes > 1440) return "stale";
+  if (ageMinutes > freshnessWindowMinutes) return "stale";
   return "recent_as_of_source_timestamp";
 }
 
@@ -887,11 +887,14 @@ async function ingestCbnStructuredObservations(): Promise<{
           reference_period:candidate.reference_period,
           source_url:feed.url,
           published_at:candidate.published_at,
+          publication_timestamp_precision:candidate.publication_timestamp_precision,
           retrieved_at:retrievedAt,
           verified_at:null,
-          freshness_window_minutes:1440,
+          freshness_window_minutes:observationFreshnessWindowMinutes(candidate.metric_name),
           reported_delay_minutes:0,
-          freshness_classification:observationFreshnessLabel(candidate.published_at,nowMs),
+          freshness_classification:observationFreshnessLabel(
+            candidate.published_at,nowMs,observationFreshnessWindowMinutes(candidate.metric_name)
+          ),
         });
       }
       let insertedCount = 0;
