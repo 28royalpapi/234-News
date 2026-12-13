@@ -552,14 +552,14 @@ export type CbnStructuredObservation = {
 
 function cbnIsoDate(raw: unknown): string | null {
   const value = String(raw ?? "").trim();
-  const iso = value.match(/^(20\\d{2})-(\\d{1,2})-(\\d{1,2})(?:[T\\s].*)?$/);
+  const iso = value.match(/^(20\d{2})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
   if (iso) {
     const month = Number(iso[2]);
     const day = Number(iso[3]);
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     return `${iso[1]}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
   }
-  const named = value.match(/^([A-Za-z]+)[-\\s](\\d{1,2})[-\\s](20\\d{2})$/);
+  const named = value.match(/^([A-Za-z]+)[-\s](\d{1,2})[-\s](20\d{2})$/);
   if (named) {
     const months: Record<string,string> = {
       january:"01",february:"02",march:"03",april:"04",may:"05",june:"06",
