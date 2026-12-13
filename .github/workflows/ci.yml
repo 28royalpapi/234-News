@@ -198,6 +198,7 @@ jobs:
               })
               assert observation_response.status_code == 200, observation_response.text
               assert observation_response.json()["publication_timestamp_precision"] == "timestamp"
+              assert observation_response.json()["ingestion_method"] == "editorial_entry"
               assert observation_response.json()["freshness_classification"] == "stale"
               observation_rows = client.get("/api/observations?limit=5").json()
               persisted_observation = next(
