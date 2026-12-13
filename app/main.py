@@ -35,7 +35,8 @@ from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
 from app.services.verification import (
-    approval_allowed, independent_article_groups, has_primary_source_evidence,
+    approval_allowed, canonical_publisher_host, shares_reporting_group,
+    independent_article_groups, has_primary_source_evidence,
 )
 from app.services.rundown import generate_draft_rundown
 from app.services.visual_rights import validate_visual_clearance
@@ -992,10 +993,12 @@ def review_story_link_candidate(
     if article.id in existing_article_ids:
         raise HTTPException(409, "This article is already linked to the story.")
     existing_articles = db.query(Article).filter(Article.id.in_(existing_article_ids)).all() if existing_article_ids else []
-    existing_groups = independent_article_groups(existing_rows, {item.id: item for item in existing_articles})
     new_group = article.syndication_group or article.content_hash or ("article:" + article.id)
-    if new_group in existing_groups:
-        raise HTTPException(409, "This article belongs to an already represented syndication group and cannot count as independent corroboration.")
+    if any(shares_reporting_group(article, existing_article) for existing_article in existing_articles):
+        raise HTTPException(
+            409,
+            "This report shares a publisher host or syndication family with existing evidence and cannot count as independent corroboration.",
+        )
     if payload.evidence_role == "primary" and not (
         source.authority_level in {"primary", "regulator"}
         or source.source_type in {"primary_institution", "regulator"}
