@@ -23,7 +23,7 @@ The verbatim text of the original numbered prompts 1–17 was supplied in a sepa
 | 7 | Story dossiers and source/evidence provenance | **NOT COMPLETE** | 238 story records and 252 evidence records exist, but the dossiers have not passed the full editorial verification and approval workflow. |
 | 8 | Independent story collaboration and corroboration | **NOT COMPLETE** | Candidate discovery and a review queue operate; same-host and reverse-pair safeguards were added. There are 12 candidate-link evidence rows, but no story has been promoted to corroborated or primary-confirmed status. |
 | 9 | Claim verification, corrections and editorial decision history | **NOT COMPLETE** | Review, correction and decision APIs exist and are exercised by CI, but all 238 live stories remain unverified and the live correction/editorial-decision tables have no records. |
-| 10 | Structured source observations | **NOT COMPLETE** | Two official CBN feeds are polling and have produced 42 source-native observations; the table has 45 records overall and zero editor-verified observations. Other regulator/statistics/market feeds are not yet operational. |
+| 10 | Structured source observations | **NOT COMPLETE** | Two official CBN JSON feeds have produced 42 source-native observations, and an inspected CBN monetary-policy communiqué contributed 7 additional observations. The table has 52 records overall and zero editor-verified observations. The NBS/NUPRC/NERC/NGX and other required primary feeds are not yet operational. |
 | 11 | AI-generated research and research synthesis | **NOT COMPLETE** | 292 briefs are marked extractive-review-required and 16 await an AI model. A persistent private Ollama inference service is not configured; extractive digests are not generative AI research. |
 | 12 | Visual research, image provenance and broadcast rights clearance | **NOT COMPLETE** | 11 visual assets are stored; zero are rights-approved and all 11 are illustrative-only. Candidate search does not constitute broadcast clearance. |
 | 13 | Complete programme rundowns and presenter scripts | **NOT COMPLETE** | 31 rundown records and 213 segments exist, but all rundowns are drafts, all 213 segment narration fields are empty, and zero segments are approved. |
@@ -67,7 +67,7 @@ These headings follow the Guest Relations prompt supplied in this conversation.
 | Article and dossier store | 322 articles; 238 stories; 252 evidence rows |
 | Story collaboration | 16 candidate rows: 12 pending-review evidence rows and 4 system-rejected candidate rows; no verified story |
 | Research briefs | 292 extractive-review-required; 16 awaiting AI model |
-| Structured observations | 45 total; 42 from official CBN feeds; 0 verified; 2 CBN feed poll states have succeeded |
+| Structured observations | 52 total; 42 from official CBN JSON feeds; 7 manually imported from CBN Communiqué No. 165; 3 article-extracted; 0 verified; 2 CBN feed poll states have succeeded |
 | Visual assets | 11 total; 0 reuse-approved; 11 illustrative-only |
 | Rundowns | 31 drafts; 213 segments; 0 scripted; 0 approved |
 | Programme archive | 37 archive records |
