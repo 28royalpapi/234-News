@@ -1,6 +1,8 @@
 import {
   boundedRetryDelayMs,
   canonicalPublisherHost,
+  parseCbnNfemFeed,
+  parseCbnExchangeRateFeed,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
   observationRecordIdFromHash,
@@ -380,4 +382,62 @@ Deno.test("publisher host normalisation removes www and rejects cross-site match
   if (canonicalPublisherHost("javascript:alert(1)") !== "") {
     throw new Error("Non-HTTP source URL was treated as a publisher");
   }
+});
+
+
+Deno.test("CBN NFEM feed preserves dates, weighted average and published high-low-close values", () => {
+  const rows = parseCbnNfemFeed([
+    {
+      id:2513,ratedate:"December-08-2026",weightedAvgRate:"1389.9583",
+      highestrate:"1392.5000",lowestrate:"1387.5000",closingrate:"1390.0000",
+      simpleAvgRate:"1390.9592",
+    },
+    {
+      id:2514,ratedate:"December-09-2026",weightedAvgRate:"1393.6736",
+      highestrate:"1399.0000",lowestrate:"1391.0000",closingrate:"1393.0000",
+      simpleAvgRate:"1394.0159",
+    },
+    {
+      id:2515,ratedate:"December-09-2026",weightedAvgRate:"1394.0000",
+      highestrate:"1400.0000",lowestrate:"1392.0000",closingrate:"1394.0000",
+      simpleAvgRate:"1394.5000",
+    },
+  ]);
+  const weighted = rows.filter(row=>row.metric_name==="exchange_rate_ngn_usd");
+  if (weighted.length!==2) throw new Error(JSON.stringify(weighted));
+  if (weighted[0].reference_period!=="2026-12-09" || weighted[0].value_text!=="1394") {
+    throw new Error("Duplicate source date did not preserve CBN's later correction: "+JSON.stringify(weighted));
+  }
+  if (weighted[0].unit!=="NGN per USD (NFEM volume-weighted average)") throw new Error("NFEM weighted average unit was lost");
+  if (!rows.some(row=>row.metric_name==="nfem_high_ngn_usd" && row.value_text==="1400")) {
+    throw new Error("NFEM high rate was not extracted");
+  }
+  if (rows.some(row=>row.reference_period==="2026-12-09" && row.value_text==="0")) {
+    throw new Error("Zero/placeholder values must not become rate observations");
+  }
+});
+
+Deno.test("CBN exchange-rate feed selects USD central rates and rejects other currencies", () => {
+  const rows=parseCbnExchangeRateFeed([
+    {id:1,currency:"US DOLLAR",ratedate:"December-09-2026",centralrate:"1393.0"},
+    {id:2,currency:"EURO",ratedate:"December-09-2026",centralrate:"1600.0"},
+    {id:3,currency:" US DOLLAR ",ratedate:"December-10-2026",centralrate:"1395.0"},
+    {id:4,currency:"US DOLLAR",ratedate:"December-10-2026",centralrate:"1396.0"},
+  ]);
+  if(rows.length!==2) throw new Error(JSON.stringify(rows));
+  if(rows[0].metric_name!=="cbn_central_rate_ngn_usd" || rows[0].value_text!=="1396") {
+    throw new Error("CBN USD central rate was not normalized/corrected: "+JSON.stringify(rows));
+  }
+  if(rows[0].unit!=="NGN per USD (CBN central rate)") throw new Error("Central rate was not distinguished from NFEM");
+});
+
+Deno.test("CBN structured feed parsers reject unexpected non-array and schema responses", () => {
+  for (const parser of [parseCbnNfemFeed,parseCbnExchangeRateFeed]) {
+    let rejected=false;
+    try { parser({error:"upstream error"}); } catch { rejected=true; }
+    if(!rejected) throw new Error("Unexpected CBN payload was accepted");
+  }
+  let schemaRejected=false;
+  try { parseCbnNfemFeed([{ratedate:"December-09-2026",notTheRate:"1"}]); } catch { schemaRejected=true; }
+  if(!schemaRejected) throw new Error("Malformed NFEM response was accepted");
 });
