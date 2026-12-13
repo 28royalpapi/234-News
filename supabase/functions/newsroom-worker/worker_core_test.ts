@@ -1,5 +1,6 @@
 import {
   boundedRetryDelayMs,
+  canonicalPublisherHost,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
   observationRecordIdFromHash,
@@ -364,5 +365,19 @@ Deno.test("general newsroom articles accept only explicit labelled metrics and u
   }
   if (minimumStoryCandidateScore("energy") !== 0.72) {
     throw new Error("Specialist desk story threshold changed unexpectedly");
+  }
+});
+
+
+Deno.test("publisher host normalisation removes www and rejects cross-site matches", () => {
+  const first = canonicalPublisherHost("https://www.ngxgroup.com/market/report");
+  const second = canonicalPublisherHost("https://ngxgroup.com/ngx-download/report");
+  const third = canonicalPublisherHost("https://another-publisher.example/report");
+  if (first !== "ngxgroup.com" || second !== first) {
+    throw new Error("Same publisher host was not normalised consistently");
+  }
+  if (!third || third === first) throw new Error("Different publisher host was incorrectly merged");
+  if (canonicalPublisherHost("javascript:alert(1)") !== "") {
+    throw new Error("Non-HTTP source URL was treated as a publisher");
   }
 });
