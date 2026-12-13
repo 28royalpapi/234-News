@@ -35,7 +35,7 @@ from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
 from app.services.verification import (
-    approval_allowed, canonical_publisher_host, shares_reporting_group,
+    approval_allowed, shares_reporting_group,
     independent_article_groups, has_primary_source_evidence,
 )
 from app.services.rundown import generate_draft_rundown
