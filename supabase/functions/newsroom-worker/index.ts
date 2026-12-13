@@ -7,6 +7,7 @@ import {
   buildResearchTimeline,
   buildVisualCue,
   canonicaliseUrl,
+  canonicalPublisherHost,
   commonsCandidateRelevanceScore,
   isHeadlineBodyConsistent,
   isLikelyArticleCandidate,
@@ -321,15 +322,17 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     .map(row=>row.article_id).filter(Boolean);
   if (linkedArticleIds.length) {
     const {data:linkedArticles,error:linkedError} = await supabase.from("articles")
-      .select("id,source_id,syndication_group,content_hash")
+      .select("id,source_id,syndication_group,content_hash,original_url")
       .in("id",linkedArticleIds);
     if (linkedError) throw linkedError;
     const currentGroup = article.syndication_group || article.content_hash;
-    // A repeated story from the same publisher or same syndication family is
-    // not independent reporting and must not be offered as corroboration.
+    const currentHost = canonicalPublisherHost(article.original_url || article.canonical_url);
+    // Same publisher host or same syndication family is one reporting source,
+    // even when the source registry contains multiple labels/IDs for that site.
     if ((linkedArticles||[]).some(row =>
       row.source_id === article.source_id ||
-      (currentGroup && (row.syndication_group || row.content_hash) === currentGroup)
+      (currentGroup && (row.syndication_group || row.content_hash) === currentGroup) ||
+      (currentHost && currentHost === canonicalPublisherHost(row.original_url || ""))
     )) return false;
   }
 
