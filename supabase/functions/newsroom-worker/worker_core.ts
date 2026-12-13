@@ -1,3 +1,5 @@
+import * as XLSX from "npm:xlsx@0.18.5";
+
 export type FeedCandidate = {
   title: string;
   url: string;
@@ -540,6 +542,114 @@ export function scoreRelatedStoryTitles(first: string, second: string): number {
   return Math.round(Math.max(dice, overlap * 0.85) * 100) / 100;
 }
 
+
+export type NuprcRigObservation = {
+  metric_name:string;
+  value_text:string;
+  unit:string;
+  reference_period:string;
+  published_at:string;
+  publication_timestamp_precision:"date";
+  source_record_id:string;
+};
+
+function nuprcMonthKey(value: unknown): string | null {
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return `${value.getUTCFullYear()}-${String(value.getUTCMonth()+1).padStart(2,"0")}`;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const date = XLSX.SSF.parse_date_code(value);
+    if (date?.y && date?.m >= 1 && date.m <= 12) {
+      return `${date.y}-${String(date.m).padStart(2,"0")}`;
+    }
+  }
+  const text = String(value ?? "").trim();
+  const match = text.match(/^(20\\d{2})[-/](0?[1-9]|1[0-2])(?:[-/]0?[1-9]|[-/]\\d{2})?$/);
+  if (match) return `${match[1]}-${String(Number(match[2])).padStart(2,"0")}`;
+  return null;
+}
+
+function nuprcNonNegativeInteger(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(String(value).replace(/,/g,"").trim());
+  return Number.isFinite(parsed) && Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+/**
+ * Parse the NUPRC public rig-disposition workbook. All row totals must reconcile:
+ * active + standby + stacked + rig-move = total rigs; active + non-active = total vessels.
+ * A changed workbook layout or an inconsistent total is rejected rather than guessed.
+ */
+export function parseNuprcRigDispositionXlsx(
+  data: Uint8Array,
+  documentId: string,
+  publishedAt: string,
+): NuprcRigObservation[] {
+  const workbook = XLSX.read(data,{type:"array",cellDates:true});
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) throw new Error("NUPRC rig-disposition workbook contains no worksheets.");
+  const sheet = workbook.Sheets[sheetName];
+  const matrix = XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null}) as unknown[][];
+  const headerIndex = matrix.findIndex(row =>
+    String(row?.[0] ?? "").trim().toLowerCase() === "month" &&
+    String(row?.[1] ?? "").trim().toLowerCase() === "rig count"
+  );
+  if (headerIndex < 0) throw new Error("NUPRC rig-disposition workbook is missing its Month / Rig Count headers.");
+  const top = matrix[headerIndex];
+  const sub = matrix[headerIndex+1];
+  if (!Array.isArray(sub) ||
+      String(top?.[6] ?? "").toLowerCase().includes("vessel") === false ||
+      ["active","standby","stacked","rig move","total","active","non-active","total"]
+        .some((expected,index)=>String(sub[index+1] ?? "").trim().toLowerCase() !== expected)) {
+    throw new Error("NUPRC rig-disposition workbook has an unrecognised column layout.");
+  }
+  const output:NuprcRigObservation[] = [];
+  const fields:Array<[string,number,string]> = [
+    ["nuprc_rig_count_active",1,"rigs"],
+    ["nuprc_rig_count_standby",2,"rigs"],
+    ["nuprc_rig_count_stacked",3,"rigs"],
+    ["nuprc_rig_count_moving",4,"rigs"],
+    ["nuprc_rig_count_total",5,"rigs"],
+    ["nuprc_vessel_count_active",6,"vessels"],
+    ["nuprc_vessel_count_non_active",7,"vessels"],
+    ["nuprc_vessel_count_total",8,"vessels"],
+  ];
+  const publicationDate = String(publishedAt || "").slice(0,10);
+  if (!/^20\\d{2}-\\d{2}-\\d{2}$/.test(publicationDate)) {
+    throw new Error("NUPRC report catalogue did not provide a valid document publication date.");
+  }
+  const seen = new Set<string>();
+  for (const row of matrix.slice(headerIndex+2)) {
+    const period = nuprcMonthKey(row?.[0]);
+    if (!period) continue;
+    const values = fields.map(([,column])=>nuprcNonNegativeInteger(row?.[column]));
+    if (values.some(value=>value===null)) {
+      throw new Error(`NUPRC rig-disposition row ${period} contains missing or non-integer counts.`);
+    }
+    if (seen.has(period)) throw new Error(`NUPRC workbook contains duplicate month ${period}.`);
+    seen.add(period);
+    if (values[0]!+values[1]!+values[2]!+values[3]! !== values[4]) {
+      throw new Error(`NUPRC rig-count totals do not reconcile for ${period}.`);
+    }
+    if (values[5]!+values[6]! !== values[7]) {
+      throw new Error(`NUPRC vessel-count totals do not reconcile for ${period}.`);
+    }
+    for (let index=0;index<fields.length;index++) {
+      const [metric_name,,unit] = fields[index];
+      output.push({
+        metric_name,
+        value_text:String(values[index]),
+        unit,
+        reference_period:period,
+        published_at:publicationDate+"T00:00:00.000Z",
+        publication_timestamp_precision:"date",
+        source_record_id:`${documentId}:${period}:${metric_name}`,
+      });
+    }
+  }
+  if (!output.length) throw new Error("NUPRC rig-disposition workbook contained no recognised monthly rows.");
+  return output;
+}
 
 export type CbnStructuredObservation = {
   metric_name: string;
