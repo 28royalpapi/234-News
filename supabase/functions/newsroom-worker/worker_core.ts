@@ -559,7 +559,7 @@ function nuprcMonthKey(value: unknown): string | null {
   }
   if (typeof value === "number" && Number.isFinite(value)) {
     const date = XLSX.SSF.parse_date_code(value);
-    if (date?.y && date?.m >= 1 && date.m <= 12) {
+    if (date && date.y && date.m >= 1 && date.m <= 12) {
       return `${date.y}-${String(date.m).padStart(2,"0")}`;
     }
   }
@@ -638,7 +638,7 @@ export function parseNuprcRigDispositionXlsx(
       const [metric_name,,unit] = fields[index];
       output.push({
         metric_name,
-        value_text:String(values[index]),
+        value_text:String(values[index]!),
         unit,
         reference_period:period,
         published_at:publicationDate+"T00:00:00.000Z",
