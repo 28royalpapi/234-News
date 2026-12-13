@@ -356,6 +356,17 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
   if (evidenceError) throw evidenceError;
   const linkedArticleIds = (existingEvidence||[])
     .map(row=>row.article_id).filter(Boolean);
+  if (ownStoryIds.size && linkedArticleIds.length) {
+    // If the reverse story/article direction already exists, retain only that
+    // single queue row. The same cross-publisher pair must not appear twice.
+    const {data:reverseMatches,error:reverseError} = await supabase.from("story_link_candidates")
+      .select("id")
+      .in("candidate_story_id",[...ownStoryIds])
+      .in("candidate_article_id",linkedArticleIds)
+      .limit(1);
+    if (reverseError) throw reverseError;
+    if (reverseMatches?.length) return false;
+  }
   if (linkedArticleIds.length) {
     const {data:linkedArticles,error:linkedError} = await supabase.from("articles")
       .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
