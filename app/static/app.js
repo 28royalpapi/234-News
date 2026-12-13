@@ -546,7 +546,10 @@ function renderObservations(rows) {
       '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+' · '+esc(row.review_status || "awaiting editorial verification")+'</div>'+
       '<strong>'+esc(row.metric_name)+': '+esc(row.value)+' '+esc(row.unit || "")+'</strong>'+
       (row.reference_period ? '<div class="article-meta">Reference period: '+esc(row.reference_period)+'</div>' : '')+
-      '<div class="article-meta">Published: '+esc(row.publication_timestamp ? dateLabel(row.publication_timestamp)+" "+timeLabel(row.publication_timestamp)+" WAT" : "not supplied")+
+      '<div class="article-meta">'+
+      (row.publication_timestamp_precision === "date"
+        ? 'Publication date: '+esc(row.reference_period || (row.publication_timestamp ? dateLabel(row.publication_timestamp) : "not supplied"))
+        : 'Published: '+esc(row.publication_timestamp ? dateLabel(row.publication_timestamp)+" "+timeLabel(row.publication_timestamp)+" WAT" : "not supplied"))+
       ' · Retrieved: '+esc(dateLabel(row.retrieval_timestamp)+" "+timeLabel(row.retrieval_timestamp)+" WAT")+
       (row.verification_timestamp ? ' · Verified: '+esc(dateLabel(row.verification_timestamp)+" "+timeLabel(row.verification_timestamp)+" WAT") : '')+
       '</div>'+
