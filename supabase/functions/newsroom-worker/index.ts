@@ -934,6 +934,172 @@ async function ingestCbnStructuredObservations(): Promise<{
   return stats;
 }
 
+const NUPRC_REPORT_CATALOGUE_URL = "https://www.nuprc.gov.ng/api/report-pages";
+const NUPRC_FILE_ORIGIN = "https://www.nuprc.gov.ng";
+
+async function ingestNuprcRigDispositionObservations(): Promise<{
+  feeds_checked:number;
+  observations_created:number;
+  feed_errors:number;
+}> {
+  const stats = {feeds_checked:0,observations_created:0,feed_errors:0};
+  const {data:source,error:sourceError} = await supabase.from("sources")
+    .select("id,name,authority_level,source_type,active")
+    .eq("name","NUPRC").maybeSingle();
+  if (sourceError || !source || !source.active ||
+      source.authority_level !== "primary" || source.source_type !== "regulator") {
+    stats.feed_errors++;
+    console.error("nuprc_structured_source_unavailable",
+      sourceError?.message || "NUPRC must be an active primary regulator in the source registry.");
+    return stats;
+  }
+
+  const feedKey = "nuprc_rig_disposition_monthly";
+  const {data:state,error:stateError} = await supabase.from("source_observation_feed_state")
+    .select("*").eq("source_id",source.id).eq("feed_key",feedKey).maybeSingle();
+  if (stateError) {
+    stats.feed_errors++;
+    console.error("nuprc_feed_state_read_failed",stateError.message);
+    return stats;
+  }
+  const pollIntervalMinutes = Math.max(60,Number(state?.poll_interval_minutes || 1440));
+  const lastAttemptMs = state?.last_attempted_at ? Date.parse(state.last_attempted_at) : 0;
+  if (lastAttemptMs && Date.now()-lastAttemptMs < pollIntervalMinutes*60_000) return stats;
+
+  const attemptAt = new Date().toISOString();
+  const stateId = state?.id || crypto.randomUUID();
+  const beginState = await supabase.from("source_observation_feed_state").upsert({
+    id:stateId,source_id:source.id,feed_key:feedKey,
+    source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:1440,
+    last_attempted_at:attemptAt,last_error:null,updated_at:attemptAt,
+  },{onConflict:"source_id,feed_key"});
+  if (beginState.error) {
+    stats.feed_errors++;
+    console.error("nuprc_feed_state_write_failed",beginState.error.message);
+    return stats;
+  }
+
+  stats.feeds_checked++;
+  try {
+    const catalogueResponse = await fetch(NUPRC_REPORT_CATALOGUE_URL,{
+      method:"GET",
+      headers:{"Accept":"application/json","User-Agent":USER_AGENT},
+      signal:AbortSignal.timeout(20_000),
+    });
+    if (!catalogueResponse.ok) throw new Error("NUPRC report catalogue HTTP "+catalogueResponse.status);
+    const catalogue:unknown = await catalogueResponse.json();
+    if (!catalogue || typeof catalogue !== "object" ||
+        (catalogue as Record<string,unknown>).success !== true ||
+        !Array.isArray((catalogue as Record<string,unknown>).data)) {
+      throw new Error("NUPRC report catalogue returned an unexpected JSON schema.");
+    }
+    const pages = (catalogue as {data:Array<Record<string,unknown>>}).data;
+    const rigPage = pages.find(page =>
+      page.slug === "rig-disposition-report" && page.isPublished === true
+    );
+    if (!rigPage || !Array.isArray(rigPage.documents)) {
+      throw new Error("Published NUPRC rig-disposition report page was not found.");
+    }
+    const documents = (rigPage.documents as Array<Record<string,unknown>>)
+      .filter(document =>
+        typeof document.excelUrl === "string" &&
+        document.excelUrl.trim().length > 0 &&
+        /2026/i.test(String(document.title || ""))
+      )
+      .sort((first,second)=>
+        Date.parse(String(second.documentUpdatedAt || ""))-
+        Date.parse(String(first.documentUpdatedAt || ""))
+      );
+    const document = documents[0];
+    if (!document) throw new Error("No 2026 NUPRC rig-disposition XLSX document is published.");
+    const documentId = String(document._id || "");
+    const updatedAt = String(document.documentUpdatedAt || "");
+    if (!documentId || !Number.isFinite(Date.parse(updatedAt))) {
+      throw new Error("NUPRC rig-disposition document identity or publication date is missing.");
+    }
+    const relativeFile = String(document.excelUrl);
+    if (relativeFile.startsWith("/") || relativeFile.includes("..") ||
+        /^https?:/i.test(relativeFile)) {
+      throw new Error("NUPRC report catalogue supplied an unsafe XLSX path.");
+    }
+    const workbookUrl = new URL("/api/files/"+relativeFile,NUPRC_FILE_ORIGIN).href;
+    const fileUrl = new URL(workbookUrl);
+    if (fileUrl.protocol !== "https:" || fileUrl.hostname !== "www.nuprc.gov.ng") {
+      throw new Error("NUPRC XLSX download did not resolve to the official HTTPS domain.");
+    }
+    const workbookResponse = await fetch(workbookUrl,{
+      method:"GET",
+      headers:{
+        "Accept":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "User-Agent":USER_AGENT,
+      },
+      signal:AbortSignal.timeout(20_000),
+    });
+    if (!workbookResponse.ok) throw new Error("NUPRC rig-disposition workbook HTTP "+workbookResponse.status);
+    const workbookBytes = new Uint8Array(await workbookResponse.arrayBuffer());
+    if (workbookBytes.byteLength < 100 || workbookBytes.byteLength > 20*1024*1024) {
+      throw new Error("NUPRC rig-disposition workbook size was outside the allowed 100B–20MB range.");
+    }
+    const publicationDate = updatedAt.slice(0,10);
+    const candidates = parseNuprcRigDispositionXlsx(workbookBytes,documentId,publicationDate);
+    const retrievedAt = new Date().toISOString();
+    const nowMs = Date.now();
+    const rows = [];
+    for (const candidate of candidates) {
+      const id = await stableObservationId([
+        "nuprc",source.id,documentId,candidate.source_record_id,
+      ].join("|"));
+      const freshnessWindow = observationFreshnessWindowMinutes(candidate.metric_name);
+      rows.push({
+        id,
+        source_id:source.id,
+        metric_name:candidate.metric_name,
+        value_text:candidate.value_text,
+        unit:candidate.unit,
+        reference_period:candidate.reference_period,
+        source_url:workbookUrl,
+        published_at:candidate.published_at,
+        publication_timestamp_precision:candidate.publication_timestamp_precision,
+        ingestion_method:"official_api_feed",
+        retrieved_at:retrievedAt,
+        verified_at:null,
+        freshness_window_minutes:freshnessWindow,
+        reported_delay_minutes:0,
+        freshness_classification:observationFreshnessLabel(
+          candidate.published_at,nowMs,freshnessWindow
+        ),
+      });
+    }
+    const inserted = await supabase.from("source_observations")
+      .upsert(rows,{onConflict:"id",ignoreDuplicates:true}).select("id");
+    if (inserted.error) throw inserted.error;
+    const latestPeriod = candidates.map(row=>row.reference_period).sort().at(-1) || null;
+    const latestSourceDate = latestPeriod ? latestPeriod+"-01" : null;
+    const receivedMonths = new Set(candidates.map(row=>row.reference_period)).size;
+    const finishState = await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feedKey,
+      source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:1440,
+      last_attempted_at:attemptAt,last_success_at:retrievedAt,
+      last_source_date:latestSourceDate,
+      last_records_received:receivedMonths,
+      last_observations_inserted:inserted.data?.length || 0,
+      last_error:null,updated_at:retrievedAt,
+    },{onConflict:"source_id,feed_key"});
+    if (finishState.error) throw finishState.error;
+    stats.observations_created = inserted.data?.length || 0;
+  } catch (error) {
+    stats.feed_errors++;
+    const message = String(error).slice(0,1200);
+    await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feedKey,
+      source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:1440,
+      last_attempted_at:attemptAt,last_error:message,updated_at:new Date().toISOString(),
+    },{onConflict:"source_id,feed_key"});
+    console.error("nuprc_rig_disposition_feed_failed",message);
+  }
+  return stats;
+}
+
 async function runArticleEditorialBackfill(limit = 20): Promise<{
   articles_checked:number;
   story_links_processed:number;
@@ -1863,10 +2029,11 @@ Deno.serve(async (request: Request) => {
     backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
     structured_feeds_checked:0,structured_observations_created:0,structured_feed_errors:0,
   };
-  const structured = await ingestCbnStructuredObservations();
-  totals.structured_feeds_checked = structured.feeds_checked;
-  totals.structured_observations_created = structured.observations_created;
-  totals.structured_feed_errors = structured.feed_errors;
+  const cbnStructured = await ingestCbnStructuredObservations();
+  const nuprcStructured = await ingestNuprcRigDispositionObservations();
+  totals.structured_feeds_checked = cbnStructured.feeds_checked + nuprcStructured.feeds_checked;
+  totals.structured_observations_created = cbnStructured.observations_created + nuprcStructured.observations_created;
+  totals.structured_feed_errors = cbnStructured.feed_errors + nuprcStructured.feed_errors;
   try {
     const backfill = await runArticleEditorialBackfill(25);
     totals.backfill_articles_checked = backfill.articles_checked;
