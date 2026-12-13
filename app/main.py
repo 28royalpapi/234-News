@@ -2546,6 +2546,7 @@ def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session
             "source_url": row.source_url,
             "publication_timestamp": row.published_at.isoformat() if row.published_at else None,
             "publication_timestamp_precision": row.publication_timestamp_precision or "timestamp",
+            "ingestion_method": row.ingestion_method or "unknown",
             "retrieval_timestamp": row.retrieved_at.isoformat(),
             "verification_timestamp": row.verified_at.isoformat() if row.verified_at else None,
             "review_status": "verified" if row.verified_at else "awaiting_editorial_verification",
@@ -2570,6 +2571,7 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
     )
     row = SourceObservation(
         **payload.model_dump(),
+        ingestion_method="editorial_entry",
         retrieved_at=retrieved_at,
         freshness_classification=freshness["classification"],
     )
