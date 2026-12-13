@@ -558,6 +558,7 @@ function renderObservations(rows) {
         ? 'Age since source date: ~'+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Math.max(0,Math.floor(Number(freshness.age_minutes)/60))+" hours (date-only)")
         : 'Age: '+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Number(freshness.age_minutes)+" minutes"))+
       ' · freshness window '+Number(row.freshness_window_minutes)+' minutes · reported delay '+Number(row.reported_delay_minutes)+' minutes</div>'+
+      '<div class="article-meta">Ingestion method: '+esc(String(row.ingestion_method || "unknown").replaceAll("_"," "))+'</div>'+
       '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a>'+
       '<div class="article-meta">'+review+'</div></article>';
   }).join("");
