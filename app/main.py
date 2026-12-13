@@ -2485,8 +2485,9 @@ def _observation_url_matches_source(observation: SourceObservation, source: Sour
 def list_observation_feeds(db: Session = Depends(get_db)):
     rows = db.execute(text("""
         select f.id,f.source_id,s.name as source_name,s.authority_level,s.source_type,
-               f.feed_key,f.source_url,f.last_attempted_at,f.last_success_at,
-               f.last_source_date,f.last_records_received,f.last_observations_inserted,
+               f.feed_key,f.source_url,f.poll_interval_minutes,
+               f.last_attempted_at,f.last_success_at,f.last_source_date,
+               f.last_records_received,f.last_observations_inserted,
                f.last_error,f.updated_at
         from public.source_observation_feed_state f
         join public.sources s on s.id=f.source_id
@@ -2496,7 +2497,8 @@ def list_observation_feeds(db: Session = Depends(get_db)):
     output = []
     for row in rows:
         last_attempt = row["last_attempted_at"]
-        next_poll = last_attempt + timedelta(minutes=60) if last_attempt else None
+        interval_minutes = max(15, int(row["poll_interval_minutes"] or 60))
+        next_poll = last_attempt + timedelta(minutes=interval_minutes) if last_attempt else None
         output.append({
             "id": row["id"],
             "source_id": row["source_id"],
@@ -2505,6 +2507,7 @@ def list_observation_feeds(db: Session = Depends(get_db)):
             "source_type": row["source_type"],
             "feed_key": row["feed_key"],
             "source_url": row["source_url"],
+            "poll_interval_minutes": interval_minutes,
             "last_attempted_at": last_attempt.isoformat() if last_attempt else None,
             "last_success_at": row["last_success_at"].isoformat() if row["last_success_at"] else None,
             "last_source_date": row["last_source_date"].isoformat() if row["last_source_date"] else None,
