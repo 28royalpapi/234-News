@@ -256,8 +256,10 @@ Deno.test("structured observations capture official Nigerian indicators with uni
       throw new Error("Missing structured observation: " + metric + " :: " + JSON.stringify(rows));
     }
   }
-  if (observationFreshnessWindowMinutes("exchange_rate_ngn_usd") !== 1440) {
-    throw new Error("Exchange rate should use a daily freshness window");
+  if (observationFreshnessWindowMinutes("exchange_rate_ngn_usd") !== 5760 ||
+      observationFreshnessWindowMinutes("cbn_central_rate_ngn_usd") !== 5760 ||
+      observationFreshnessWindowMinutes("nfem_close_ngn_usd") !== 5760) {
+    throw new Error("CBN business-day exchange rates should allow a normal weekend");
   }
   if (observationFreshnessWindowMinutes("natural_gas_production") !== 1440) {
     throw new Error("Natural gas production should use a daily freshness window");
@@ -409,6 +411,7 @@ Deno.test("CBN NFEM feed preserves dates, weighted average and published high-lo
     throw new Error("Duplicate source date did not preserve CBN's later correction: "+JSON.stringify(weighted));
   }
   if (weighted[0].unit!=="NGN per USD (NFEM volume-weighted average)") throw new Error("NFEM weighted average unit was lost");
+  if (weighted[0].publication_timestamp_precision!=="date") throw new Error("CBN publication date precision was lost");
   if (!rows.some(row=>row.metric_name==="nfem_high_ngn_usd" && row.value_text==="1400")) {
     throw new Error("NFEM high rate was not extracted");
   }
@@ -429,6 +432,7 @@ Deno.test("CBN exchange-rate feed selects USD central rates and rejects other cu
     throw new Error("CBN USD central rate was not normalized/corrected: "+JSON.stringify(rows));
   }
   if(rows[0].unit!=="NGN per USD (CBN central rate)") throw new Error("Central rate was not distinguished from NFEM");
+  if(rows[0].publication_timestamp_precision!=="date") throw new Error("CBN central-rate date precision was lost");
 });
 
 Deno.test("CBN structured feed parsers reject unexpected non-array and schema responses", () => {
