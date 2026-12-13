@@ -88,6 +88,7 @@ jobs:
           assert "/api/visual-assets" in paths
           assert "/api/source-health" in paths
           assert "/api/observations" in paths
+          assert "/api/observation-feeds" in paths
           assert "/api/observations/{observation_id}/review" in paths
           assert "/api/observations/{observation_id}/review-history" in paths
           assert "/api/story-link-candidates/{candidate_id}/review" in paths
@@ -196,6 +197,7 @@ jobs:
                   "reported_delay_minutes": 0,
               })
               assert observation_response.status_code == 200, observation_response.text
+              assert observation_response.json()["publication_timestamp_precision"] == "timestamp"
               assert observation_response.json()["freshness_classification"] == "stale"
               observation_rows = client.get("/api/observations?limit=5").json()
               persisted_observation = next(
@@ -224,6 +226,9 @@ jobs:
               )
               assert review_history.status_code == 200
               assert len(review_history.json()) == 1
+              feed_status = client.get("/api/observation-feeds")
+              assert feed_status.status_code == 200, feed_status.text
+              assert isinstance(feed_status.json(), list)
               assert review_history.json()[0]["reviewer_name"] == "CI Data Editor"
               assert review_history.json()[0]["decision"] == "verified"
 
