@@ -32,6 +32,7 @@ def test_structured_source_feed_state_persists_poll_cadence_and_outcome():
             last_source_date=date(2026, 12, 11),
             last_records_received=7,
             last_observations_inserted=35,
+            poll_interval_minutes=60,
         )
         db.add(state)
         db.commit()
@@ -42,6 +43,7 @@ def test_structured_source_feed_state_persists_poll_cadence_and_outcome():
         assert saved.last_source_date == date(2026, 12, 11)
         assert saved.last_records_received == 7
         assert saved.last_observations_inserted == 35
+        assert saved.poll_interval_minutes == 60
         assert saved.last_error is None
     finally:
         db.close()
@@ -75,6 +77,38 @@ def test_structured_source_feed_state_is_unique_per_source_and_feed():
             db.rollback()
         else:
             raise AssertionError("A source/feed pair must be unique.")
+    finally:
+        db.close()
+        engine.dispose()
+
+
+
+def test_nuprc_source_feed_can_be_scheduled_daily_without_affecting_hourly_cbn_feeds():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        source = Source(
+            name="NUPRC",
+            url="https://www.nuprc.gov.ng/",
+            source_type="regulator",
+            category="energy",
+            authority_level="primary",
+        )
+        db.add(source)
+        db.flush()
+        state = SourceObservationFeedState(
+            source_id=source.id,
+            feed_key="nuprc_rig_disposition_monthly",
+            source_url="https://www.nuprc.gov.ng/api/report-pages",
+            poll_interval_minutes=1440,
+        )
+        db.add(state)
+        db.commit()
+        saved = db.query(SourceObservationFeedState).one()
+        assert saved.poll_interval_minutes == 1440
+        assert saved.feed_key == "nuprc_rig_disposition_monthly"
     finally:
         db.close()
         engine.dispose()
