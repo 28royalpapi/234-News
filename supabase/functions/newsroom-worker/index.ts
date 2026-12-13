@@ -16,6 +16,7 @@ import {
   parseFeedItems,
   parseCbnNfemFeed,
   parseCbnExchangeRateFeed,
+  parseNuprcRigDispositionXlsx,
   routeResearchDesks,
   scoreForDesk,
   scoreRelatedStoryTitles,
@@ -844,13 +845,15 @@ async function ingestCbnStructuredObservations(): Promise<{
       console.error("cbn_structured_feed_state_read_failed",feed.key,stateError.message);
       continue;
     }
+    const pollIntervalMinutes = Math.max(15,Number(state?.poll_interval_minutes || 60));
     const lastAttemptMs = state?.last_attempted_at ? Date.parse(state.last_attempted_at) : 0;
-    if (lastAttemptMs && Date.now()-lastAttemptMs < 60*60_000) continue;
+    if (lastAttemptMs && Date.now()-lastAttemptMs < pollIntervalMinutes*60_000) continue;
 
     const attemptAt = new Date().toISOString();
     const stateId = state?.id || crypto.randomUUID();
     const beginState = await supabase.from("source_observation_feed_state").upsert({
       id:stateId,source_id:source.id,feed_key:feed.key,source_url:feed.url,
+      poll_interval_minutes:60,
       last_attempted_at:attemptAt,last_error:null,updated_at:attemptAt,
     },{onConflict:"source_id,feed_key"});
     if (beginState.error) {
@@ -911,6 +914,7 @@ async function ingestCbnStructuredObservations(): Promise<{
         .map(row=>row.reference_period).sort().at(-1) || null;
       const finishState = await supabase.from("source_observation_feed_state").upsert({
         id:stateId,source_id:source.id,feed_key:feed.key,source_url:feed.url,
+        poll_interval_minutes:60,
         last_attempted_at:attemptAt,last_success_at:retrievedAt,
         last_source_date:latestSourceDate,last_records_received:Array.isArray(payload)?payload.length:0,
         last_observations_inserted:insertedCount,last_error:null,updated_at:retrievedAt,
