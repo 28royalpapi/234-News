@@ -22,6 +22,9 @@ def canonical_publisher_host(url: str | None) -> str | None:
 def _reporting_keys(article, article_id: str | None = None) -> list[str]:
     """Build aliases that identify reports from the same publisher/syndication family."""
     keys: list[str] = []
+    source_id = getattr(article, "source_id", None)
+    if source_id:
+        keys.append("source:" + str(source_id))
     syndication = (
         getattr(article, "syndication_group", None)
         or getattr(article, "content_hash", None)
