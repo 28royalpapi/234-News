@@ -103,6 +103,17 @@ export function canonicaliseUrl(raw: string): string {
   return parsed.toString();
 }
 
+/** Normalise an article URL to its publisher host for source-independence checks. */
+export function canonicalPublisherHost(raw: string): string {
+  try {
+    const parsed = new URL(String(raw || ""));
+    if (!["http:","https:"].includes(parsed.protocol)) return "";
+    return parsed.hostname.toLowerCase().replace(/^www\./,"").replace(/\.$/,"");
+  } catch {
+    return "";
+  }
+}
+
 export function scoreForDesk(title: string, body: string, keywords: unknown): {
   score: number;
   matched: string[];
