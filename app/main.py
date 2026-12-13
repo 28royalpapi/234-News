@@ -2481,6 +2481,43 @@ def _observation_url_matches_source(observation: SourceObservation, source: Sour
     return page_host == registered_host or page_host.endswith("." + registered_host)
 
 
+@app.get("/api/observation-feeds", dependencies=[Depends(require_operator)])
+def list_observation_feeds(db: Session = Depends(get_db)):
+    rows = db.execute(text("""
+        select f.id,f.source_id,s.name as source_name,s.authority_level,s.source_type,
+               f.feed_key,f.source_url,f.last_attempted_at,f.last_success_at,
+               f.last_source_date,f.last_records_received,f.last_observations_inserted,
+               f.last_error,f.updated_at
+        from public.source_observation_feed_state f
+        join public.sources s on s.id=f.source_id
+        order by f.last_attempted_at desc nulls last,f.feed_key
+    """)).mappings().all()
+    now = datetime.now(timezone.utc)
+    output = []
+    for row in rows:
+        last_attempt = row["last_attempted_at"]
+        next_poll = last_attempt + timedelta(minutes=60) if last_attempt else None
+        output.append({
+            "id": row["id"],
+            "source_id": row["source_id"],
+            "source": row["source_name"],
+            "source_authority": row["authority_level"],
+            "source_type": row["source_type"],
+            "feed_key": row["feed_key"],
+            "source_url": row["source_url"],
+            "last_attempted_at": last_attempt.isoformat() if last_attempt else None,
+            "last_success_at": row["last_success_at"].isoformat() if row["last_success_at"] else None,
+            "last_source_date": row["last_source_date"].isoformat() if row["last_source_date"] else None,
+            "records_received": int(row["last_records_received"] or 0),
+            "observations_inserted": int(row["last_observations_inserted"] or 0),
+            "last_error": row["last_error"],
+            "next_poll_at": next_poll.isoformat() if next_poll else None,
+            "poll_due": bool(next_poll is None or next_poll <= now),
+            "status": "failed" if row["last_error"] else ("success" if row["last_success_at"] else "not_yet_succeeded"),
+        })
+    return output
+
+
 @app.get("/api/observations", dependencies=[Depends(require_operator)])
 def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
     rows = db.query(SourceObservation).order_by(SourceObservation.retrieved_at.desc()).limit(limit).all()
