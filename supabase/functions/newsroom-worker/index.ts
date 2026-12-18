@@ -263,13 +263,18 @@ function extractPage(html: string, pageUrl: string): {
   };
 }
 
-async function linkArticleToRelatedStory(article: ArticleItem, source: Source): Promise<boolean> {
+async function linkArticleToRelatedStory(
+  article: ArticleItem,
+  source: Source,
+  setPhase: (phase:string) => void = () => {},
+): Promise<boolean> {
   if (!source.category) return false;
   // General-news candidates use a stricter title threshold. All suggestions
   // remain candidate_link records and cannot count as corroboration until an
   // editor accepts them after comparing the underlying event and claims.
   const minimumScore = minimumStoryCandidateScore(source.category);
 
+  setPhase("story_link_read_article_evidence");
   const {data:articleEvidence,error:articleEvidenceError} = await supabase.from("evidence")
     .select("id,story_id,evidence_role").eq("article_id",article.id);
   if (articleEvidenceError) throw articleEvidenceError;
@@ -277,16 +282,18 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
   const existingCandidate = (articleEvidence||[]).find(row => row.evidence_role === "candidate_link");
   if ((articleEvidence||[]).some(row => row.evidence_role === "rejected_candidate")) return true;
   if (existingCandidate?.story_id) {
+    setPhase("story_link_read_existing_story");
     const {data:existingStory,error:existingStoryError} = await supabase.from("stories")
       .select("headline").eq("id",existingCandidate.story_id).maybeSingle();
     if (existingStoryError) throw existingStoryError;
+    setPhase("story_link_read_prior_evidence");
     const {data:priorEvidence,error:priorEvidenceError} = await supabase.from("evidence")
       .select("article_id").eq("story_id",existingCandidate.story_id)
       .in("evidence_role",["supporting","primary"]);
     if (priorEvidenceError) throw priorEvidenceError;
     const priorIds = (priorEvidence||[]).map(row=>row.article_id).filter(Boolean);
     const {data:priorArticles,error:priorArticlesError} = priorIds.length
-      ? await supabase.from("articles")
+      ? (setPhase("story_link_read_prior_articles"), await supabase.from("articles"))
         .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
         .in("id",priorIds)
       : {data:[],error:null};
@@ -300,11 +307,13 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     ));
     if (samePublisherGroup) {
       const note = "Automated source-independence exclusion: this article shares a publisher host, source ID or syndication/content fingerprint with the existing dossier evidence. It cannot count as independent corroboration.";
+      setPhase("story_link_reject_same_publisher_evidence");
       const {error:evidenceReviewError} = await supabase.from("evidence").update({
         evidence_role:"rejected_candidate",
         claim_text:"SYSTEM EXCLUDED SAME-PUBLISHER REPORT: " + note,
       }).eq("id",existingCandidate.id);
       if (evidenceReviewError) throw evidenceReviewError;
+      setPhase("story_link_reject_same_publisher_candidate");
       const {error:queueReviewError} = await supabase.from("story_link_candidates").update({
         status:"rejected",
         reviewed_by:"system:source-host-independence-guard",
@@ -318,7 +327,9 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     }
     if (existingStory?.headline) {
       const existingScore = scoreRelatedStoryTitles(article.title,existingStory.headline);
-      const {error:queueError} = await supabase.from("story_link_candidates").upsert({
+      setPhase("story_link_refresh_candidate_queue");
+      setPhase("story_link_upsert_candidate_queue");
+  const {error:queueError} = await supabase.from("story_link_candidates").upsert({
         id:crypto.randomUUID(),
         candidate_story_id:existingCandidate.story_id,
         candidate_article_id:article.id,
@@ -334,6 +345,7 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     .filter(row => ["supporting","primary"].includes(row.evidence_role))
     .map(row => row.story_id).filter(Boolean));
 
+  setPhase("story_link_read_story_candidates");
   const {data:candidates,error} = await supabase.from("stories")
     .select("id,headline,category")
     .eq("category",source.category)
@@ -353,6 +365,7 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
   if (ranked.length > 1 && ranked[0].score-ranked[1].score < 0.06) return false;
   const best = ranked[0];
 
+  setPhase("story_link_read_target_story_evidence");
   const {data:existingEvidence,error:evidenceError} = await supabase.from("evidence")
     .select("article_id,evidence_role").eq("story_id",best.story.id)
     .in("evidence_role",["supporting","primary"]);
@@ -362,6 +375,7 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
   if (ownStoryIds.size && linkedArticleIds.length) {
     // If the reverse story/article direction already exists, retain only that
     // single queue row. The same cross-publisher pair must not appear twice.
+    setPhase("story_link_read_reverse_candidate");
     const {data:reverseMatches,error:reverseError} = await supabase.from("story_link_candidates")
       .select("id")
       .in("candidate_story_id",[...ownStoryIds])
@@ -371,6 +385,7 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     if (reverseMatches?.length) return false;
   }
   if (linkedArticleIds.length) {
+    setPhase("story_link_read_linked_articles");
     const {data:linkedArticles,error:linkedError} = await supabase.from("articles")
       .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
       .in("id",linkedArticleIds);
@@ -386,6 +401,7 @@ async function linkArticleToRelatedStory(article: ArticleItem, source: Source): 
     ))) return false;
   }
 
+  setPhase("story_link_insert_candidate_evidence");
   const {error:insertError} = await supabase.from("evidence").insert({
     id:crypto.randomUUID(),
     story_id:best.story.id,
@@ -1175,7 +1191,7 @@ async function runArticleEditorialBackfill(limit = 20): Promise<{
 
       if (!row.story_link_checked_at) {
         phase = "link_story_candidate";
-        const related = await linkArticleToRelatedStory(article,source);
+        const related = await linkArticleToRelatedStory(article,source,(nextPhase)=>{ phase=nextPhase; });
         if (!related) {
           phase = "create_standalone_dossier";
           await ensureStandaloneDossier(article,source);
