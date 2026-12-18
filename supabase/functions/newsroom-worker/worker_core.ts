@@ -620,6 +620,11 @@ export function parseNuprcRigDispositionXlsx(
   if (!/^20\\d{2}-\\d{2}-\\d{2}$/.test(publicationDate)) {
     throw new Error("NUPRC report catalogue did not provide a valid document publication date.");
   }
+  const publicationDateValue = new Date(publicationDate + "T00:00:00.000Z");
+  if (Number.isNaN(publicationDateValue.getTime()) ||
+      publicationDateValue.toISOString().slice(0,10) !== publicationDate) {
+    throw new Error("NUPRC report catalogue supplied an impossible document publication date.");
+  }
   const seen = new Set<string>();
   for (const row of matrix.slice(headerIndex+2)) {
     const period = nuprcMonthKey(row?.[0]);
