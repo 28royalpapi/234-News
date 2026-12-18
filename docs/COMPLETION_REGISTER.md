@@ -1,6 +1,6 @@
 # 234 News operational completion register
 
-**Audit date:** 13 December 2026  
+**Audit date:** 18 December 2026  
 **Repository:** `28royalpapi/234-News`  
 **Backend:** Supabase project `wracxqavqktpqwidwuih`
 
@@ -58,7 +58,7 @@ These headings follow the Guest Relations prompt supplied in this conversation.
 | 35 | Guest Relations acceptance tests 1–14 | **NOT COMPLETE** | Unit and API tests cover selected guards and flows, but the complete real-world acceptance suite has not passed. |
 | 36 | Fully autonomous media organisation with guests, presenters and broadcast output | **NOT COMPLETE** | The core autonomous newsroom, the public operator application, live editorial clearance, generative AI, presenter and interview capabilities are not all operational together. |
 
-## Current live evidence snapshot
+## Historical live evidence snapshot
 
 | Area | Live evidence as of 13 December 2026 |
 |---|---|
@@ -72,7 +72,7 @@ These headings follow the Guest Relations prompt supplied in this conversation.
 | Rundowns | 31 drafts; 213 segments; 0 scripted; 0 approved |
 | Programme archive | 37 archive records |
 | Guest Relations | 0 guests; 0 invitations; 0 responses; 0 interviews; 0 meeting rooms |
-| Hosted functions | `newsroom-worker` version 12; `aes-worker-api` version 1; both active |
+| Hosted functions | `newsroom-worker` version 15; `aes-worker-api` version 1; both active |
 | Scheduled jobs | Autonomous newsroom worker and interview-fallback scheduler both active every minute |
 | Public application | No public 234 News Vercel dashboard/API deployment verified |
 
@@ -84,6 +84,54 @@ The two source-native CBN feeds are:
 - `https://www.cbn.gov.ng/api/GetAllExchangeRatesGRAPH` — CBN currency table; the USD central rate is stored as a distinct metric and is not conflated with NFEM.
 
 The worker polls each feed no more than once per hour. Source dates are stored with date-only precision; a midnight database representation is not presented as a publication clock time. The CBN business-day rate series has a 96-hour freshness window to accommodate normal weekend closure. Records remain unverified until an editor checks the source page, metric label, unit and reference period. The operator API exposes poll state at `GET /api/observation-feeds`.
+
+## Verified operational update — 18 December 2026
+
+This section supersedes the 13 December counts and status snapshot above. Counts were queried from the connected production Supabase project on 18 December 2026. A production worker run immediately after the fix also confirmed that the affected article completed its story-link and structured-observation backfill with zero failures.
+
+| Area | Verified live state on 18 December 2026 | Acceptance status |
+|---|---|---|
+| Programme configuration | 13 programmes, 91 programme slots, 7 themes and 12 research desks. | **Operational foundation** |
+| Source registry | 24 active sources. | **NOT COMPLETE** — registry presence is not proof that every target source is retrieved reliably. |
+| Articles and dossiers | 1,009 articles, 653 stories and 687 evidence records. All 653 stories remain unverified. | **NOT COMPLETE** — editorial verification/approval is still required. |
+| Structured source observation | 86 observations, 2 configured feed states (CBN NFEM and CBN exchange-rate feeds), 0 editor-verified observations and 0 observation-review audit rows. | **NOT COMPLETE** — required primary feeds beyond CBN and editorial verification are outstanding. |
+| Independent story collaboration | 37 candidates: 33 pending editorial review and 4 rejected; no accepted candidates. | **NOT COMPLETE** — candidates are not corroboration until the underlying event, claims, publication dates and publisher independence are checked. |
+| AI-generated research | 607 briefs: 591 extractive-review-required and 16 awaiting an AI model; 28,604 research findings. | **NOT COMPLETE** — extractive digests are not generative research, and the hosted private model is not configured. |
+| Broadcast-cleared visual assets | 11 assets: 3 marked public-domain and 8 CC BY-SA; all 11 remain illustrative-only and reuse-unapproved; 0 rights-review audit rows. | **NOT COMPLETE** — no asset is cleared for broadcast reuse. |
+| Programme rundowns | 96 rundowns, all draft-needs-editorial-content; 658 segments and 0 segments containing presenter narration. Average recorded rundown shortage is approximately 38.3 minutes. | **NOT COMPLETE** — no presenter-ready, fully timed and approved rundown has been demonstrated. |
+| Archive | 103 programme archive records. | **Operational records exist** — this does not prove that the upstream rundown and broadcast-clearance gates are satisfied. |
+| Operator dashboard/API | Dashboard and API code exist in the repository, but no public hosted deployment connected to this repository was verified. | **NOT COMPLETE** — production hosting, secure access and end-to-end public operator tests remain. |
+| Guest Relations | 0 guests, 0 invitations, 0 responses, 0 interviews and 0 meeting rooms. | **NOT COMPLETE** — feature code and schema are foundations only; real outreach and meetings have not been tested. |
+| Worker | newsroom-worker production Edge Function version 15; minute scheduler remains active. Latest run on 18 December 2026 was healthy. | **Worker operational** — this does not mean the full newsroom is complete. |
+
+### Production worker defect fixed and verified
+
+The worker repeatedly failed while creating a candidate-link evidence excerpt from a Punch article. The article contained the supplementary Unicode character 📲 exactly across the 4,000-code-unit truncation boundary. JavaScript String.slice(0, 4000) split its UTF-16 surrogate pair, producing an invalid JSON request rejected by PostgREST with PGRST102.
+
+The fix adds truncateCodePoints, which truncates by Unicode code point, and uses it for story-link evidence excerpts and research-context excerpts. A regression test reproduces the emoji-at-boundary case and asserts that the resulting string contains the complete character.
+
+The fix is deployed in production worker version 15. The scheduled run at 18 December 2026 09:24 UTC processed the previously failing article with:
+- 1 article checked;
+- 1 story-link check completed;
+- 1 structured-observation check completed;
+- 0 backfill failures.
+
+The article's story_link_checked_at and structured_observations_processed_at timestamps were then populated. The following scheduled run at 09:25 UTC was also healthy. The worker is not stuck on that article now.
+
+The same code change and regression test are committed to feat/guest-relations-foundation. This branch is the head of PR #1; it has not been merged into main. The latest GitHub Actions CI run at the time of this update was queued, not passed. The separate NUPRC publication-date validation correction is also in that PR branch and remains subject to CI.
+
+### Current six-priority decision
+
+The six project-owner priorities remain **NOT COMPLETE**:
+
+1. **Structured source observation:** CBN feeds produce observations, but source coverage and editorial verification are insufficient.
+2. **Independent story collaboration:** candidate detection/review queue exists, but no candidate has been accepted and no story is verified.
+3. **AI-generated research:** the current majority of briefs are extractive digests; a configured private generative model and source-grounded validation remain.
+4. **Broadcast-cleared visuals:** all saved assets are illustrative-only and reuse-unapproved.
+5. **Complete programme rundown:** all 96 records remain drafts and all 658 narration fields are empty.
+6. **Public operator dashboard:** code exists, but no public hosted deployment is verified.
+
+Guest Relations remains a separate incomplete department foundation. The AI faces, voice/language work and autonomous live interviewer are not the only remaining tasks; the six newsroom priorities above and real Guest Relations Phase A/B acceptance tests are still substantive blockers.
 
 ## Immediate acceptance gates
 
