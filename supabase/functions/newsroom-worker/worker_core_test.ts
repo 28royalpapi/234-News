@@ -15,7 +15,23 @@ import {
   scoreForDesk,
   scoreRelatedStoryTitles,
   minimumStoryCandidateScore, isHeadlineBodyConsistent, segmentDurations, stripHtml,
+  truncateCodePoints,
 } from "./worker_core.ts";
+
+Deno.test("text truncation preserves a supplementary character at the cutoff", () => {
+  const source = "x".repeat(3999) + "📲" + "y";
+  const excerpt = truncateCodePoints(source, 4000);
+  if (Array.from(excerpt).length !== 4000) {
+    throw new Error("Code-point truncation returned the wrong number of characters.");
+  }
+  if (!excerpt.endsWith("📲")) {
+    throw new Error("Code-point truncation split a surrogate pair at the boundary.");
+  }
+  const lastUnit = excerpt.charCodeAt(excerpt.length - 1);
+  if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF) {
+    throw new Error("Code-point truncation ended with an unpaired high surrogate.");
+  }
+});
 
 Deno.test("RSS and Atom items preserve link, title and publication timestamp", () => {
   const rss = `<rss><channel><item><title>CBN releases report</title>
