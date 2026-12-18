@@ -477,6 +477,12 @@ Deno.test("NUPRC rig disposition workbook produces source-dated records only whe
       rows[0].published_at!=="2026-04-10T00:00:00.000Z") {
     throw new Error("NUPRC publication-date metadata was not preserved.");
   }
+  for (const invalidDate of ["not-a-date","2026-02-30T00:00:00.000Z"]) {
+    let rejected=false;
+    try { parseNuprcRigDispositionXlsx(bytes,"invalid-date",invalidDate); }
+    catch { rejected=true; }
+    if (!rejected) throw new Error("Invalid NUPRC publication date was accepted: "+invalidDate);
+  }
 });
 
 Deno.test("NUPRC rig disposition parser rejects bad totals and unknown layouts", () => {
