@@ -1,6 +1,11 @@
 // @deno-types="https://cdn.sheetjs.com/xlsx-0.20.3/package/types/index.d.ts"
 import * as XLSX from "https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs";
 
+export function truncateCodePoints(value: string, maxCodePoints: number): string {
+  const limit = Math.max(0, Math.floor(maxCodePoints));
+  return Array.from(value || "").slice(0, limit).join("");
+}
+
 export type FeedCandidate = {
   title: string;
   url: string;
