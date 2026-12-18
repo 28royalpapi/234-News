@@ -22,6 +22,7 @@ import {
   scoreRelatedStoryTitles,
   segmentDurations,
   stripHtml,
+  truncateCodePoints,
   syndicationTextSimilarity,
 } from "./worker_core.ts";
 
@@ -408,7 +409,7 @@ async function linkArticleToRelatedStory(
     article_id:article.id,
     claim_text:"POTENTIAL RELATED REPORT — headline similarity " + best.score +
       ". Candidate link only, not corroboration. An editor must compare underlying claims, event date and source independence.",
-    evidence_excerpt:String(article.text||"").slice(0,4000),
+    evidence_excerpt:truncateCodePoints(String(article.text||""),4000),
     source_url:article.original_url,
     evidence_role:"candidate_link",
     independent_source_key:article.syndication_group || article.content_hash,
@@ -449,7 +450,7 @@ async function ensureStandaloneDossier(article: ArticleItem, source: Source): Pr
     story_id:storyId,
     article_id:article.id,
     claim_text:"Source-reported headline: " + article.title,
-    evidence_excerpt:String(article.text||"").slice(0,4000),
+    evidence_excerpt:truncateCodePoints(String(article.text||""),4000),
     source_url:article.original_url,
     evidence_role:"supporting",
     independent_source_key:article.syndication_group || article.content_hash,
@@ -1464,7 +1465,7 @@ async function createBriefs(occurrenceId: string, assignments: any[]): Promise<n
               {role:"user",content:JSON.stringify({
                 assignment:assignment.instructions,
                 desk:{name:desk?.name,remit:desk?.remit,scope:desk?.scope},
-                sources:fullArticles.map(row=>({article_id:row.id,title:row.title,publisher:row.publisher,url:row.original_url,published_at:row.published_at,retrieved_at:row.retrieved_at,text:(row.text||"").slice(0,3500)})),
+                sources:fullArticles.map(row=>({article_id:row.id,title:row.title,publisher:row.publisher,url:row.original_url,published_at:row.published_at,retrieved_at:row.retrieved_at,text:truncateCodePoints(row.text||"",3500)})),
               })},
             ],
           }),
