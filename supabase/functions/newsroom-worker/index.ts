@@ -1133,6 +1133,7 @@ async function runArticleEditorialBackfill(limit = 20): Promise<{
 
   for (const row of rows) {
     stats.articles_checked++;
+    let phase = "resolve_source";
     try {
       const source = sourceById.get(row.source_id);
       if (!source) throw new Error("Registered source not found for article " + row.id);
@@ -1173,8 +1174,12 @@ async function runArticleEditorialBackfill(limit = 20): Promise<{
       };
 
       if (!row.story_link_checked_at) {
+        phase = "link_story_candidate";
         const related = await linkArticleToRelatedStory(article,source);
-        if (!related) await ensureStandaloneDossier(article,source);
+        if (!related) {
+          phase = "create_standalone_dossier";
+          await ensureStandaloneDossier(article,source);
+        }
         const stamped = await supabase.from("articles").update({
           story_link_checked_at:new Date().toISOString(),
         }).eq("id",row.id);
@@ -1182,6 +1187,7 @@ async function runArticleEditorialBackfill(limit = 20): Promise<{
         stats.story_links_processed++;
       }
       if (!row.structured_observations_processed_at) {
+        phase = "store_structured_observations";
         await storeStructuredObservations(
           source,row.title,row.text,row.original_url,row.published_at,
         );
@@ -1193,9 +1199,24 @@ async function runArticleEditorialBackfill(limit = 20): Promise<{
       }
     } catch (error) {
       stats.failures++;
-      // Leave unfinished timestamp(s) null so the next bounded worker batch
-      // can retry this article without duplicating completed sub-operations.
-      console.error("article_editorial_backfill_failed",row.id,String(error).slice(0,1000));
+      // Preserve the failing phase and PostgREST error fields. String(error)
+      // turns plain Supabase error objects into "[object Object]" and hides
+      // the actual database/API failure from production diagnostics.
+      const record = (error && typeof error === "object")
+        ? error as Record<string,unknown>
+        : {};
+      const diagnostic = {
+        phase,
+        name:error instanceof Error ? error.name : null,
+        message:typeof record.message === "string"
+          ? record.message
+          : error instanceof Error ? error.message : String(error),
+        code:record.code ?? null,
+        details:record.details ?? null,
+        hint:record.hint ?? null,
+      };
+      console.error("article_editorial_backfill_failed",row.id,
+        JSON.stringify(diagnostic).slice(0,1500));
     }
   }
   return stats;
