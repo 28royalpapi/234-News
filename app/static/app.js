@@ -506,7 +506,7 @@ function renderObservations(rows) {
     $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. New extracted values remain unverified until the source, metric, unit and reporting period are checked.</div>';
     return;
   }
-  const valueKey = value => String(value || "").replace(/[\\s,]/g,"").trim();
+  const valueKey = value => String(value || "").replace(/[\s,]/g,"").trim();
   $("data-observations").innerHTML = rows.map(row => {
     const freshness = row.freshness || {};
     const label = row.freshness_classification || freshness.classification || "timestamp_unknown";
@@ -525,7 +525,7 @@ function renderObservations(rows) {
       String(other.unit || "").trim().toLowerCase() === String(row.unit || "").trim().toLowerCase() &&
       String(other.reference_period || "").trim().toLowerCase() === String(row.reference_period || "").trim().toLowerCase()
     );
-    const numericValue = /^-?\\d+(?:\\.\\d+)?$/.test(valueKey(row.value));
+    const numericValue = /^-?\d+(?:\.\d+)?$/.test(valueKey(row.value));
     const baseVerificationReady = numericValue && Boolean(row.unit && row.unit.trim()) &&
       Boolean(row.reference_period && row.reference_period.trim()) &&
       Boolean(row.source_url_matches_registered_source);
