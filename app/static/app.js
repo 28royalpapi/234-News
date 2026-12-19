@@ -309,11 +309,16 @@ function renderSavedVisualAssets(rows) {
     const preview = isStill && file.startsWith("https://upload.wikimedia.org/")
       ? '<img loading="lazy" src="'+esc(file)+'" alt="'+esc(row.description || "Media candidate")+'">'
       : '<div class="media-type-label">'+esc(row.media_type || "media")+'</div>';
+    const commonsPublicDomain = row.licence_status === "public_domain" &&
+      page.startsWith("https://commons.wikimedia.org/wiki/File");
     const canReview = Boolean(
       row.source_page_url && row.attribution_requirements &&
-      (row.license_url || row.licence_status === "permission_granted") &&
+      (row.license_url || row.licence_status === "permission_granted" || commonsPublicDomain) &&
       ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status)
     );
+    const attribution = ["true","false"].includes(String(row.attribution_requirements || "").trim().toLowerCase())
+      ? "Raw attribution flag in saved record; inspect the original file page and record the actual credit terms."
+      : (row.attribution_requirements || "Attribution terms not supplied; rights review required.");
     return '<article class="media-candidate">'+preview+
       '<div class="media-candidate-body">'+
       '<a href="'+esc(page)+'" target="_blank" rel="noopener noreferrer">'+esc(row.story_headline || row.description || "Visual candidate")+'</a>'+
@@ -323,7 +328,8 @@ function renderSavedVisualAssets(rows) {
       ' · '+(row.reuse_approved ? "RIGHTS CLEARED" : "NOT CLEARED")+
       (row.illustrative_only ? " · ILLUSTRATIVE" : " · event authenticity unconfirmed")+'</div>'+
       '<p>'+esc(row.relevance || "")+'</p>'+
-      '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">Licence details</a></p>'+
+      '<p><strong>Attribution / credit:</strong> '+esc(attribution)+'</p>'+
+      '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">'+(row.license_url ? "Licence details" : "Commons file rights page")+'</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
         (canReview ?
         '<details class="visual-rights-review"><summary>Record broadcast-use review</summary>'+
@@ -334,7 +340,7 @@ function renderSavedVisualAssets(rows) {
         '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
         '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
         '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
-        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.id)+'" type="button">Approve reuse with attribution</button>'+
+        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.id)+'" type="button">Approve reuse after rights review</button>'+
         '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(row.id)+'" type="button">Reject reuse</button></details>'
         : '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
@@ -842,7 +848,7 @@ function renderVisualCandidates(rows) {
         '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
         '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
         '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
-        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.asset_id)+'" type="button">Approve reuse with attribution</button>'+
+        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.asset_id)+'" type="button">Approve reuse after rights review</button>'+
         '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(row.asset_id)+'" type="button">Reject reuse</button></details>'
         : '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';

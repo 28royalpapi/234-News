@@ -429,3 +429,11 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 - The dashboard disables verification when the value is non-numeric, the unit or reference period is missing, the source URL fails its registry-domain check, or an independent corroborator is required but none is available.
 - Corrected the period-check wording: a populated reference period is required; editors cannot tick a box to bypass a missing period.
 - Added on-demand display of the existing source/metric/unit/period review audit history. No observations are auto-verified.
+
+
+## Wikimedia rights metadata and public-domain review correction — 19 December 2026
+
+- The Commons parser no longer stores the literal boolean values "true" or "false" as attribution instructions. It converts them into clear editor-facing notes that identify whether attribution is indicated as required, the creator credit, and the need to confirm the exact file-page wording.
+- A public-domain Commons result without a separate licence URL can now proceed to the human review form only when the saved source page is an HTTPS Wikimedia Commons File page. The reviewer must still check the file page and complete all five rights/relevance checks. A generic source page without a licence URL remains blocked.
+- The visual review card now displays attribution guidance and links to the Commons rights page when a standalone licence URL is unavailable.
+- The change does not approve any asset or change its illustrative-only status. Production still has 11 illustrative candidates, zero cleared for reuse, and zero recorded rights reviews.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from urllib.parse import unquote, urlsplit
 
 APPROVED_REUSABLE_LICENCES = {
     "permission_granted",
@@ -33,5 +34,16 @@ def validate_visual_clearance(asset, review: Mapping[str, object]) -> None:
         raise ValueError("Original source page is required")
     if not (asset.attribution_requirements or "").strip():
         raise ValueError("Documented attribution requirements are required")
-    if asset.licence_status != "permission_granted" and not asset.license_url:
+    if asset.licence_status == "public_domain" and not asset.license_url:
+        parsed = urlsplit(asset.source_page_url)
+        is_commons_file_page = (
+            parsed.scheme == "https"
+            and parsed.hostname == "commons.wikimedia.org"
+            and unquote(parsed.path).startswith("/wiki/File:")
+        )
+        if not is_commons_file_page:
+            raise ValueError(
+                "A public-domain asset without a separate licence URL requires its official Wikimedia Commons file page."
+            )
+    elif asset.licence_status != "permission_granted" and not asset.license_url:
         raise ValueError("A reusable licence URL is required")

@@ -22,6 +22,31 @@ def clean_metadata(value: dict | None, key: str) -> str:
     return BeautifulSoup(html.unescape(str(raw)), "html.parser").get_text(" ", strip=True).strip()
 
 
+def describe_attribution_requirements(
+    attribution_flag: str, creator: str | None, licence_name: str
+) -> str:
+    """Turn Commons' boolean attribution flag into an actionable editor-facing note."""
+    flag = (attribution_flag or "").strip().casefold()
+    credit = (creator or "creator not supplied").strip()
+    licence = (licence_name or "licence details not supplied").strip()
+    if flag in {"false", "0", "no"}:
+        return (
+            "Wikimedia metadata indicates that attribution is not required. "
+            f"Voluntary creator credit: {credit}. Confirm the file-page rights statement before use."
+        )
+    if flag in {"true", "1", "yes"}:
+        return (
+            f"Attribution is required. Credit: {credit}. Licence: {licence}. "
+            "Confirm the exact attribution wording and conditions on the file page."
+        )
+    if attribution_flag and attribution_flag.strip():
+        return attribution_flag.strip()
+    return (
+        f"Attribution terms are not supplied by metadata. Creator: {credit}; "
+        f"licence: {licence}. Inspect the original file page and document the required credit."
+    )
+
+
 def map_license(short_name: str, url: str, copyrighted: str) -> str:
     combined = f"{short_name} {url}".lower()
     if copyrighted.lower() in {"false", "0", "no"} or "public domain" in combined or "cc0" in combined:
@@ -130,9 +155,9 @@ async def search_commons(query: str, limit: int = 8) -> list[dict]:
             continue
         file_title = page.get("title", "").replace(" ", "_")
         file_page = "https://commons.wikimedia.org/wiki/" + quote(file_title)
-        attribution = clean_metadata(meta, "AttributionRequired")
-        if not attribution:
-            attribution = f"Author/credit: {artist or 'not supplied by file metadata'}; licence: {license_name or 'unknown'}"
+        attribution = describe_attribution_requirements(
+            clean_metadata(meta, "AttributionRequired"), artist, license_name
+        )
         results.append({
             "title": page.get("title", "").replace("File:", ""),
             "media_type": media_type,

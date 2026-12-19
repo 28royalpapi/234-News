@@ -119,3 +119,23 @@ def test_visual_rights_audit_model_persists_checklist_in_sqlite():
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_public_domain_file_without_standalone_licence_url_requires_official_commons_file_page():
+    candidate = asset(
+        licence_status="public_domain",
+        license_url=None,
+        source_page_url="https://commons.wikimedia.org/wiki/File:Public_domain_example",
+    )
+    validate_visual_clearance(candidate, review())
+
+
+def test_public_domain_without_licence_url_cannot_use_an_unverified_generic_source_page():
+    candidate = asset(
+        licence_status="public_domain",
+        license_url=None,
+        source_page_url="https://unrelated.example/public-domain-claim",
+    )
+    with pytest.raises(ValueError, match="Wikimedia Commons file page"):
+        validate_visual_clearance(candidate, review())
