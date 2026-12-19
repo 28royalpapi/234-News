@@ -223,3 +223,24 @@ def test_supporting_and_primary_links_require_explicit_editor_independence_check
     require_editorial_independence_confirmation("accept", "context", False)
     require_editorial_independence_confirmation("accept", "contradictory", False)
     require_editorial_independence_confirmation("reject", "supporting", False)
+
+
+def test_same_publisher_label_with_case_and_punctuation_variants_is_not_independent():
+    first = SimpleNamespace(
+        id="publisher-report-a", source_id="source-a",
+        publisher="Channels Television",
+        syndication_group="url-a", content_hash="text-a",
+        feed_summary=False, original_url="https://www.channelstv.com/story-a",
+    )
+    second = SimpleNamespace(
+        id="publisher-report-b", source_id="source-b",
+        publisher="CHANNELS-TELEVISION",
+        syndication_group="url-b", content_hash="text-b",
+        feed_summary=False, original_url="https://news.example-mirror.com/story-b",
+    )
+    assert shares_reporting_group(first, second)
+    evidence = [
+        SimpleNamespace(article_id="a", evidence_role="supporting"),
+        SimpleNamespace(article_id="b", evidence_role="supporting"),
+    ]
+    assert len(independent_article_groups(evidence, {"a": first, "b": second})) == 1
