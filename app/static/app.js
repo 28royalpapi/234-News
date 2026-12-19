@@ -660,7 +660,7 @@ async function refresh() {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
       api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
-      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=100"),api("/api/observation-feeds")
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=500"),api("/api/observation-feeds")
     ]);
     const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17], observationFeeds=results[18];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
