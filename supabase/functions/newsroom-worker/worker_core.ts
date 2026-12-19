@@ -1,3 +1,6 @@
+// @deno-types="./xlsx.d.ts"
+import * as XLSX from "npm:xlsx@0.18.5";
+
 export function truncateCodePoints(value: string, maxCodePoints: number): string {
   const limit = Math.max(0, Math.floor(maxCodePoints));
   return Array.from(value || "").slice(0, limit).join("");
@@ -563,6 +566,243 @@ export function scoreRelatedStoryTitles(first: string, second: string): number {
   return Math.round(Math.max(dice, overlap * 0.85) * 100) / 100;
 }
 
+
+export type NuprcRigObservation = {
+  metric_name:string;
+  value_text:string;
+  unit:string;
+  reference_period:string;
+  published_at:string;
+  publication_timestamp_precision:"date";
+  source_record_id:string;
+};
+
+function nuprcMonthKey(value: unknown): string | null {
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return `${value.getUTCFullYear()}-${String(value.getUTCMonth()+1).padStart(2,"0")}`;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const date = XLSX.SSF.parse_date_code(value);
+    if (date && date.y && date.m >= 1 && date.m <= 12) {
+      return `${date.y}-${String(date.m).padStart(2,"0")}`;
+    }
+  }
+  const text = String(value ?? "").trim();
+  const iso = text.match(/^(20\d{2})[-/](0?[1-9]|1[0-2])(?:[-/]\d{1,2})?$/);
+  if (iso) return `${iso[1]}-${String(Number(iso[2])).padStart(2,"0")}`;
+
+  const named = text.match(/^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[\s/-]+(\d{2}|20\d{2})$/i);
+  if (!named) return null;
+  const monthKeys = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+  const monthIndex = monthKeys.indexOf(named[1].slice(0,3).toLowerCase());
+  const yearToken = named[2];
+  const year = yearToken.length === 2 ? Number("20"+yearToken) : Number(yearToken);
+  if (monthIndex < 0 || year < 2000 || year > 2099) return null;
+  return `${year}-${String(monthIndex+1).padStart(2,"0")}`;
+}
+
+function nuprcNonNegativeInteger(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(String(value).replace(/,/g,"").trim());
+  return Number.isFinite(parsed) && Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+/**
+ * Parse the NUPRC public rig-disposition workbook. All row totals must reconcile:
+ * active + standby + stacked + rig-move = total rigs; active + non-active = total vessels.
+ * A changed workbook layout or an inconsistent total is rejected rather than guessed.
+ */
+export function parseNuprcRigDispositionXlsx(
+  data: Uint8Array,
+  documentId: string,
+  publishedAt: string,
+): NuprcRigObservation[] {
+  const workbook = XLSX.read(data,{type:"array",cellDates:true});
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) throw new Error("NUPRC rig-disposition workbook contains no worksheets.");
+  const sheet = workbook.Sheets[sheetName];
+  const matrix = XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null}) as unknown[][];
+  const headerIndex = matrix.findIndex(row =>
+    String(row?.[0] ?? "").trim().toLowerCase() === "month" &&
+    String(row?.[1] ?? "").trim().toLowerCase() === "active"
+  );
+  if (headerIndex <= 0) throw new Error("NUPRC rig-disposition workbook is missing its Month / Active headers.");
+  const groupHeader = matrix[headerIndex-1];
+  const columnHeader = matrix[headerIndex];
+  if (!Array.isArray(columnHeader) ||
+      !String(groupHeader?.[1] ?? "").toLowerCase().includes("rig count") ||
+      !String(groupHeader?.[6] ?? "").toLowerCase().includes("vessel") ||
+      ["active","standby","stacked","rig move","total","active","non-active","total"]
+        .some((expected,index)=>String(columnHeader[index+1] ?? "").trim().toLowerCase() !== expected)) {
+    throw new Error("NUPRC rig-disposition workbook has an unrecognised grouped-column layout.");
+  }
+  const output:NuprcRigObservation[] = [];
+  const fields:Array<[string,number,string]> = [
+    ["nuprc_rig_count_active",1,"rigs"],
+    ["nuprc_rig_count_standby",2,"rigs"],
+    ["nuprc_rig_count_stacked",3,"rigs"],
+    ["nuprc_rig_count_moving",4,"rigs"],
+    ["nuprc_rig_count_total",5,"rigs"],
+    ["nuprc_vessel_count_active",6,"vessels"],
+    ["nuprc_vessel_count_non_active",7,"vessels"],
+    ["nuprc_vessel_count_total",8,"vessels"],
+  ];
+  const publicationDate = String(publishedAt || "").slice(0,10);
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(publicationDate)) {
+    throw new Error("NUPRC report catalogue did not provide a valid document publication date.");
+  }
+  const publicationDateValue = new Date(publicationDate + "T00:00:00.000Z");
+  if (Number.isNaN(publicationDateValue.getTime()) ||
+      publicationDateValue.toISOString().slice(0,10) !== publicationDate) {
+    throw new Error("NUPRC report catalogue supplied an impossible document publication date.");
+  }
+  const seen = new Set<string>();
+  for (const row of matrix.slice(headerIndex+1)) {
+    const period = nuprcMonthKey(row?.[0]);
+    if (!period) continue;
+    const values = fields.map(([,column])=>nuprcNonNegativeInteger(row?.[column]));
+    if (values.some(value=>value===null)) {
+      throw new Error(`NUPRC rig-disposition row ${period} contains missing or non-integer counts.`);
+    }
+    if (seen.has(period)) throw new Error(`NUPRC workbook contains duplicate month ${period}.`);
+    seen.add(period);
+    if (values[0]!+values[1]!+values[2]!+values[3]! !== values[4]) {
+      throw new Error(`NUPRC rig-count totals do not reconcile for ${period}.`);
+    }
+    if (values[5]!+values[6]! !== values[7]) {
+      throw new Error(`NUPRC vessel-count totals do not reconcile for ${period}.`);
+    }
+    for (let index=0;index<fields.length;index++) {
+      const [metric_name,,unit] = fields[index];
+      output.push({
+        metric_name,
+        value_text:String(values[index]!),
+        unit,
+        reference_period:period,
+        published_at:publicationDate+"T00:00:00.000Z",
+        publication_timestamp_precision:"date",
+        source_record_id:`${documentId}:${period}:${metric_name}`,
+      });
+    }
+  }
+  if (!output.length) throw new Error("NUPRC rig-disposition workbook contained no recognised monthly rows.");
+  return output;
+}
+
+export type CbnStructuredObservation = {
+  metric_name: string;
+  value_text: string;
+  unit: string;
+  reference_period: string;
+  published_at: string;
+  publication_timestamp_precision: "date";
+  source_record_id: string;
+};
+
+function cbnIsoDate(raw: unknown): string | null {
+  const value = String(raw ?? "").trim();
+  const iso = value.match(/^(20\d{2})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+  if (iso) {
+    const month = Number(iso[2]);
+    const day = Number(iso[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return `${iso[1]}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+  }
+  const named = value.match(/^([A-Za-z]+)[-\s](\d{1,2})[-\s](20\d{2})$/);
+  if (named) {
+    const months: Record<string,string> = {
+      january:"01",february:"02",march:"03",april:"04",may:"05",june:"06",
+      july:"07",august:"08",september:"09",october:"10",november:"11",december:"12",
+    };
+    const month = months[named[1].toLowerCase()];
+    const day = Number(named[2]);
+    if (!month || day < 1 || day > 31) return null;
+    return `${named[3]}-${month}-${String(day).padStart(2,"0")}`;
+  }
+  return null;
+}
+
+function cbnPositiveNumber(value: unknown): string | null {
+  const parsed = typeof value === "number"
+    ? value
+    : Number(String(value ?? "").replace(/,/g,"").trim());
+  return Number.isFinite(parsed) && parsed > 0 ? String(parsed) : null;
+}
+
+function latestCbnRecords(records: unknown): Array<{date:string;record:Record<string,unknown>}> {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN response: expected a JSON array.");
+  const latest = new Map<string,{id:number;record:Record<string,unknown>}>();
+  for (const raw of records) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const record = raw as Record<string,unknown>;
+    const date = cbnIsoDate(record.ratedate);
+    if (!date) continue;
+    const numericId = Number(record.id ?? 0);
+    const candidateId = Number.isFinite(numericId) ? numericId : 0;
+    const previous = latest.get(date);
+    if (!previous || candidateId >= previous.id) latest.set(date,{id:candidateId,record});
+  }
+  return [...latest.entries()]
+    .map(([date,row])=>({date,record:row.record}))
+    .sort((a,b)=>b.date.localeCompare(a.date))
+    .slice(0,7);
+}
+
+/** Parse CBN's public NFEM JSON feed. It is source-native data, not article inference. */
+export function parseCbnNfemFeed(records: unknown): CbnStructuredObservation[] {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN NFEM response: expected a JSON array.");
+  if (records.length && !records.some(row => row && typeof row === "object" && "weightedAvgRate" in row && "ratedate" in row)) {
+    throw new Error("Unexpected CBN NFEM response schema: weightedAvgRate/ratedate fields are missing.");
+  }
+  const output: CbnStructuredObservation[] = [];
+  for (const {date,record} of latestCbnRecords(records)) {
+    const metrics: Array<[string,unknown,string]> = [
+      ["exchange_rate_ngn_usd",record.weightedAvgRate,"NGN per USD (NFEM volume-weighted average)"],
+      ["nfem_high_ngn_usd",record.highestrate,"NGN per USD"],
+      ["nfem_low_ngn_usd",record.lowestrate,"NGN per USD"],
+      ["nfem_close_ngn_usd",record.closingrate,"NGN per USD"],
+      ["nfem_simple_avg_ngn_usd",record.simpleAvgRate,"NGN per USD"],
+    ];
+    for (const [metric_name,rawValue,unit] of metrics) {
+      const value_text = cbnPositiveNumber(rawValue);
+      if (!value_text) continue;
+      output.push({
+        metric_name,value_text,unit,
+        reference_period:date,
+        published_at:`${date}T00:00:00.000Z`,
+        publication_timestamp_precision:"date",
+        source_record_id:String(record.id ?? date),
+      });
+    }
+  }
+  return output;
+}
+
+/** Parse the CBN exchange-rate table's official central rate, keeping USD distinct from NFEM. */
+export function parseCbnExchangeRateFeed(records: unknown): CbnStructuredObservation[] {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN exchange-rate response: expected a JSON array.");
+  if (records.length && !records.some(row => row && typeof row === "object" && "currency" in row && "ratedate" in row && "centralrate" in row)) {
+    throw new Error("Unexpected CBN exchange-rate response schema: currency/ratedate/centralrate fields are missing.");
+  }
+  // The exchange-rate feed carries multiple currencies per date. Filter USD
+  // before date de-duplication so a later EUR row cannot replace the USD row.
+  const usdRows = records.filter((row) => row && typeof row === "object" &&
+    String((row as Record<string,unknown>).currency ?? "").trim().toUpperCase() === "US DOLLAR");
+  const latest = latestCbnRecords(usdRows);
+  return latest.flatMap(({date,record}) => {
+    const value_text = cbnPositiveNumber(record.centralrate);
+    if (!value_text) return [];
+    return [{
+      metric_name:"cbn_central_rate_ngn_usd",
+      value_text,
+      unit:"NGN per USD (CBN central rate)",
+      reference_period:date,
+      published_at:`${date}T00:00:00.000Z`,
+      publication_timestamp_precision:"date",
+      source_record_id:String(record.id ?? date),
+    }];
+  });
+}
 
 export function observationFreshnessWindowMinutes(metricName: string): number {
   switch (metricName) {
