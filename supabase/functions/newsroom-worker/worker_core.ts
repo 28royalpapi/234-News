@@ -393,7 +393,7 @@ export function extractObservationCandidates(
     {
       metric: "nuprc_rig_count_total",
       categories: ["energy"],
-      pattern: /\b(\d{1,3})\s+rigs?\s+in (?:the )?country\b/i,
+      pattern: /\b(\d{1,3})\s+rigs?\s+(?:(?:were|are|currently)\s+)?in (?:the )?country\b/i,
       unit: () => "rigs",
     },
     {
