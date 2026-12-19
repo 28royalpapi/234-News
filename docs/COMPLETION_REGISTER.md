@@ -359,3 +359,37 @@ The production observations table now contains **137 records**, with **0 editor-
 6. **Public operator dashboard — NOT COMPLETE.** Dashboard/API code and CI checks exist, but a secure public production deployment is not verified.
 
 Guest Relations real-world acceptance remains separate and incomplete. CI and the NBS ingestion success do not demonstrate real guest outreach, email delivery, two-person interviews, consented recording or an AI interviewer.
+
+
+## Verified progress update — 19 December 2026 (continued)
+
+### Structured observation feeds: production results
+
+A fresh production query of `source_observation_feed_state` on 19 December 2026 confirms:
+
+| Official feed | Source records received | Structured observations inserted | Last feed error |
+|---|---:|---:|---|
+| NUPRC rig disposition statistics | 3 monthly rows | 24 metric observations | None |
+| NBS CPI monthly | 20 metric rows | 20 observations | None |
+| CBN NFEM daily | 514 source records | 0 new observations in the latest poll | None |
+| CBN central exchange rates | 240 source records | 0 new observations in the latest poll | None |
+
+The NUPRC feed has a non-null `last_success_at`; the previously recorded header-layout error is cleared. The NBS feed has a non-null `last_success_at` and inserted 20 observations. These are production ingestion results, not test-fixture-only results.
+
+The live observation table contained 137 records at the latest count, with 0 editor-verified. The count includes older manually extracted/publisher-derived records as well as the new NBS and NUPRC records. Production ingestion is now broader, but editorial verification remains a hard outstanding gate.
+
+### Observation review queue capacity/performance correction
+
+The operator dashboard previously requested only the newest 100 observations even though the API supports up to 500. With 137 live observations, at least 37 could not appear in the review queue. The endpoint also performed an additional source lookup for every observation (N+1 database queries).
+
+Changes committed to the feature branch:
+- The dashboard now requests up to 500 observations.
+- The API now defaults to 250 and still caps requests at 500.
+- The API joins source metadata in the same database query rather than issuing one source query per observation.
+- No observation was automatically marked verified; editorial checks remain a human action.
+
+**CI:** the latest CI run that passed all steps was run 50499653841 for commit `a5827c83dcc9d9e9576b18f6fa950bc30d5ccfe3`. A new CI run is required to validate the subsequent observation-queue optimization; it is not yet declared passed.
+
+### Acceptance decision
+
+Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are now live, but primary-source coverage is still limited and all 137 observations remain unverified. The dashboard queue optimization improves access to the review workload; it does not substitute for editors checking source pages, metrics, units and periods.
