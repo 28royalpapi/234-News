@@ -316,6 +316,18 @@ export function mapCommonsLicence(name: string, url: string, copyrighted: string
 }
 
 
+export function observationFeedPollIntervalMinutes(
+  configuredMinutes: number | null | undefined,
+  hasPreviousError: boolean,
+): number {
+  const configured = Number(configuredMinutes || 1440);
+  const normalInterval = Number.isFinite(configured)
+    ? Math.max(60, Math.floor(configured))
+    : 1440;
+  // A failed daily feed should retry hourly instead of sleeping for another day.
+  return hasPreviousError ? Math.min(normalInterval, 60) : normalInterval;
+}
+
 export function boundedRetryDelayMs(retryAfter: string | null, attempt: number): number {
   if (attempt < 0 || attempt > 1) return 0;
   const parsed = Number(retryAfter || "");
