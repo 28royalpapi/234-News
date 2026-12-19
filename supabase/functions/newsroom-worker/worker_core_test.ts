@@ -91,6 +91,13 @@ Deno.test("homepage discovery rejects institutional navigation but accepts artic
   if (!isLikelyArticleCandidate("2027 Elections: Coalition to Unveil Candidate", "https://www.tvcnews.tv/2027-elections-coalition-to-unveil-candidate/", "https://www.tvcnews.tv/")) {
     throw new Error("Actual publisher story should remain eligible");
   }
+  if (!isLikelyArticleCandidate(
+    "NUPRC reports 101 rigs in country and 47 active as at October 2026",
+    "https://nuprc.gov.ng/media/news/96b4eb9e870064636a6be531",
+    "https://nuprc.gov.ng/media/news",
+  )) {
+    throw new Error("Official NUPRC newsroom article permalink should be eligible for source discovery");
+  }
 });
 
 
