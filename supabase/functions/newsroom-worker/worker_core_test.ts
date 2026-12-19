@@ -8,6 +8,7 @@ import {
   parseCbnExchangeRateFeed,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
+  observationFeedPollIntervalMinutes,
   observationRecordIdFromHash,
   syndicationTextSimilarity,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
@@ -533,6 +534,38 @@ Deno.test("NUPRC rig disposition workbook produces source-dated records only whe
     try { parseNuprcRigDispositionXlsx(bytes,"invalid-date",invalidDate); }
     catch { rejected=true; }
     if (!rejected) throw new Error("Invalid NUPRC publication date was accepted: "+invalidDate);
+  }
+});
+
+Deno.test("failed structured feeds retry hourly while healthy feeds keep their configured interval", () => {
+  if (observationFeedPollIntervalMinutes(1440,false) !== 1440) {
+    throw new Error("Healthy daily feeds should retain their daily poll interval.");
+  }
+  if (observationFeedPollIntervalMinutes(1440,true) !== 60) {
+    throw new Error("A failed daily feed should retry within one hour.");
+  }
+  if (observationFeedPollIntervalMinutes(30,true) !== 60) {
+    throw new Error("Feed retries must not become more frequent than hourly.");
+  }
+});
+
+Deno.test("NUPRC parser converts Excel serial month cells from the official workbook", () => {
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ["Month","Rig Count","","","","","Vessel/Barge Count","",""],
+    [null,"Active","Standby","Stacked","Rig Move","Total","Active","Non-Active","Total"],
+    [46023,40,11,8,13,72,7,2,9],
+    [46054,22,25,8,17,72,7,2,9],
+    [46082,31,22,8,12,73,7,2,9],
+  ]);
+  XLSX.utils.book_append_sheet(workbook,sheet,"Sheet1");
+  const bytes = new Uint8Array(XLSX.write(workbook,{type:"array",bookType:"xlsx"}));
+  const rows = parseNuprcRigDispositionXlsx(bytes,"NUPRC-SERIAL-DATES","2026-04-10");
+  if (rows.length !== 24) throw new Error("Expected 24 serial-date metrics: "+rows.length);
+  for (const period of ["2026-01","2026-02","2026-03"]) {
+    if (!rows.some(row=>row.reference_period===period)) {
+      throw new Error("Excel serial month was not normalised: "+period);
+    }
   }
 });
 
