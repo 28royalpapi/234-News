@@ -126,8 +126,18 @@ def has_primary_source_evidence(
     return False
 
 
+def has_contradictory_evidence(evidence_rows) -> bool:
+    """A story remains disputed while any contradictory evidence is unresolved."""
+    return any(
+        getattr(row, "evidence_role", None) == "contradictory"
+        for row in evidence_rows
+    )
+
+
 def approval_allowed(verification_status: str, evidence_rows, articles_by_id: dict, sources_by_id: dict) -> bool:
-    """Require source-backed verification before a story can receive editorial approval."""
+    """Require source-backed verification and no unresolved contradiction before approval."""
+    if has_contradictory_evidence(evidence_rows):
+        return False
     if verification_status == "corroborated":
         return len(independent_article_groups(evidence_rows, articles_by_id)) >= 2
     if verification_status == "confirmed_by_primary_evidence":
