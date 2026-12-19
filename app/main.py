@@ -2531,11 +2531,18 @@ def list_observation_feeds(db: Session = Depends(get_db)):
 
 
 @app.get("/api/observations", dependencies=[Depends(require_operator)])
-def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
-    rows = db.query(SourceObservation).order_by(SourceObservation.retrieved_at.desc()).limit(limit).all()
+def list_observations(limit: int = Query(default=250, ge=1, le=500), db: Session = Depends(get_db)):
+    # Fetch source metadata in the same query. The review queue can contain
+    # hundreds of observations; avoid one additional database round-trip per row.
+    rows = (
+        db.query(SourceObservation, Source)
+        .join(Source, Source.id == SourceObservation.source_id)
+        .order_by(SourceObservation.retrieved_at.desc())
+        .limit(limit)
+        .all()
+    )
     output = []
-    for row in rows:
-        source = db.query(Source).filter(Source.id == row.source_id).first()
+    for row, source in rows:
         freshness = classify_freshness(
             row.published_at, row.freshness_window_minutes, row.reported_delay_minutes
         )
