@@ -29,7 +29,10 @@ function renderInvitationList(rows) {
     '<div class="article-meta">'+esc(row.topic)+' · '+esc(row.status)+'</div>'+
     '<small>'+esc(row.proposed_start_at || "Time not proposed")+' · '+Number(row.duration_minutes)+' min · '+esc(row.format)+'</small>'+
     '<details><summary>Invitation details</summary><p>'+esc(row.subject)+'</p></details>'+
-    (row.status === "awaiting_editorial_approval" ? '<button class="button button-primary approve-send-invitation" data-id="'+esc(row.id)+'" data-guest="'+esc(row.full_name)+'" type="button">Approve &amp; send this invitation</button>' : '')+
+    (["awaiting_editorial_approval","approved_for_sending"].includes(row.status) ? '<button class="button button-primary approve-send-invitation" data-id="'+esc(row.id)+'" data-guest="'+esc(row.full_name)+'" type="button">Approve &amp; send this invitation</button>' : '')+
+    (row.status === "queued" ? '<p class="article-meta status-warn">Send outcome uncertain. Check the sent mailbox or provider logs before allowing a retry.</p>'+
+      '<div class="button-row"><button class="button button-secondary reconcile-invitation-send" data-id="'+esc(row.id)+'" data-decision="confirm_sent" type="button">Confirm message was sent</button>'+
+      '<button class="button button-danger reconcile-invitation-send" data-id="'+esc(row.id)+'" data-decision="confirm_not_sent" type="button">Confirm message was not sent</button></div>' : '')+
     '</div></article>'
   ).join("") : '<div class="empty-state">No invitations have been prepared.</div>';
 }
@@ -272,6 +275,25 @@ $("guest-invitation-form")?.addEventListener("submit", async event=>{
   }catch(error){showToast("Invitation draft failed: "+error.message);}
 });
 document.addEventListener("click",async event=>{
+  const reconcile=event.target.closest(".reconcile-invitation-send");
+  if(reconcile){
+    const reviewedBy=window.prompt("Enter the editor's name reconciling the SMTP attempt:");
+    if(!reviewedBy || !reviewedBy.trim())return;
+    const checked=window.confirm("Have you checked the sent mailbox or SMTP/provider logs and confirmed the actual outcome?");
+    if(!checked)return;
+    const note=window.prompt("Record what you checked (minimum 10 characters):");
+    if(!note || note.trim().length<10)return;
+    reconcile.disabled=true;
+    try{
+      const result=await guestApi("/invitations/"+encodeURIComponent(reconcile.dataset.id)+"/reconcile-send",{
+        method:"POST",body:JSON.stringify({decision:reconcile.dataset.decision,reviewed_by:reviewedBy.trim(),mail_system_checked:true,review_note:note.trim()})
+      });
+      showToast(result.retry_allowed ? "Checked as not sent. It is now eligible for one controlled retry." : "Recorded as sent. Recipient delivery is still not confirmed.");
+      await refreshGuestRelations();
+    }catch(error){showToast("Send reconciliation failed: "+error.message);}
+    finally{reconcile.disabled=false;}
+    return;
+  }
   const button=event.target.closest(".approve-send-invitation");
   if(!button)return;
   const editor=window.prompt("Enter the editor's name to approve this individual invitation:");

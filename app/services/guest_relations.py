@@ -107,3 +107,17 @@ def send_smtp_message(*, recipient: str, subject: str, body: str) -> str:
 def guest_reply_requires_human_review(intent: str) -> bool:
     """Opt-outs and delivery failures are actioned immediately, not queued for approval."""
     return intent not in {"unsubscribe", "bounce"}
+
+
+
+def invitation_send_reconciliation_status(
+    current_status: str, decision: str, mail_system_checked: bool
+) -> str:
+    """Only release an uncertain SMTP attempt after a human checks the mail system."""
+    if current_status != "queued":
+        raise ValueError("Only invitations in send-outcome review can be reconciled.")
+    if decision not in {"confirm_sent", "confirm_not_sent"}:
+        raise ValueError("Choose confirm_sent or confirm_not_sent.")
+    if not mail_system_checked:
+        raise ValueError("Check the sent mailbox or provider logs before reconciling this attempt.")
+    return "sent" if decision == "confirm_sent" else "approved_for_sending"

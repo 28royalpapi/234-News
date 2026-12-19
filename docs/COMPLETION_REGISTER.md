@@ -458,3 +458,12 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 
 
 - Follow-up polish: the mailbox ingestion response now accurately reports the automatic suppression result (rather than saying every reply still needs human review). The operator dashboard clearly distinguishes automatic opt-outs and hard bounces, and editors can manually reclassify an ambiguous reply as do-not-contact or bounced address.
+
+
+## SMTP send-outcome reconciliation — 19 December 2026
+
+- Invitation approval now durably claims the send by moving the record to the existing `queued` state and committing before the SMTP call. Concurrent requests and application restarts therefore cannot blindly send the same invitation again.
+- If SMTP returns an error or the process cannot record the final result, the invitation remains in `queued` and automatic retry is blocked. The dashboard labels this as an uncertain send outcome.
+- Added an editor-only reconciliation endpoint and UI. The editor must check the sent mailbox or provider logs and record a note before confirming sent or confirming not sent. Only the latter returns it to `approved_for_sending` for a controlled retry.
+- A reconciled sent record still reports recipient delivery as unconfirmed. SMTP cannot guarantee exactly-once delivery; this design chooses a manual review over an unsafe automatic resend.
+- No invitations were sent during this change.
