@@ -1,5 +1,6 @@
 // @deno-types="./xlsx.d.ts"
 import * as XLSX from "npm:xlsx@0.18.5";
+import { unzipSync } from "npm:fflate@0.8.2";
 
 export function truncateCodePoints(value: string, maxCodePoints: number): string {
   const limit = Math.max(0, Math.floor(maxCodePoints));
@@ -878,6 +879,187 @@ export function parseCbnExchangeRateFeed(records: unknown): CbnStructuredObserva
   });
 }
 
+export type NbsCpiObservation = {
+  metric_name:string;
+  value_text:string;
+  unit:string;
+  reference_period:string;
+  published_at:string;
+  publication_timestamp_precision:"date";
+  source_record_id:string;
+};
+
+export function parseNbsCpiReleasePeriod(title: string): string | null {
+  const months = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+  const match = String(title || "").match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\s+CPI\s+Report\b/i);
+  if (!match) return null;
+  const month = months.indexOf(match[1].toLowerCase()) + 1;
+  const year = Number(match[2]);
+  if (month < 1 || month > 12 || year < 2000 || year > 2099) return null;
+  return String(year) + "-" + String(month).padStart(2,"0");
+}
+
+/**
+ * Parse the official NBS CPI release bundle. The archive contains a PDF and
+ * one Excel workbook; only the labelled national Table1 is used here.
+ * The output is restricted to the latest reporting month in the workbook.
+ */
+export function parseNbsCpiZip(
+  archiveBytes: Uint8Array,
+  documentId: string,
+  publishedAt: string,
+): NbsCpiObservation[] {
+  if (archiveBytes.byteLength < 100 || archiveBytes.byteLength > 20*1024*1024) {
+    throw new Error("NBS CPI ZIP size was outside the allowed 100B–20MB range.");
+  }
+  const publicationDate = String(publishedAt || "").slice(0,10);
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(publicationDate)) {
+    throw new Error("NBS CPI catalogue did not provide a valid publication date.");
+  }
+  const publicationDateValue = new Date(publicationDate + "T00:00:00.000Z");
+  if (Number.isNaN(publicationDateValue.getTime()) ||
+      publicationDateValue.toISOString().slice(0,10) !== publicationDate) {
+    throw new Error("NBS CPI catalogue supplied an impossible publication date.");
+  }
+  if (!String(documentId || "").trim()) {
+    throw new Error("NBS CPI catalogue document identifier is missing.");
+  }
+
+  const archive = unzipSync(archiveBytes);
+  const workbookNames = Object.keys(archive).filter(name=>/\.xlsx$/i.test(name));
+  const preferred = workbookNames.filter(name=>/(^|\/)cpi_1new_[^/]*\.xlsx$/i.test(name));
+  const workbookName = preferred.length === 1
+    ? preferred[0]
+    : workbookNames.length === 1 ? workbookNames[0] : "";
+  if (!workbookName) {
+    throw new Error("NBS CPI ZIP must contain one unambiguous CPI Excel workbook.");
+  }
+  const workbookBytes = archive[workbookName];
+  if (!workbookBytes || workbookBytes.byteLength < 100 || workbookBytes.byteLength > 20*1024*1024) {
+    throw new Error("NBS CPI Excel workbook size was outside the allowed 100B–20MB range.");
+  }
+
+  const workbook = XLSX.read(workbookBytes,{type:"array",cellDates:false});
+  const sheetName = workbook.SheetNames.find(name=>name.trim().toLowerCase()==="table1");
+  if (!sheetName) throw new Error("NBS CPI workbook is missing the national Table1 sheet.");
+  const matrix = XLSX.utils.sheet_to_json(
+    workbook.Sheets[sheetName],{header:1,raw:true,defval:null},
+  ) as unknown[][];
+  const groupHeaders = matrix[1] || [];
+  const metricHeaders = matrix[2] || [];
+  const normalise = (value:unknown)=>String(value ?? "").replace(/\s+/g," ").trim().toLowerCase();
+  const expectedGroups = [
+    [2,"all items index"],
+    [7,"all items less farm produce"],
+    [12,"food"],
+    [17,"all items less farm produce and energy"],
+  ] as const;
+  for (const [column,label] of expectedGroups) {
+    if (!normalise(groupHeaders[column]).includes(label)) {
+      throw new Error("NBS CPI Table1 contains an unrecognised grouped heading at column " + column + ".");
+    }
+  }
+  const expectedSubheaders = [
+    "monthly","12-month average","month-on change (%)","year-on change (%)","12-month average change (%)",
+  ];
+  for (const start of [2,7,12,17]) {
+    for (let offset=0;offset<expectedSubheaders.length;offset++) {
+      if (normalise(metricHeaders[start+offset]) !== expectedSubheaders[offset]) {
+        throw new Error("NBS CPI Table1 has an unrecognised metric label at column " + (start+offset) + ".");
+      }
+    }
+  }
+
+  const monthNumbers:Record<string,string> = {
+    jan:"01",january:"01",feb:"02",february:"02",mar:"03",march:"03",
+    apr:"04",april:"04",may:"05",jun:"06",june:"06",jul:"07",july:"07",
+    aug:"08",august:"08",sep:"09",sept:"09",september:"09",
+    oct:"10",october:"10",nov:"11",november:"11",dec:"12",december:"12",
+  };
+  let currentYear = 0;
+  const datedRows:Array<{period:string;row:unknown[]}> = [];
+  for (const row of matrix.slice(4)) {
+    const yearCell = String(row?.[0] ?? "").trim();
+    if (yearCell) {
+      const year = Number(yearCell);
+      if (Number.isInteger(year) && year >= 2000 && year <= 2099) currentYear = year;
+    }
+    const monthName = String(row?.[1] ?? "").trim().toLowerCase();
+    const month = monthNumbers[monthName];
+    if (!currentYear || !month) continue;
+    const period = String(currentYear) + "-" + month;
+    const serialDate = Number(row?.[22]);
+    if (Number.isFinite(serialDate) && serialDate > 0) {
+      const date = new Date(Date.UTC(1899,11,30) + Math.floor(serialDate)*86_400_000);
+      if (date.getUTCFullYear() !== currentYear ||
+          String(date.getUTCMonth()+1).padStart(2,"0") !== month) {
+        throw new Error("NBS CPI Table1 date serial does not match its year/month label for " + period + ".");
+      }
+    }
+    datedRows.push({period,row});
+  }
+  datedRows.sort((a,b)=>a.period.localeCompare(b.period));
+  const latest = datedRows.at(-1);
+  if (!latest) throw new Error("NBS CPI Table1 contains no recognised monthly reporting rows.");
+  if (latest.period >= publicationDate.slice(0,7)) {
+    throw new Error("NBS CPI release period must precede its publication month.");
+  }
+
+  const groups:Array<{start:number;metrics:[string,string,string,string,string]}> = [
+    {start:2,metrics:[
+      "cpi_all_items_index",
+      "cpi_all_items_12_month_average_index",
+      "headline_inflation_month_on_month",
+      "headline_inflation",
+      "headline_inflation_12_month_average",
+    ]},
+    {start:7,metrics:[
+      "all_items_less_farm_produce_cpi_index",
+      "all_items_less_farm_produce_cpi_12_month_average_index",
+      "all_items_less_farm_produce_inflation_month_on_month",
+      "all_items_less_farm_produce_inflation",
+      "all_items_less_farm_produce_inflation_12_month_average",
+    ]},
+    {start:12,metrics:[
+      "food_cpi_index",
+      "food_cpi_12_month_average_index",
+      "food_inflation_month_on_month",
+      "food_inflation",
+      "food_inflation_12_month_average",
+    ]},
+    {start:17,metrics:[
+      "core_cpi_index",
+      "core_cpi_12_month_average_index",
+      "core_inflation_month_on_month",
+      "core_inflation",
+      "core_inflation_12_month_average",
+    ]},
+  ];
+  const output:NbsCpiObservation[] = [];
+  for (const group of groups) {
+    for (let offset=0;offset<group.metrics.length;offset++) {
+      const metric_name = group.metrics[offset];
+      const raw = latest.row[group.start+offset];
+      const value = typeof raw === "number" ? raw : Number(String(raw ?? "").replace(/,/g,"").trim());
+      if (!Number.isFinite(value)) {
+        throw new Error("NBS CPI latest month is missing a numeric value for " + metric_name + ".");
+      }
+      const indexMetric = metric_name.includes("_cpi_") && !metric_name.includes("inflation");
+      output.push({
+        metric_name,
+        value_text:String(Number(value.toFixed(6))),
+        unit:indexMetric ? "index points (2024=100)" : "%",
+        reference_period:latest.period,
+        published_at:publicationDate + "T00:00:00.000Z",
+        publication_timestamp_precision:"date",
+        source_record_id:String(documentId) + ":" + latest.period + ":" + metric_name,
+      });
+    }
+  }
+  if (output.length !== 20) throw new Error("NBS CPI parser did not produce all 20 national metrics.");
+  return output;
+}
+
 export function observationFreshnessWindowMinutes(metricName: string): number {
   switch (metricName) {
     case "electricity_generation":
@@ -896,8 +1078,25 @@ export function observationFreshnessWindowMinutes(metricName: string): number {
     case "nuprc_vessel_count_total":
       return 43200;
     case "headline_inflation":
+    case "headline_inflation_month_on_month":
+    case "headline_inflation_12_month_average":
     case "food_inflation":
+    case "food_inflation_month_on_month":
+    case "food_inflation_12_month_average":
     case "core_inflation":
+    case "core_inflation_month_on_month":
+    case "core_inflation_12_month_average":
+    case "all_items_less_farm_produce_inflation":
+    case "all_items_less_farm_produce_inflation_month_on_month":
+    case "all_items_less_farm_produce_inflation_12_month_average":
+    case "cpi_all_items_index":
+    case "cpi_all_items_12_month_average_index":
+    case "all_items_less_farm_produce_cpi_index":
+    case "all_items_less_farm_produce_cpi_12_month_average_index":
+    case "food_cpi_index":
+    case "food_cpi_12_month_average_index":
+    case "core_cpi_index":
+    case "core_cpi_12_month_average_index":
     case "inflation_rate":
     case "monetary_policy_rate":
     case "external_reserves_usd":
