@@ -14,7 +14,8 @@ import {
   observationFeedPollIntervalMinutes,
   observationRecordIdFromHash,
   syndicationTextSimilarity,
-  buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
+  buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate,
+  isEligibleStoryLinkArticle, sharesPublisherReportingGroup, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk,
   scoreRelatedStoryTitles,
@@ -104,6 +105,77 @@ Deno.test("homepage discovery rejects institutional navigation but accepts artic
   }
 });
 
+
+Deno.test("story-link candidate input excludes feed summaries, short pages and site navigation", () => {
+  const fullText = Array.from({length:60},()=> "independent").join(" ");
+  if (!isEligibleStoryLinkArticle(
+    "Central Bank publishes monetary policy report",
+    "https://publisher.example/central-bank-policy-report",
+    fullText,
+    false,
+  )) throw new Error("A full-text article with a specific permalink should be eligible.");
+  if (isEligibleStoryLinkArticle(
+    "Central Bank publishes monetary policy report",
+    "https://publisher.example/central-bank-policy-report",
+    Array.from({length:59},()=> "independent").join(" "),
+    false,
+  )) throw new Error("A short page should not enter the candidate queue.");
+  if (isEligibleStoryLinkArticle(
+    "Central Bank publishes monetary policy report",
+    "https://publisher.example/central-bank-policy-report",
+    fullText,
+    true,
+  )) throw new Error("A feed summary should not enter the candidate queue.");
+  if (isEligibleStoryLinkArticle(
+    "Publisher home",
+    "https://publisher.example/",
+    fullText,
+    false,
+  )) throw new Error("A publisher homepage should not enter the candidate queue.");
+  if (isEligibleStoryLinkArticle(
+    "Our History",
+    "https://publisher.example/history",
+    fullText,
+    false,
+  )) throw new Error("A navigation page should not enter the candidate queue.");
+});
+
+Deno.test("story collaboration groups reports by publisher, source, host and content", () => {
+  const base = {
+    source_id:"source-a",
+    publisher:"The Daily Publisher",
+    syndication_group:"url-hash-a",
+    content_hash:"text-hash-a",
+    original_url:"https://www.publisher.example/story-a",
+    canonical_url:"https://publisher.example/story-a",
+    original_publisher_url:null,
+    feed_summary:false,
+  };
+  if (!sharesPublisherReportingGroup(base,{...base,source_id:"source-b",original_url:"https://other.example/story"})) {
+    throw new Error("A shared registered publisher label must join reports into one group.");
+  }
+  if (!sharesPublisherReportingGroup(base,{
+    ...base,source_id:"source-b",publisher:"Other Outlet",
+    syndication_group:"url-hash-b",content_hash:"text-hash-a",
+    original_url:"https://other.example/story",
+  })) throw new Error("Identical full-text fingerprints must not count as independent.");
+  if (!sharesPublisherReportingGroup(base,{
+    ...base,source_id:"source-b",publisher:"Other Outlet",
+    syndication_group:"url-hash-b",content_hash:"text-hash-b",
+    original_url:"https://other.example/story",
+    original_publisher_url:"https://publisher.example/original",
+  })) throw new Error("Original publisher provenance must join a syndicated copy to its origin.");
+  if (sharesPublisherReportingGroup(base,{
+    source_id:"source-c",publisher:"Different Outlet",
+    syndication_group:"url-hash-c",content_hash:"text-hash-c",
+    original_url:"https://independent.example/story",
+    canonical_url:"https://independent.example/story",
+    original_publisher_url:null,feed_summary:false,
+  })) throw new Error("Genuinely separate publisher identities were incorrectly grouped.");
+  if (sharesPublisherReportingGroup(base,{...base,feed_summary:true})) {
+    throw new Error("Feed summaries must not be counted as independent full-text reporting.");
+  }
+});
 
 Deno.test("Commons candidates must share a specific story entity or topic", () => {
   const unrelated = commonsCandidateRelevanceScore(
