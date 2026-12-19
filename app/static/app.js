@@ -467,25 +467,29 @@ function renderSelectedDossier(dossier) {
       item.retrieved_at ? "Retrieved "+dateLabel(item.retrieved_at)+" "+timeLabel(item.retrieved_at)+" WAT" : "",
       item.feed_summary_only ? "Feed summary only" : (item.extraction_method || "retrieved article text")
     ].filter(Boolean).map(esc).join(" · ");
-    return '<article class="evidence-item"><strong>'+esc(item.claim_text)+'</strong>'+
-      '<p>'+esc(item.evidence_excerpt)+'</p>'+
-      '<div class="article-meta">'+metadata+'</div>'+
-      '<div class="article-meta">'+esc(item.evidence_role)+' · independent group '+esc(item.independent_source_key || "not recorded")+'</div>'+
-      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a>'+
-      (item.evidence_role === "candidate_link" ?
+    let reviewControls = "";
+    if (item.evidence_role === "candidate_link") {
+      reviewControls =
         '<div class="candidate-review"><div class="article-meta">Potential related report only. It is not counted as corroboration until an editor reviews it.</div>'+
         '<label>Reviewing editor<input class="candidate-review-editor" type="text" maxlength="180" placeholder="Editor name"></label>'+
         '<label>Review reason<textarea class="candidate-review-reason" rows="2" maxlength="2000" placeholder="Compare the reported event, claims, dates and source independence."></textarea></label>'+
         '<label class="candidate-independence-check"><input type="checkbox" class="candidate-review-independence"> I opened the original article and checked that this report is not copied or syndicated from another report.</label>'+
         '<button class="button button-secondary review-candidate-evidence" data-decision="accept" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Accept as supporting evidence</button>'+
-        '<button class="button button-secondary review-candidate-evidence" data-decision="reject" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Reject this link</button></div>'
-        : item.evidence_role === "contradictory" ?
+        '<button class="button button-secondary review-candidate-evidence" data-decision="reject" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Reject this link</button></div>';
+    } else if (item.evidence_role === "contradictory") {
+      reviewControls =
         '<div class="candidate-review"><div class="article-meta">This evidence is keeping the story disputed. Resolve it only after reviewing the source and recording the reason.</div>'+
         '<label>Resolving editor<input class="contradiction-editor" type="text" maxlength="180" placeholder="Editor name"></label>'+
         '<label>Resolution reason<textarea class="contradiction-reason" rows="2" maxlength="2000" placeholder="Explain why this is retained as context or rejected."></textarea></label>'+
         '<button class="button button-secondary resolve-contradiction" data-resolution="retain_as_context" data-evidence-id="'+esc(item.id)+'" type="button">Retain as context</button>'+
-        '<button class="button button-secondary resolve-contradiction" data-resolution="reject_evidence" data-evidence-id="'+esc(item.id)+'" type="button">Reject conflicting evidence</button></div>'+
-        : '')+'</article>';
+        '<button class="button button-secondary resolve-contradiction" data-resolution="reject_evidence" data-evidence-id="'+esc(item.id)+'" type="button">Reject conflicting evidence</button></div>';
+    }
+    return '<article class="evidence-item"><strong>'+esc(item.claim_text)+'</strong>'+
+      '<p>'+esc(item.evidence_excerpt)+'</p>'+
+      '<div class="article-meta">'+metadata+'</div>'+
+      '<div class="article-meta">'+esc(item.evidence_role)+' · independent group '+esc(item.independent_source_key || "not recorded")+'</div>'+
+      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a>'+
+      reviewControls+'</article>';
   }).join("");
   const corrections = (dossier.correction_history || []).map(item =>
     '<div class="article-meta">Correction: '+esc(item.previous_headline)+' → '+esc(item.revised_headline)+' · '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
