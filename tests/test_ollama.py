@@ -121,3 +121,34 @@ def test_each_specialist_desk_has_distinct_domain_reporting_guidance():
     assert any("upstream" in item for item in DESK_RESEARCH_GUIDANCE["energy-oil-gas"])
     assert any("actual generation" in item for item in DESK_RESEARCH_GUIDANCE["electricity-infrastructure"])
     assert any("delayed" in item for item in DESK_RESEARCH_GUIDANCE["financial-markets"])
+
+
+
+def test_ai_research_evidence_deduplicates_by_both_syndication_and_full_text():
+    from types import SimpleNamespace
+    from app.services.dedup import deduplicate_reporting_items
+
+    rows = [
+        ("finding-a", SimpleNamespace(
+            id="article-a", syndication_group="url-fingerprint-a",
+            content_hash="same-full-text",
+        ), "source-a"),
+        # Different URL-derived group, but the full article text is identical.
+        ("finding-b", SimpleNamespace(
+            id="article-b", syndication_group="url-fingerprint-b",
+            content_hash="same-full-text",
+        ), "source-b"),
+        # This row shares the skipped duplicate's syndication alias. The alias
+        # must still be remembered so a transitive copy cannot be reintroduced.
+        ("finding-c", SimpleNamespace(
+            id="article-c", syndication_group="url-fingerprint-b",
+            content_hash="edited-copy",
+        ), "source-c"),
+        ("finding-d", SimpleNamespace(
+            id="article-d", syndication_group="url-fingerprint-d",
+            content_hash="unique-full-text",
+        ), "source-d"),
+    ]
+
+    selected = deduplicate_reporting_items(rows, lambda row: row[1])
+    assert [row[1].id for row in selected] == ["article-a", "article-d"]

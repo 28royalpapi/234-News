@@ -48,3 +48,27 @@ def test_commons_search_builds_separate_image_and_video_queries():
     assert image["gsrsearch"] == "Dangote Refinery filetype:bitmap"
     assert video["gsrsearch"] == "Dangote Refinery filetype:video"
     assert image["gsrlimit"] == video["gsrlimit"] == "6"
+
+
+
+def test_commons_boolean_attribution_flags_become_useful_editor_instructions():
+    from app.services.media_research import describe_attribution_requirements
+
+    no_attribution = describe_attribution_requirements("false", "Whitehouse.gov", "Public domain")
+    assert "not required" in no_attribution
+    assert "Whitehouse.gov" in no_attribution
+    assert no_attribution != "false"
+
+    attribution_required = describe_attribution_requirements("true", "Jane Doe", "CC BY 4.0")
+    assert "Attribution is required" in attribution_required
+    assert "Jane Doe" in attribution_required
+    assert "CC BY 4.0" in attribution_required
+    assert attribution_required != "true"
+
+
+def test_missing_commons_attribution_flag_still_requires_source_page_review():
+    from app.services.media_research import describe_attribution_requirements
+
+    result = describe_attribution_requirements("", None, "")
+    assert "not supplied by metadata" in result
+    assert "original file page" in result

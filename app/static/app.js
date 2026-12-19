@@ -69,6 +69,45 @@ function renderWeeklyTimetable(rows, catalog) {
 }
 
 
+
+
+
+document.addEventListener("click", async (event) => {
+  const candidateButton = event.target.closest(".review-candidate-evidence");
+  if (!candidateButton) return;
+  const container = candidateButton.closest(".evidence-item");
+  const evidenceId = candidateButton.dataset.evidenceId;
+  const editorName = container?.querySelector(".candidate-review-editor")?.value.trim();
+  const reason = container?.querySelector(".candidate-review-reason")?.value.trim();
+  if (!editorName || editorName.length < 2 || !reason || reason.length < 8) {
+    showToast("Enter the reviewing editor and explain the evidence decision.");
+    return;
+  }
+  candidateButton.disabled = true;
+  try {
+    const reviewResult = await api("/api/evidence/"+encodeURIComponent(evidenceId)+"/review",{
+      method:"POST",
+      body:JSON.stringify({
+        decision:candidateButton.dataset.decision,
+        evidence_role:candidateButton.dataset.role || "supporting",
+        editor_name:editorName,
+        reason
+      })
+    });
+    const storyId = candidateButton.closest(".selected-dossier-card")?.dataset.storyId;
+    showToast(reviewResult.separate_dossier_story_id
+      ? "The link was rejected and the article was retained in its own unverified dossier."
+      : "Candidate source link review recorded in the dossier history.");
+    renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(
+      reviewResult.separate_dossier_story_id || storyId
+    )));
+    await refresh();
+  } catch(error) {
+    showToast("Evidence review was not saved: "+error.message);
+    candidateButton.disabled = false;
+  }
+});
+
 document.addEventListener("click", async (event) => {
   const button = event.target.closest(".save-source");
   if (!button) return;
@@ -270,11 +309,16 @@ function renderSavedVisualAssets(rows) {
     const preview = isStill && file.startsWith("https://upload.wikimedia.org/")
       ? '<img loading="lazy" src="'+esc(file)+'" alt="'+esc(row.description || "Media candidate")+'">'
       : '<div class="media-type-label">'+esc(row.media_type || "media")+'</div>';
+    const commonsPublicDomain = row.licence_status === "public_domain" &&
+      page.startsWith("https://commons.wikimedia.org/wiki/File");
     const canReview = Boolean(
       row.source_page_url && row.attribution_requirements &&
-      (row.license_url || row.licence_status === "permission_granted") &&
+      (row.license_url || row.licence_status === "permission_granted" || commonsPublicDomain) &&
       ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status)
     );
+    const attribution = ["true","false"].includes(String(row.attribution_requirements || "").trim().toLowerCase())
+      ? "Raw attribution flag in saved record; inspect the original file page and record the actual credit terms."
+      : (row.attribution_requirements || "Attribution terms not supplied; rights review required.");
     return '<article class="media-candidate">'+preview+
       '<div class="media-candidate-body">'+
       '<a href="'+esc(page)+'" target="_blank" rel="noopener noreferrer">'+esc(row.story_headline || row.description || "Visual candidate")+'</a>'+
@@ -284,10 +328,21 @@ function renderSavedVisualAssets(rows) {
       ' · '+(row.reuse_approved ? "RIGHTS CLEARED" : "NOT CLEARED")+
       (row.illustrative_only ? " · ILLUSTRATIVE" : " · event authenticity unconfirmed")+'</div>'+
       '<p>'+esc(row.relevance || "")+'</p>'+
-      '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">Licence details</a></p>'+
+      '<p><strong>Attribution / credit:</strong> '+esc(attribution)+'</p>'+
+      '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">'+(row.license_url ? "Licence details" : "Commons file rights page")+'</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
-        (canReview ? '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.id)+'">I reviewed these rights — clear</button>' :
-          '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
+        (canReview ?
+        '<details class="visual-rights-review"><summary>Record broadcast-use review</summary>'+
+        '<label>Reviewing editor<input class="visual-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
+        '<label><input class="visual-check-source" type="checkbox"> I opened and checked the original source page.</label>'+
+        '<label><input class="visual-check-licence" type="checkbox"> I checked the applicable licence and its reuse conditions.</label>'+
+        '<label><input class="visual-check-attribution" type="checkbox"> I checked creator credit and attribution requirements.</label>'+
+        '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
+        '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
+        '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
+        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.id)+'" type="button">Approve reuse after rights review</button>'+
+        '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(row.id)+'" type="button">Reject reuse</button></details>'
+        : '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
   }).join("");
 }
@@ -365,7 +420,14 @@ function renderSelectedDossier(dossier) {
       '<p>'+esc(item.evidence_excerpt)+'</p>'+
       '<div class="article-meta">'+metadata+'</div>'+
       '<div class="article-meta">'+esc(item.evidence_role)+' · independent group '+esc(item.independent_source_key || "not recorded")+'</div>'+
-      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a></article>';
+      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a>'+
+      (item.evidence_role === "candidate_link" ?
+        '<div class="candidate-review"><div class="article-meta">Potential related report only. It is not counted as corroboration until an editor reviews it.</div>'+
+        '<label>Reviewing editor<input class="candidate-review-editor" type="text" maxlength="180" placeholder="Editor name"></label>'+
+        '<label>Review reason<textarea class="candidate-review-reason" rows="2" maxlength="2000" placeholder="Compare the reported event, claims, dates and source independence."></textarea></label>'+
+        '<button class="button button-secondary review-candidate-evidence" data-decision="accept" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Accept as supporting evidence</button>'+
+        '<button class="button button-secondary review-candidate-evidence" data-decision="reject" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Reject this link</button></div>'
+        : '')+'</article>';
   }).join("");
   const corrections = (dossier.correction_history || []).map(item =>
     '<div class="article-meta">Correction: '+esc(item.previous_headline)+' → '+esc(item.revised_headline)+' · '+esc(item.reason)+' · '+esc(item.created_at)+'</div>'
@@ -447,28 +509,194 @@ function renderSources(data) {
 }
 function renderObservations(rows) {
   if (!rows.length) {
-    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. Recorded figures will show their source time and freshness classification here.</div>';
+    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. New extracted values remain unverified until the source, metric, unit and reporting period are checked.</div>';
     return;
   }
+  const valueKey = value => String(value || "").replace(/[\s,]/g,"").trim();
   $("data-observations").innerHTML = rows.map(row => {
     const freshness = row.freshness || {};
     const label = row.freshness_classification || freshness.classification || "timestamp_unknown";
     const warning = ["stale","delayed","timestamp_unknown","future_timestamp_review"].includes(label);
     const source = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
+    const verified = Boolean(row.verification_timestamp);
+    const corroborators = rows.filter(other =>
+      other.id !== row.id &&
+      other.source_id !== row.source_id &&
+      Boolean(row.publisher_host) &&
+      Boolean(other.publisher_host) &&
+      other.publisher_host !== row.publisher_host &&
+      other.source_url_matches_registered_source &&
+      other.metric_name === row.metric_name &&
+      valueKey(other.value) === valueKey(row.value) &&
+      String(other.unit || "").trim().toLowerCase() === String(row.unit || "").trim().toLowerCase() &&
+      String(other.reference_period || "").trim().toLowerCase() === String(row.reference_period || "").trim().toLowerCase()
+    );
+    const numericValue = /^-?\d+(?:\.\d+)?$/.test(valueKey(row.value));
+    const baseVerificationReady = numericValue && Boolean(row.unit && row.unit.trim()) &&
+      Boolean(row.reference_period && row.reference_period.trim()) &&
+      Boolean(row.source_url_matches_registered_source);
+    const sourceBlock = row.source_url_matches_registered_source
+      ? ""
+      : '<div class="article-meta status-warn">Source URL does not match the registered publisher domain. Verification is blocked.</div>';
+    const dataBlock = numericValue && row.unit && row.reference_period
+      ? ""
+      : '<div class="article-meta status-warn">A numeric value, unit and populated reference period are required before verification.</div>';
+    const latestReview = row.latest_review_decision
+      ? '<div class="article-meta">Latest review: '+esc(row.latest_review_decision.replaceAll("_"," "))+
+        ' · '+esc(row.latest_reviewer || "editor not supplied")+
+        (row.latest_review_note ? ' · '+esc(row.latest_review_note) : '')+'</div>'
+      : "";
+    const auditHistory = Number(row.review_history_count || 0)
+      ? '<button class="button button-secondary observation-history-button" data-observation-id="'+esc(row.id)+'" type="button">View review history ('+Number(row.review_history_count)+')</button><div class="observation-history-output" data-observation-history="'+esc(row.id)+'"></div>'
+      : "";
+    const corroborationControl = row.is_primary_source
+      ? '<div class="article-meta">Registered primary/regulator source: a second publisher is not required, but all four editorial checks are.</div>'
+      : (corroborators.length
+        ? '<label>Independent matching observation<select class="observation-corroboration" data-observation-id="'+esc(row.id)+'"><option value="">Choose a second source</option>'+
+          corroborators.map(other => '<option value="'+esc(other.id)+'">'+esc(other.source)+' · '+esc(other.source_url)+'</option>').join("")+
+          '</select></label>'
+        : '<div class="article-meta">No matching observation from a second registered publisher is available. Verification is blocked until independent corroboration exists.</div>');
+    const corroboratingCheck = row.is_primary_source ? "" :
+      '<label><input type="checkbox" class="observation-check-corroborating" data-observation-id="'+esc(row.id)+'"> I checked the independent source and confirmed its metric, value, unit and period match.</label>';
+    const review = verified
+      ? '<span class="status-pill status-good">Verified by editor</span>'
+      : '<details class="observation-review"><summary>Review and verify this observation</summary>'+
+        '<label>Reviewing editor<input class="observation-reviewer" data-observation-id="'+esc(row.id)+'" maxlength="180" placeholder="Editor name"></label>'+
+        '<label><input type="checkbox" class="observation-check-source" data-observation-id="'+esc(row.id)+'"> I opened and checked the original source page.</label>'+
+        '<label><input type="checkbox" class="observation-check-metric" data-observation-id="'+esc(row.id)+'"> I checked that the metric label describes the reported value.</label>'+
+        '<label><input type="checkbox" class="observation-check-unit" data-observation-id="'+esc(row.id)+'"> I checked the unit and scale.</label>'+
+        '<label><input type="checkbox" class="observation-check-period" data-observation-id="'+esc(row.id)+'"> I checked the populated reference period and reporting basis.</label>'+
+        corroborationControl+corroboratingCheck+
+        '<label>Review note<textarea class="observation-review-note" data-observation-id="'+esc(row.id)+'" rows="2" maxlength="3000" placeholder="Explain what you checked and any limitations."></textarea></label>'+
+        '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="verify" type="button" '+(baseVerificationReady && (row.is_primary_source || corroborators.length) ? "" : "disabled") +'>Verify observation</button>'+
+        '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="reject" type="button">Reject observation</button></details>';
     return '<article class="article-item">'+
-      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+'</div>'+
+      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+' · '+esc(
+        row.review_status === "verified" ? "verified by editor" :
+        row.review_status === "review_recorded_not_verified" ? "reviewed · not verified" :
+        "awaiting editorial verification"
+      )+'</div>'+
       '<strong>'+esc(row.metric_name)+': '+esc(row.value)+' '+esc(row.unit || "")+'</strong>'+
       (row.reference_period ? '<div class="article-meta">Reference period: '+esc(row.reference_period)+'</div>' : '')+
-      '<div class="article-meta">Published: '+esc(row.publication_timestamp ? dateLabel(row.publication_timestamp)+" "+timeLabel(row.publication_timestamp)+" WAT" : "not supplied")+
+      '<div class="article-meta">'+
+      (row.publication_timestamp_precision === "date"
+        ? 'Publication date: '+esc(row.reference_period || (row.publication_timestamp ? dateLabel(row.publication_timestamp) : "not supplied"))
+        : 'Published: '+esc(row.publication_timestamp ? dateLabel(row.publication_timestamp)+" "+timeLabel(row.publication_timestamp)+" WAT" : "not supplied"))+
       ' · Retrieved: '+esc(dateLabel(row.retrieval_timestamp)+" "+timeLabel(row.retrieval_timestamp)+" WAT")+
       (row.verification_timestamp ? ' · Verified: '+esc(dateLabel(row.verification_timestamp)+" "+timeLabel(row.verification_timestamp)+" WAT") : '')+
       '</div>'+
-      '<div class="article-meta">'+(warning ? 'Review warning · ' : '')+
-      'Age: '+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Number(freshness.age_minutes)+" minutes")+
+      '<div class="article-meta">'+(warning ? 'Freshness warning · ' : '')+
+      (row.publication_timestamp_precision === "date"
+        ? 'Age since source date: ~'+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Math.max(0,Math.floor(Number(freshness.age_minutes)/60))+" hours (date-only)")
+        : 'Age: '+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Number(freshness.age_minutes)+" minutes"))+
       ' · freshness window '+Number(row.freshness_window_minutes)+' minutes · reported delay '+Number(row.reported_delay_minutes)+' minutes</div>'+
-      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a></article>';
+      '<div class="article-meta">Ingestion method: '+esc(String(row.ingestion_method || "unknown").replaceAll("_"," "))+'</div>'+
+      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a>'+
+      sourceBlock+dataBlock+latestReview+
+      '<div class="article-meta">'+review+'</div>'+auditHistory+'</article>';
   }).join("");
 }
+
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".review-observation");
+  if (!button) return;
+  const id = button.dataset.observationId;
+  const card = button.closest(".article-item");
+  const reviewer = card?.querySelector(".observation-reviewer")?.value.trim();
+  const reviewNote = card?.querySelector(".observation-review-note")?.value.trim();
+  if (!reviewer || reviewer.length < 2 || !reviewNote || reviewNote.length < 10) {
+    showToast("Enter the reviewing editor and a meaningful review note.");
+    return;
+  }
+  const checked = selector => Boolean(card?.querySelector(selector)?.checked);
+  const corroboration = card?.querySelector(".observation-corroboration")?.value || null;
+  if (button.dataset.decision === "verify" &&
+      (!checked(".observation-check-source") || !checked(".observation-check-metric") ||
+       !checked(".observation-check-unit") || !checked(".observation-check-period"))) {
+    showToast("Complete all four source and metric checks before verification.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const result = await api("/api/observations/"+encodeURIComponent(id)+"/review",{
+      method:"POST",
+      body:JSON.stringify({
+        decision:button.dataset.decision,
+        reviewer_name:reviewer,
+        source_page_checked:checked(".observation-check-source"),
+        metric_label_checked:checked(".observation-check-metric"),
+        unit_checked:checked(".observation-check-unit"),
+        reference_period_checked:checked(".observation-check-period"),
+        corroborating_source_checked:checked(".observation-check-corroborating"),
+        corroborating_observation_id:corroboration,
+        review_note:reviewNote
+      })
+    });
+    showToast(result.verified ? "Observation verified with its editorial audit record." : "Observation rejected and retained in the audit history.");
+    await refresh();
+  } catch(error) {
+    showToast("Observation review was not saved: "+error.message);
+    button.disabled = false;
+  }
+});
+
+
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".observation-history-button");
+  if (!button) return;
+  const id = button.dataset.observationId;
+  const output = button.parentElement.querySelector('[data-observation-history="'+CSS.escape(id)+'"]');
+  if (!output) return;
+  button.disabled = true;
+  try {
+    const history = await api("/api/observations/"+encodeURIComponent(id)+"/review-history");
+    output.innerHTML = history.length ? history.map(item =>
+      '<div class="article-meta"><strong>'+esc(item.decision.replaceAll("_"," "))+'</strong>'+
+      ' · '+esc(item.reviewer_name)+' · '+esc(item.created_at ? dateLabel(item.created_at)+" "+timeLabel(item.created_at)+" WAT" : "time unavailable")+
+      '<div>'+esc(item.review_note || "")+'</div>'+
+      '<div>Source page '+(item.source_page_checked ? "checked" : "not checked")+
+      ' · Metric '+(item.metric_label_checked ? "checked" : "not checked")+
+      ' · Unit '+(item.unit_checked ? "checked" : "not checked")+
+      ' · Period '+(item.reference_period_checked ? "checked" : "not checked")+
+      ' · Independent source '+(item.corroborating_source_checked ? "checked" : "not required/not checked")+
+      '</div></div>'
+    ).join("") : '<div class="article-meta">No review history is recorded.</div>';
+    button.remove();
+  } catch (error) {
+    output.textContent = "Could not load review history: "+error.message;
+    button.disabled = false;
+  }
+});
+
+function renderObservationFeeds(rows) {
+  const root = $("observation-feed-health");
+  if (!root) return;
+  if (!rows.length) {
+    root.innerHTML = '<div class="empty-state compact">No official structured feeds have reported a poll yet.</div>';
+    return;
+  }
+  root.innerHTML = rows.map(feed => {
+    const failed = feed.status === "failed";
+    const statusText = failed ? "ERROR" : (feed.status === "success" ? "SUCCESS" : "NOT YET SUCCEEDED");
+    const statusClass = failed ? "status-warn" : (feed.status === "success" ? "status-good" : "status-muted");
+    const url = /^https?:\/\//i.test(feed.source_url || "") ? feed.source_url : "#";
+    return '<article class="article-item">'+
+      '<div class="article-meta">'+esc(feed.source)+' · '+esc(feed.feed_key.replaceAll("_"," "))+
+      ' · <span class="'+statusClass+'">'+statusText+'</span></div>'+
+      '<strong>Latest source date: '+esc(feed.last_source_date || "not supplied")+'</strong>'+
+      '<div class="article-meta">Records received: '+Number(feed.records_received)+
+      ' · New observations inserted: '+Number(feed.observations_inserted)+'</div>'+
+      '<div class="article-meta">Last successful poll: '+esc(feed.last_success_at ? dateLabel(feed.last_success_at)+" "+timeLabel(feed.last_success_at)+" WAT" : "none")+
+      ' · Next poll: '+esc(feed.next_poll_at ? dateLabel(feed.next_poll_at)+" "+timeLabel(feed.next_poll_at)+" WAT" : "due")+'</div>'+
+      '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open publisher feed</a>'+
+      (feed.last_error ? '<div class="article-meta status-warn">Last error: '+esc(feed.last_error)+'</div>' : '')+
+      '<div class="article-meta">Source authority: '+esc(feed.source_authority || "unknown")+
+      ' · observations are awaiting independent editorial verification.</div></article>';
+  }).join("");
+}
+
 
 function renderSourceRegistry(rows) {
   if (!rows.length) {
@@ -494,9 +722,9 @@ async function refresh() {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
       api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
-      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=12")
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=500"),api("/api/observation-feeds")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17], observationFeeds=results[18];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -522,13 +750,22 @@ async function refresh() {
     renderBriefs(briefs);
     renderSources(sources);
     renderObservations(observations);
+    renderObservationFeeds(observationFeeds);
     renderSourceRegistry(registry);
     const autonomous = health.autonomous_worker || {};
     const worker = health.worker || {};
     if (autonomous.state === "healthy") {
       $("engine-state").textContent =
         "Cloud autonomous worker healthy · last run "+Number(autonomous.last_run_age_seconds)+"s ago · "+
-        Number(autonomous.tasks_completed)+" tasks completed";
+        Number(autonomous.tasks_completed)+" tasks completed · backfill "+
+        Number(autonomous.backfill_articles_checked)+" articles checked / "+
+        Number(autonomous.backfill_story_links_processed)+" story links / "+
+        Number(autonomous.backfill_observations_processed)+" article observation checks / "+
+        Number(autonomous.structured_feeds_checked)+" official feeds polled / "+
+        Number(autonomous.structured_observations_created)+" structured records inserted / "+
+        Number(autonomous.structured_feed_errors)+" feed errors / "+
+        Number(autonomous.backfill_skipped_inconsistent)+" held out / "+
+        Number(autonomous.backfill_failures)+" failures";
       $("readiness-pill").textContent = "Cloud worker active";
       $("readiness-pill").className = "status-pill status-good";
     } else if (autonomous.state === "running") {
@@ -589,39 +826,77 @@ function renderVisualCandidates(rows) {
     const safeThumb = thumb.startsWith("https://upload.wikimedia.org/") ? thumb : "";
     const filePage = String(row.source_page_url || "");
     const safePage = filePage.startsWith("https://commons.wikimedia.org/wiki/") ? filePage : "#";
-    return '<article class="media-candidate">'+
-      (safeThumb ? '<img loading="lazy" src="'+esc(safeThumb)+'" alt="'+esc(row.title)+'">' : '')+
-      '<div class="media-candidate-body"><a href="'+esc(safePage)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
-      '<p>'+esc(row.creator || "Creator not supplied")+' · '+esc(row.media_type)+'</p>'+
-      '<div class="media-meta">'+esc(row.licence_name || "Licence unknown")+' · '+(row.reuse_approved ? "RIGHTS CLEARED" : "NOT CLEARED")+(row.illustrative_only ? " · ILLUSTRATIVE" : "")+'</div>'+
-      '<p><a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p>'+
+    const licence = row.licence_status || "unknown";
+    const canReview = Boolean(
+      row.source_page_url && row.attribution_requirements &&
+      (row.license_url || licence === "permission_granted") &&
+      ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(licence)
+    );
+    return '<article class="media-candidate" data-asset-id="'+esc(row.asset_id)+'">'+
+      (safeThumb ? '<img loading="lazy" src="'+esc(safeThumb)+'" alt="'+esc(row.title || row.description || "Media candidate")+'">' : '')+
+      '<div class="media-candidate-body"><a href="'+esc(safePage)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title || row.description || "Visual candidate")+'</a>'+
+      '<p>'+esc(row.creator || "Creator not supplied")+' · '+esc(row.media_type || "media")+'</p>'+
+      '<div class="media-meta">'+esc(licence)+' · '+(row.reuse_approved ? "RIGHTS CLEARED" : "NOT CLEARED")+(row.illustrative_only ? " · ILLUSTRATIVE" : "")+'</div>'+
+      '<p><a href="'+esc(row.source_url || "#")+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
-        (row.source_page_url && row.attribution_requirements && (row.license_url || row.licence_status === "permission_granted") && ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status) ?
-          '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.asset_id)+'">I reviewed these rights — clear</button>' :
-          '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
+        (canReview ?
+        '<details class="visual-rights-review"><summary>Record broadcast-use review</summary>'+
+        '<label>Reviewing editor<input class="visual-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
+        '<label><input class="visual-check-source" type="checkbox"> I opened and checked the original source page.</label>'+
+        '<label><input class="visual-check-licence" type="checkbox"> I checked the applicable licence and its reuse conditions.</label>'+
+        '<label><input class="visual-check-attribution" type="checkbox"> I checked creator credit and attribution requirements.</label>'+
+        '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
+        '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
+        '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
+        '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(row.asset_id)+'" type="button">Approve reuse after rights review</button>'+
+        '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(row.asset_id)+'" type="button">Reject reuse</button></details>'
+        : '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
   }).join("");
 }
 
 
 document.addEventListener("click", async (event) => {
-  const button = event.target.closest(".approve-visual");
+  const button = event.target.closest(".review-visual");
   if (!button) return;
+  const card = button.closest(".media-candidate");
   const assetId = button.dataset.assetId;
+  const reviewerName = card?.querySelector(".visual-reviewer")?.value.trim();
+  const notes = card?.querySelector(".visual-review-notes")?.value.trim();
+  const payload = {
+    decision:button.dataset.decision,
+    reviewer_name:reviewerName,
+    source_page_checked:Boolean(card?.querySelector(".visual-check-source")?.checked),
+    licence_checked:Boolean(card?.querySelector(".visual-check-licence")?.checked),
+    attribution_checked:Boolean(card?.querySelector(".visual-check-attribution")?.checked),
+    event_relevance_checked:Boolean(card?.querySelector(".visual-check-relevance")?.checked),
+    event_date_checked_or_unavailable:Boolean(card?.querySelector(".visual-check-date")?.checked),
+    notes
+  };
+  if (!reviewerName || reviewerName.length < 2 || !notes || notes.length < 8) {
+    showToast("Enter the editor's name and record the reason for this review.");
+    return;
+  }
+  if (payload.decision === "approve" && Object.values({
+    source_page_checked:payload.source_page_checked,
+    licence_checked:payload.licence_checked,
+    attribution_checked:payload.attribution_checked,
+    event_relevance_checked:payload.event_relevance_checked,
+    event_date_checked_or_unavailable:payload.event_date_checked_or_unavailable
+  }).some(value=>!value)) {
+    showToast("Complete all five rights and relevance checks before approving reuse.");
+    return;
+  }
   button.disabled = true;
-  button.textContent = "Saving review…";
   try {
-    const result = await api("/api/visual-assets/"+encodeURIComponent(assetId), {
-      method: "PATCH",
-      body: JSON.stringify({reuse_approved:true})
+    const result = await api("/api/visual-assets/"+encodeURIComponent(assetId)+"/review",{
+      method:"POST",body:JSON.stringify(payload)
     });
-    button.textContent = result.reuse_approved ? "Rights cleared" : "Not cleared";
-    showToast("Rights review saved. Event authenticity still requires separate editorial confirmation.");
+    showToast(result.message || "Visual review recorded.");
     await refresh();
   } catch (error) {
     button.disabled = false;
-    button.textContent = "I reviewed these rights — clear";
-    showToast("Rights could not be cleared: "+error.message);
+    showToast("Visual review was not saved: "+error.message);
   }
 });
 

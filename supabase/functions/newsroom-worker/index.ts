@@ -3,18 +3,30 @@ import {
   boundedRetryDelayMs,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
+  observationFeedPollIntervalMinutes,
   observationRecordIdFromHash,
   buildResearchTimeline,
   buildVisualCue,
   canonicaliseUrl,
+  canonicalPublisherHost,
   commonsCandidateRelevanceScore,
+  isHeadlineBodyConsistent,
   isLikelyArticleCandidate,
   mapCommonsLicence,
+  minimumStoryCandidateScore,
   parseFeedItems,
+  parseCbnNfemFeed,
+  parseCbnExchangeRateFeed,
+  parseNuprcRigDispositionXlsx,
+  parseNbsCpiReleasePeriod,
+  parseNbsCpiZip,
   routeResearchDesks,
   scoreForDesk,
+  scoreRelatedStoryTitles,
   segmentDurations,
   stripHtml,
+  truncateCodePoints,
+  syndicationTextSimilarity,
 } from "./worker_core.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
@@ -255,6 +267,205 @@ function extractPage(html: string, pageUrl: string): {
   };
 }
 
+async function linkArticleToRelatedStory(
+  article: ArticleItem,
+  source: Source,
+  setPhase: (phase:string) => void = () => {},
+): Promise<boolean> {
+  if (!source.category) return false;
+  // General-news candidates use a stricter title threshold. All suggestions
+  // remain candidate_link records and cannot count as corroboration until an
+  // editor accepts them after comparing the underlying event and claims.
+  const minimumScore = minimumStoryCandidateScore(source.category);
+
+  setPhase("story_link_read_article_evidence");
+  const {data:articleEvidence,error:articleEvidenceError} = await supabase.from("evidence")
+    .select("id,story_id,evidence_role").eq("article_id",article.id);
+  if (articleEvidenceError) throw articleEvidenceError;
+  // Do not repeatedly resuggest an already reviewed link or create duplicate candidates.
+  const existingCandidate = (articleEvidence||[]).find(row => row.evidence_role === "candidate_link");
+  if ((articleEvidence||[]).some(row => row.evidence_role === "rejected_candidate")) return true;
+  if (existingCandidate?.story_id) {
+    setPhase("story_link_read_existing_story");
+    const {data:existingStory,error:existingStoryError} = await supabase.from("stories")
+      .select("headline").eq("id",existingCandidate.story_id).maybeSingle();
+    if (existingStoryError) throw existingStoryError;
+    setPhase("story_link_read_prior_evidence");
+    const {data:priorEvidence,error:priorEvidenceError} = await supabase.from("evidence")
+      .select("article_id").eq("story_id",existingCandidate.story_id)
+      .in("evidence_role",["supporting","primary"]);
+    if (priorEvidenceError) throw priorEvidenceError;
+    const priorIds = (priorEvidence||[]).map(row=>row.article_id).filter(Boolean);
+    type PriorArticle = Pick<ArticleItem,
+      "id" | "source_id" | "syndication_group" | "content_hash" | "original_url" | "feed_summary">;
+    let priorArticles: PriorArticle[] = [];
+    if (priorIds.length) {
+      setPhase("story_link_read_prior_articles");
+      const priorArticlesResult = await supabase.from("articles")
+        .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
+        .in("id",priorIds);
+      if (priorArticlesResult.error) throw priorArticlesResult.error;
+      priorArticles = (priorArticlesResult.data || []) as PriorArticle[];
+    }
+    const currentHost = canonicalPublisherHost(article.original_url || article.canonical_url);
+    const currentGroup = article.syndication_group || article.content_hash;
+    const samePublisherGroup = (priorArticles||[]).some(row => !row.feed_summary && (
+      row.source_id === article.source_id ||
+      (currentGroup && (row.syndication_group || row.content_hash) === currentGroup) ||
+      (currentHost && currentHost === canonicalPublisherHost(row.original_url || ""))
+    ));
+    if (samePublisherGroup) {
+      const note = "Automated source-independence exclusion: this article shares a publisher host, source ID or syndication/content fingerprint with the existing dossier evidence. It cannot count as independent corroboration.";
+      setPhase("story_link_reject_same_publisher_evidence");
+      const {error:evidenceReviewError} = await supabase.from("evidence").update({
+        evidence_role:"rejected_candidate",
+        claim_text:"SYSTEM EXCLUDED SAME-PUBLISHER REPORT: " + note,
+      }).eq("id",existingCandidate.id);
+      if (evidenceReviewError) throw evidenceReviewError;
+      setPhase("story_link_reject_same_publisher_candidate");
+      const {error:queueReviewError} = await supabase.from("story_link_candidates").update({
+        status:"rejected",
+        reviewed_by:"system:source-host-independence-guard",
+        reviewed_at:new Date().toISOString(),
+        review_note:note,
+      }).eq("candidate_story_id",existingCandidate.story_id)
+        .eq("candidate_article_id",article.id)
+        .eq("status","pending_review");
+      if (queueReviewError) throw queueReviewError;
+      return true;
+    }
+    if (existingStory?.headline) {
+      const existingScore = scoreRelatedStoryTitles(article.title,existingStory.headline);
+      setPhase("story_link_refresh_candidate_queue");
+      setPhase("story_link_upsert_candidate_queue");
+  const {error:queueError} = await supabase.from("story_link_candidates").upsert({
+        id:crypto.randomUUID(),
+        candidate_story_id:existingCandidate.story_id,
+        candidate_article_id:article.id,
+        match_score:Math.round(existingScore*100),
+        match_reason:"Potential related full-text report. Candidate only; compare underlying event, claims, dates and source independence before acceptance.",
+        status:"pending_review",
+      },{onConflict:"candidate_story_id,candidate_article_id",ignoreDuplicates:true});
+      if (queueError) throw queueError;
+    }
+    return true;
+  }
+  const ownStoryIds = new Set((articleEvidence||[])
+    .filter(row => ["supporting","primary"].includes(row.evidence_role))
+    .map(row => row.story_id).filter(Boolean));
+
+  setPhase("story_link_read_story_candidates");
+  const {data:candidates,error} = await supabase.from("stories")
+    .select("id,headline,category")
+    .eq("category",source.category)
+    .order("updated_at",{ascending:false})
+    .limit(200);
+  if (error) throw error;
+  const ranked = (candidates||[])
+    .filter(story => !ownStoryIds.has(story.id))
+    .map(story => ({
+      story,
+      score:scoreRelatedStoryTitles(article.title,story.headline),
+    }))
+    .filter(row=>row.score >= minimumScore)
+    .sort((a,b)=>b.score-a.score);
+  if (!ranked.length) return false;
+  // Ambiguous matches are left as separate dossiers for editorial judgement.
+  if (ranked.length > 1 && ranked[0].score-ranked[1].score < 0.06) return false;
+  const best = ranked[0];
+
+  setPhase("story_link_read_target_story_evidence");
+  const {data:existingEvidence,error:evidenceError} = await supabase.from("evidence")
+    .select("article_id,evidence_role").eq("story_id",best.story.id)
+    .in("evidence_role",["supporting","primary"]);
+  if (evidenceError) throw evidenceError;
+  const linkedArticleIds = (existingEvidence||[])
+    .map(row=>row.article_id).filter(Boolean);
+  if (ownStoryIds.size && linkedArticleIds.length) {
+    // If the reverse story/article direction already exists, retain only that
+    // single queue row. The same cross-publisher pair must not appear twice.
+    setPhase("story_link_read_reverse_candidate");
+    const {data:reverseMatches,error:reverseError} = await supabase.from("story_link_candidates")
+      .select("id")
+      .in("candidate_story_id",[...ownStoryIds])
+      .in("candidate_article_id",linkedArticleIds)
+      .limit(1);
+    if (reverseError) throw reverseError;
+    if (reverseMatches?.length) return false;
+  }
+  if (linkedArticleIds.length) {
+    setPhase("story_link_read_linked_articles");
+    const {data:linkedArticles,error:linkedError} = await supabase.from("articles")
+      .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
+      .in("id",linkedArticleIds);
+    if (linkedError) throw linkedError;
+    const currentGroup = article.syndication_group || article.content_hash;
+    const currentHost = canonicalPublisherHost(article.original_url || article.canonical_url);
+    // Same publisher host or same syndication family is one reporting source,
+    // even when the source registry contains multiple labels/IDs for that site.
+    if ((linkedArticles||[]).some(row => !row.feed_summary && (
+      row.source_id === article.source_id ||
+      (currentGroup && (row.syndication_group || row.content_hash) === currentGroup) ||
+      (currentHost && currentHost === canonicalPublisherHost(row.original_url || ""))
+    ))) return false;
+  }
+
+  setPhase("story_link_insert_candidate_evidence");
+  const {error:insertError} = await supabase.from("evidence").insert({
+    id:crypto.randomUUID(),
+    story_id:best.story.id,
+    article_id:article.id,
+    claim_text:"POTENTIAL RELATED REPORT — headline similarity " + best.score +
+      ". Candidate link only, not corroboration. An editor must compare underlying claims, event date and source independence.",
+    evidence_excerpt:truncateCodePoints(String(article.text||""),4000),
+    source_url:article.original_url,
+    evidence_role:"candidate_link",
+    independent_source_key:article.syndication_group || article.content_hash,
+  });
+  if (insertError) throw insertError;
+  const {error:queueError} = await supabase.from("story_link_candidates").upsert({
+    id:crypto.randomUUID(),
+    candidate_story_id:best.story.id,
+    candidate_article_id:article.id,
+    match_score:Math.round(best.score*100),
+    match_reason:"Potential related full-text report (headline similarity " + best.score +
+      "). Candidate only; an editor must compare underlying event, claims, publication dates and source independence before acceptance.",
+    status:"pending_review",
+  },{onConflict:"candidate_story_id,candidate_article_id",ignoreDuplicates:true});
+  if (queueError) throw queueError;
+  return true;
+}
+
+async function ensureStandaloneDossier(article: ArticleItem, source: Source): Promise<void> {
+  const {data:existing,error:existingError} = await supabase.from("evidence")
+    .select("id").eq("article_id",article.id)
+    .in("evidence_role",["supporting","primary"]).limit(1);
+  if (existingError) throw existingError;
+  if (existing?.length) return;
+  const storyId = crypto.randomUUID();
+  const story = await supabase.from("stories").insert({
+    id:storyId,
+    headline:article.title,
+    summary:"Unverified source-derived candidate. Confirm material claims against the original source and independent evidence.",
+    category:source.category || "general",
+    verification_status:"unverified",
+    editorial_status:"needs_review",
+    requires_editorial_review:true,
+  });
+  if (story.error) throw story.error;
+  const evidence = await supabase.from("evidence").insert({
+    id:crypto.randomUUID(),
+    story_id:storyId,
+    article_id:article.id,
+    claim_text:"Source-reported headline: " + article.title,
+    evidence_excerpt:truncateCodePoints(String(article.text||""),4000),
+    source_url:article.original_url,
+    evidence_role:"supporting",
+    independent_source_key:article.syndication_group || article.content_hash,
+  });
+  if (evidence.error) throw evidence.error;
+}
+
 function validDate(value: string | null | undefined): string | null {
   if (!value) return null;
   const date = new Date(value);
@@ -385,6 +596,8 @@ async function storeStructuredObservations(
       reference_period:candidate.reference_period,
       source_url:sourceUrl,
       published_at:publishedAt,
+      publication_timestamp_precision:"timestamp",
+      ingestion_method:"article_extraction",
       retrieved_at:retrievedAt,
       verified_at:null,
       freshness_window_minutes:freshnessWindowMinutes,
@@ -413,8 +626,13 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
     title: candidate.title, author: null, publishedAt: null, updatedAt: null,
     canonicalUrl: canonicaliseUrl(candidate.url), body: "",
   };
-  const title = page.title && page.title !== "Untitled source article" ? page.title : candidate.title;
-  const isFullArticle = page.body.split(/\s+/).filter(Boolean).length >= 60;
+  const pageTitle = page.title && page.title !== "Untitled source article" ? page.title : candidate.title;
+  const pageTitleMatches = isHeadlineBodyConsistent(pageTitle,page.body);
+  const feedTitleMatches = isHeadlineBodyConsistent(candidate.title,page.body);
+  const title = feedTitleMatches && !pageTitleMatches ? candidate.title : pageTitle;
+  const headlineBodyConsistent = pageTitleMatches || feedTitleMatches;
+  const isFullArticle = headlineBodyConsistent &&
+    page.body.split(/\s+/).filter(Boolean).length >= 60;
   const text = isFullArticle ? page.body : candidate.summary;
   const feedSummary = !isFullArticle;
   if (!title || text.trim().length < 40) return {id: "", saved: false};
@@ -423,7 +641,7 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
   const titleSignature = await sha256(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim());
   const contentHash = await sha256(text.toLowerCase().replace(/\s+/g," ").trim());
   const existingResult = await supabase.from("articles")
-    .select("id,syndication_group,feed_summary")
+    .select("id,source_id,syndication_group,feed_summary,content_hash,structured_observations_processed_at,story_link_checked_at")
     .eq("canonical_url", canonical).maybeSingle();
   if (existingResult.error) throw existingResult.error;
   if (existingResult.data) {
@@ -439,58 +657,105 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
         extraction_method:"edge_http_article",
       }).eq("id",existingResult.data.id);
       if (upgraded.error) throw upgraded.error;
-      const priorEvidence = await supabase.from("evidence").select("story_id")
-        .eq("article_id",existingResult.data.id).limit(1).maybeSingle();
-      if (priorEvidence.error) throw priorEvidence.error;
-      if (!priorEvidence.data) {
-        const storyId = crypto.randomUUID();
-        const story = await supabase.from("stories").insert({
-          id:storyId,headline:title,
-          summary:"Unverified source-derived candidate. Confirm material claims against the original source and independent evidence.",
-          category:source.category || "general",
-          verification_status:"unverified",
-          editorial_status:"needs_review",
-          requires_editorial_review:true,
-        });
-        if (story.error) throw story.error;
-        const evidence = await supabase.from("evidence").insert({
-          id:crypto.randomUUID(),story_id:storyId,article_id:existingResult.data.id,
-          claim_text:`Source-reported headline: ${title}`,
-          evidence_excerpt:text.slice(0,4000),
-          source_url:candidate.url,
-          evidence_role:"supporting",
-          independent_source_key:existingResult.data.syndication_group || titleSignature,
-        });
-        if (evidence.error) throw evidence.error;
-      }
+      const upgradedArticle: ArticleItem = {
+        id:existingResult.data.id,
+        source_id:source.id,
+        title,
+        canonical_url:canonical,
+        original_url:candidate.url,
+        author:page.author,
+        publisher:source.name,
+        published_at:page.publishedAt || validDate(candidate.publishedAt),
+        updated_at:page.updatedAt,
+        retrieved_at:fetchedAt,
+        text,
+        feed_summary:false,
+        extraction_method:"edge_http_article",
+        content_hash:existingResult.data.content_hash || contentHash,
+        title_signature:titleSignature,
+        syndication_group:existingResult.data.syndication_group || existingResult.data.content_hash || contentHash,
+        original_publisher_url:null,
+      };
+      const relatedStoryLinked = await linkArticleToRelatedStory(upgradedArticle,source);
+      if (!relatedStoryLinked) await ensureStandaloneDossier(upgradedArticle,source);
+      const linkStamp = await supabase.from("articles").update({
+        story_link_checked_at:new Date().toISOString(),
+      }).eq("id",existingResult.data.id);
+      if (linkStamp.error) throw linkStamp.error;
       await storeStructuredObservations(
         source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
       );
+      const observationStamp = await supabase.from("articles").update({
+        structured_observations_processed_at:new Date().toISOString(),
+      }).eq("id",existingResult.data.id);
+      if (observationStamp.error) throw observationStamp.error;
       return {id:existingResult.data.id,saved:true};
     }
-    await supabase.from("articles").update({retrieved_at:fetchedAt}).eq("id",existingResult.data.id);
+    const retrievalUpdate = await supabase.from("articles").update({retrieved_at:fetchedAt}).eq("id",existingResult.data.id);
+    if (retrievalUpdate.error) throw retrievalUpdate.error;
     if (isFullArticle) {
-      await storeStructuredObservations(
-        source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
-      );
+      const existingArticle: ArticleItem = {
+        id:existingResult.data.id,
+        source_id:source.id,
+        title,
+        canonical_url:canonical,
+        original_url:candidate.url,
+        author:page.author,
+        publisher:source.name,
+        published_at:page.publishedAt || validDate(candidate.publishedAt),
+        updated_at:page.updatedAt,
+        retrieved_at:fetchedAt,
+        text,
+        feed_summary:false,
+        extraction_method:"edge_http_article",
+        content_hash:existingResult.data.content_hash || contentHash,
+        title_signature:titleSignature,
+        syndication_group:existingResult.data.syndication_group || existingResult.data.content_hash || contentHash,
+        original_publisher_url:null,
+      };
+      if (!existingResult.data.story_link_checked_at) {
+        const relatedStoryLinked = await linkArticleToRelatedStory(existingArticle,source);
+        if (!relatedStoryLinked) await ensureStandaloneDossier(existingArticle,source);
+        const linkStamp = await supabase.from("articles").update({
+          story_link_checked_at:new Date().toISOString(),
+        }).eq("id",existingResult.data.id);
+        if (linkStamp.error) throw linkStamp.error;
+      }
+      if (!existingResult.data.structured_observations_processed_at) {
+        await storeStructuredObservations(
+          source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
+        );
+        const observationStamp = await supabase.from("articles").update({
+          structured_observations_processed_at:new Date().toISOString(),
+        }).eq("id",existingResult.data.id);
+        if (observationStamp.error) throw observationStamp.error;
+      }
     }
     return {id:existingResult.data.id, saved:false};
   }
 
-  const [sameHeadline,sameContent] = await Promise.all([
-    supabase.from("articles").select("id,syndication_group,content_hash")
-      .eq("title_signature",titleSignature).limit(1).maybeSingle(),
+  const [sameHeadlineResult,sameContent] = await Promise.all([
+    supabase.from("articles").select("id,source_id,syndication_group,content_hash,text,feed_summary")
+      .eq("title_signature",titleSignature).limit(20),
     supabase.from("articles").select("id,syndication_group,content_hash")
       .eq("content_hash",contentHash).limit(1).maybeSingle(),
   ]);
-  if (sameHeadline.error) throw sameHeadline.error;
+  if (sameHeadlineResult.error) throw sameHeadlineResult.error;
   if (sameContent.error) throw sameContent.error;
+  const syndicatedMatch = isFullArticle
+    ? (sameHeadlineResult.data || []).find(existing =>
+        !existing.feed_summary &&
+        syndicationTextSimilarity(text, String(existing.text || "")) >= 0.78
+      )
+    : null;
+  // Exact or near-identical reporting shares a syndication group. Same headline
+  // with materially different full text remains a distinct evidence group.
   const syndicationGroup =
-    sameHeadline.data?.syndication_group ||
     sameContent.data?.syndication_group ||
-    sameHeadline.data?.content_hash ||
     sameContent.data?.content_hash ||
-    titleSignature;
+    syndicatedMatch?.syndication_group ||
+    syndicatedMatch?.content_hash ||
+    contentHash;
   const article: ArticleItem = {
     id: crypto.randomUUID(),
     source_id:source.id,
@@ -518,36 +783,658 @@ async function saveArticle(source: Source, candidate: ReturnType<typeof parseFee
 
   // Only full article text is promoted into a dossier; feed summaries remain preliminary leads.
   if (isFullArticle) {
-    const storyId = crypto.randomUUID();
-    const story = await supabase.from("stories").insert({
-      id:storyId,
-      headline:title,
-      summary:"Unverified source-derived candidate. Confirm material claims against the original source and independent evidence.",
-      category:source.category || "general",
-      verification_status:"unverified",
-      editorial_status:"needs_review",
-      requires_editorial_review:true,
-    });
-    if (story.error) throw story.error;
-    const evidence = await supabase.from("evidence").insert({
-      id:crypto.randomUUID(),
-      story_id:storyId,
-      article_id:article.id,
-      claim_text:`Source-reported headline: ${title}`,
-      evidence_excerpt:text.slice(0,4000),
-      source_url:candidate.url,
-      evidence_role:"supporting",
-      independent_source_key:syndicationGroup,
-    });
-    if (evidence.error) throw evidence.error;
-  }
-  if (isFullArticle) {
+    const relatedStoryLinked = await linkArticleToRelatedStory(article,source);
+    if (!relatedStoryLinked) await ensureStandaloneDossier(article,source);
     await storeStructuredObservations(
       source,title,text,candidate.url,page.publishedAt || validDate(candidate.publishedAt),
     );
+    const stamp = new Date().toISOString();
+    const stamped = await supabase.from("articles").update({
+      story_link_checked_at:stamp,
+      structured_observations_processed_at:stamp,
+    }).eq("id",article.id);
+    if (stamped.error) throw stamped.error;
   }
   return {id:article.id,saved:true};
 }
+
+const CBN_NFEM_JSON_URL = "https://www.cbn.gov.ng/api/GetAllNFEM_Rates";
+const CBN_EXCHANGE_RATES_JSON_URL = "https://www.cbn.gov.ng/api/GetAllExchangeRatesGRAPH";
+const CBN_EXCHANGE_RATES_PAGE_URL = "https://www.cbn.gov.ng/rates/ExchRateByCurrency.html";
+
+async function stableObservationId(material: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(material),
+  );
+  const hex = [...new Uint8Array(digest)]
+    .map(value=>value.toString(16).padStart(2,"0")).join("");
+  return observationRecordIdFromHash(hex);
+}
+
+function observationFreshnessLabel(publishedAt: string, nowMs: number, freshnessWindowMinutes: number): string {
+  const ageMinutes = (nowMs-Date.parse(publishedAt))/60_000;
+  if (!Number.isFinite(ageMinutes)) return "timestamp_unknown";
+  if (ageMinutes < -5) return "future_timestamp_review";
+  if (ageMinutes > freshnessWindowMinutes) return "stale";
+  return "recent_as_of_source_timestamp";
+}
+
+/**
+ * Read official CBN JSON feeds without a commercial data API. Values stay unverified:
+ * a human must complete the source, metric, unit, period and corroboration review.
+ */
+async function ingestCbnStructuredObservations(): Promise<{
+  feeds_checked:number;
+  observations_created:number;
+  feed_errors:number;
+}> {
+  const stats = {feeds_checked:0,observations_created:0,feed_errors:0};
+  const {data:source,error:sourceError} = await supabase.from("sources")
+    .select("id,name,authority_level,source_type,active")
+    .eq("name","Central Bank of Nigeria").maybeSingle();
+  if (sourceError || !source || !source.active) {
+    stats.feed_errors++;
+    console.error("cbn_structured_observation_source_unavailable",
+      sourceError?.message || "Central Bank of Nigeria is not active in the source registry.");
+    return stats;
+  }
+  if (source.authority_level !== "primary" ||
+      !["regulator","primary_institution"].includes(source.source_type)) {
+    stats.feed_errors++;
+    console.error("cbn_structured_observation_source_not_primary",
+      "The CBN source registry classification is not primary/regulator.");
+    return stats;
+  }
+
+  const feeds = [
+    {
+      key:"cbn_nfem_daily",
+      url:CBN_NFEM_JSON_URL,
+      pageUrl:CBN_EXCHANGE_RATES_PAGE_URL,
+      parse:parseCbnNfemFeed,
+    },
+    {
+      key:"cbn_central_exchange_rates_daily",
+      url:CBN_EXCHANGE_RATES_JSON_URL,
+      pageUrl:CBN_EXCHANGE_RATES_PAGE_URL,
+      parse:parseCbnExchangeRateFeed,
+    },
+  ];
+
+  for (const feed of feeds) {
+    const {data:state,error:stateError} = await supabase.from("source_observation_feed_state")
+      .select("*").eq("source_id",source.id).eq("feed_key",feed.key).maybeSingle();
+    if (stateError) {
+      stats.feed_errors++;
+      console.error("cbn_structured_feed_state_read_failed",feed.key,stateError.message);
+      continue;
+    }
+    const pollIntervalMinutes = Math.max(15,Number(state?.poll_interval_minutes || 60));
+    const lastAttemptMs = state?.last_attempted_at ? Date.parse(state.last_attempted_at) : 0;
+    if (lastAttemptMs && Date.now()-lastAttemptMs < pollIntervalMinutes*60_000) continue;
+
+    const attemptAt = new Date().toISOString();
+    const stateId = state?.id || crypto.randomUUID();
+    const beginState = await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feed.key,source_url:feed.url,
+      poll_interval_minutes:60,
+      last_attempted_at:attemptAt,last_error:null,updated_at:attemptAt,
+    },{onConflict:"source_id,feed_key"});
+    if (beginState.error) {
+      stats.feed_errors++;
+      console.error("cbn_structured_feed_state_write_failed",feed.key,beginState.error.message);
+      continue;
+    }
+
+    stats.feeds_checked++;
+    try {
+      const response = await fetch(feed.url,{
+        method:"GET",
+        headers:{
+          "Accept":"application/json",
+          "User-Agent":USER_AGENT,
+        },
+        signal:AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) throw new Error("CBN feed HTTP "+response.status);
+      const payload:unknown = await response.json();
+      const candidates = feed.parse(payload);
+      const retrievedAt = new Date().toISOString();
+      const nowMs = Date.now();
+      const rows = [];
+      for (const candidate of candidates) {
+        const id = await stableObservationId([
+          "cbn",feed.key,source.id,candidate.source_record_id,
+          candidate.metric_name,candidate.reference_period,
+        ].join("|"));
+        rows.push({
+          id,
+          source_id:source.id,
+          metric_name:candidate.metric_name,
+          value_text:candidate.value_text,
+          unit:candidate.unit,
+          reference_period:candidate.reference_period,
+          source_url:feed.url,
+          published_at:candidate.published_at,
+          publication_timestamp_precision:candidate.publication_timestamp_precision,
+          ingestion_method:"official_api_feed",
+          retrieved_at:retrievedAt,
+          verified_at:null,
+          freshness_window_minutes:observationFreshnessWindowMinutes(candidate.metric_name),
+          reported_delay_minutes:0,
+          freshness_classification:observationFreshnessLabel(
+            candidate.published_at,nowMs,observationFreshnessWindowMinutes(candidate.metric_name)
+          ),
+        });
+      }
+      let insertedCount = 0;
+      if (rows.length) {
+        const inserted = await supabase.from("source_observations")
+          .upsert(rows,{onConflict:"id",ignoreDuplicates:true}).select("id");
+        if (inserted.error) throw inserted.error;
+        insertedCount = inserted.data?.length || 0;
+      }
+      const latestSourceDate = candidates
+        .map(row=>row.reference_period).sort().at(-1) || null;
+      const finishState = await supabase.from("source_observation_feed_state").upsert({
+        id:stateId,source_id:source.id,feed_key:feed.key,source_url:feed.url,
+        poll_interval_minutes:60,
+        last_attempted_at:attemptAt,last_success_at:retrievedAt,
+        last_source_date:latestSourceDate,last_records_received:Array.isArray(payload)?payload.length:0,
+        last_observations_inserted:insertedCount,last_error:null,updated_at:retrievedAt,
+      },{onConflict:"source_id,feed_key"});
+      if (finishState.error) throw finishState.error;
+      stats.observations_created += insertedCount;
+    } catch (error) {
+      stats.feed_errors++;
+      const message = String(error).slice(0,1200);
+      await supabase.from("source_observation_feed_state").upsert({
+        id:stateId,source_id:source.id,feed_key:feed.key,source_url:feed.url,
+        last_attempted_at:attemptAt,last_error:message,updated_at:new Date().toISOString(),
+      },{onConflict:"source_id,feed_key"});
+      console.error("cbn_structured_feed_failed",feed.key,message);
+    }
+  }
+  return stats;
+}
+
+const NUPRC_REPORT_CATALOGUE_URL = "https://www.nuprc.gov.ng/api/report-pages";
+const NUPRC_FILE_ORIGIN = "https://www.nuprc.gov.ng";
+
+async function ingestNuprcRigDispositionObservations(): Promise<{
+  feeds_checked:number;
+  observations_created:number;
+  feed_errors:number;
+}> {
+  const stats = {feeds_checked:0,observations_created:0,feed_errors:0};
+  const {data:source,error:sourceError} = await supabase.from("sources")
+    .select("id,name,authority_level,source_type,active")
+    .eq("name","NUPRC").maybeSingle();
+  if (sourceError || !source || !source.active ||
+      source.authority_level !== "primary" || source.source_type !== "regulator") {
+    stats.feed_errors++;
+    console.error("nuprc_structured_source_unavailable",
+      sourceError?.message || "NUPRC must be an active primary regulator in the source registry.");
+    return stats;
+  }
+
+  const feedKey = "nuprc_rig_disposition_monthly";
+  const {data:state,error:stateError} = await supabase.from("source_observation_feed_state")
+    .select("*").eq("source_id",source.id).eq("feed_key",feedKey).maybeSingle();
+  if (stateError) {
+    stats.feed_errors++;
+    console.error("nuprc_feed_state_read_failed",stateError.message);
+    return stats;
+  }
+  const pollIntervalMinutes = observationFeedPollIntervalMinutes(
+    state?.poll_interval_minutes,Boolean(state?.last_error),
+  );
+  const lastAttemptMs = state?.last_attempted_at ? Date.parse(state.last_attempted_at) : 0;
+  if (lastAttemptMs && Date.now()-lastAttemptMs < pollIntervalMinutes*60_000) return stats;
+
+  const attemptAt = new Date().toISOString();
+  const stateId = state?.id || crypto.randomUUID();
+  const beginState = await supabase.from("source_observation_feed_state").upsert({
+    id:stateId,source_id:source.id,feed_key:feedKey,
+    source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:pollIntervalMinutes,
+    last_attempted_at:attemptAt,last_error:null,updated_at:attemptAt,
+  },{onConflict:"source_id,feed_key"});
+  if (beginState.error) {
+    stats.feed_errors++;
+    console.error("nuprc_feed_state_write_failed",beginState.error.message);
+    return stats;
+  }
+
+  stats.feeds_checked++;
+  try {
+    const catalogueResponse = await fetch(NUPRC_REPORT_CATALOGUE_URL,{
+      method:"GET",
+      headers:{"Accept":"application/json","User-Agent":USER_AGENT},
+      signal:AbortSignal.timeout(20_000),
+    });
+    if (!catalogueResponse.ok) throw new Error("NUPRC report catalogue HTTP "+catalogueResponse.status);
+    const catalogue:unknown = await catalogueResponse.json();
+    if (!catalogue || typeof catalogue !== "object" ||
+        (catalogue as Record<string,unknown>).success !== true ||
+        !Array.isArray((catalogue as Record<string,unknown>).data)) {
+      throw new Error("NUPRC report catalogue returned an unexpected JSON schema.");
+    }
+    const pages = (catalogue as {data:Array<Record<string,unknown>>}).data;
+    const rigPage = pages.find(page =>
+      page.slug === "rig-disposition-report" && page.isPublished === true
+    );
+    if (!rigPage || !Array.isArray(rigPage.documents)) {
+      throw new Error("Published NUPRC rig-disposition report page was not found.");
+    }
+    const documents = (rigPage.documents as Array<Record<string,unknown>>)
+      .filter(document =>
+        typeof document.excelUrl === "string" &&
+        document.excelUrl.trim().length > 0 &&
+        /2026/i.test(String(document.title || ""))
+      )
+      .sort((first,second)=>{
+        const publicationOrder = Date.parse(String(second.documentUpdatedAt || ""))-
+          Date.parse(String(first.documentUpdatedAt || ""));
+        if (publicationOrder) return publicationOrder;
+        // The official catalogue lists both a detailed monthly workbook and
+        // a compact, reconciled statistics workbook. Prefer the latter.
+        const firstStatistics = /statistics/i.test(String(first.title || "")) ? 1 : 0;
+        const secondStatistics = /statistics/i.test(String(second.title || "")) ? 1 : 0;
+        return secondStatistics-firstStatistics;
+      });
+    const document = documents[0];
+    if (!document) throw new Error("No 2026 NUPRC rig-disposition XLSX document is published.");
+    const documentId = String(document._id || "");
+    const updatedAt = String(document.documentUpdatedAt || "");
+    if (!documentId || !Number.isFinite(Date.parse(updatedAt))) {
+      throw new Error("NUPRC rig-disposition document identity or publication date is missing.");
+    }
+    const relativeFile = String(document.excelUrl);
+    if (relativeFile.startsWith("/") || relativeFile.includes("..") ||
+        /^https?:/i.test(relativeFile)) {
+      throw new Error("NUPRC report catalogue supplied an unsafe XLSX path.");
+    }
+    const workbookUrl = new URL("/api/files/"+relativeFile,NUPRC_FILE_ORIGIN).href;
+    const fileUrl = new URL(workbookUrl);
+    if (fileUrl.protocol !== "https:" || fileUrl.hostname !== "www.nuprc.gov.ng") {
+      throw new Error("NUPRC XLSX download did not resolve to the official HTTPS domain.");
+    }
+    const workbookResponse = await fetch(workbookUrl,{
+      method:"GET",
+      headers:{
+        "Accept":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "User-Agent":USER_AGENT,
+      },
+      signal:AbortSignal.timeout(20_000),
+    });
+    if (!workbookResponse.ok) throw new Error("NUPRC rig-disposition workbook HTTP "+workbookResponse.status);
+    const workbookBytes = new Uint8Array(await workbookResponse.arrayBuffer());
+    if (workbookBytes.byteLength < 100 || workbookBytes.byteLength > 20*1024*1024) {
+      throw new Error("NUPRC rig-disposition workbook size was outside the allowed 100B–20MB range.");
+    }
+    const publicationDate = updatedAt.slice(0,10);
+    const candidates = parseNuprcRigDispositionXlsx(workbookBytes,documentId,publicationDate);
+    const retrievedAt = new Date().toISOString();
+    const nowMs = Date.now();
+    const rows = [];
+    for (const candidate of candidates) {
+      const id = await stableObservationId([
+        "nuprc",source.id,documentId,candidate.source_record_id,
+      ].join("|"));
+      const freshnessWindow = observationFreshnessWindowMinutes(candidate.metric_name);
+      rows.push({
+        id,
+        source_id:source.id,
+        metric_name:candidate.metric_name,
+        value_text:candidate.value_text,
+        unit:candidate.unit,
+        reference_period:candidate.reference_period,
+        source_url:workbookUrl,
+        published_at:candidate.published_at,
+        publication_timestamp_precision:candidate.publication_timestamp_precision,
+        ingestion_method:"official_api_feed",
+        retrieved_at:retrievedAt,
+        verified_at:null,
+        freshness_window_minutes:freshnessWindow,
+        reported_delay_minutes:0,
+        freshness_classification:observationFreshnessLabel(
+          candidate.published_at,nowMs,freshnessWindow
+        ),
+      });
+    }
+    const inserted = await supabase.from("source_observations")
+      .upsert(rows,{onConflict:"id",ignoreDuplicates:true}).select("id");
+    if (inserted.error) throw inserted.error;
+    const latestPeriod = candidates.map(row=>row.reference_period).sort().at(-1) || null;
+    const latestSourceDate = latestPeriod ? latestPeriod+"-01" : null;
+    const receivedMonths = new Set(candidates.map(row=>row.reference_period)).size;
+    const finishState = await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feedKey,
+      source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:1440,
+      last_attempted_at:attemptAt,last_success_at:retrievedAt,
+      last_source_date:latestSourceDate,
+      last_records_received:receivedMonths,
+      last_observations_inserted:inserted.data?.length || 0,
+      last_error:null,updated_at:retrievedAt,
+    },{onConflict:"source_id,feed_key"});
+    if (finishState.error) throw finishState.error;
+    stats.observations_created = inserted.data?.length || 0;
+  } catch (error) {
+    stats.feed_errors++;
+    const message = String(error).slice(0,1200);
+    await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feedKey,
+      source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:60,
+      last_attempted_at:attemptAt,last_error:message,updated_at:new Date().toISOString(),
+    },{onConflict:"source_id,feed_key"});
+    console.error("nuprc_rig_disposition_feed_failed",message);
+  }
+  return stats;
+}
+
+
+const NBS_CPI_METADATA_URL = "https://microdata.nigerianstat.gov.ng/index.php/metadata/export/154/json";
+const NBS_CPI_ORIGIN = "https://microdata.nigerianstat.gov.ng";
+
+async function ingestNbsCpiObservations(): Promise<{
+  feeds_checked:number;
+  observations_created:number;
+  feed_errors:number;
+}> {
+  const stats = {feeds_checked:0,observations_created:0,feed_errors:0};
+  const {data:source,error:sourceError} = await supabase.from("sources")
+    .select("id,name,authority_level,source_type,active")
+    .eq("name","National Bureau of Statistics").maybeSingle();
+  if (sourceError || !source || !source.active ||
+      source.authority_level !== "primary" || source.source_type !== "primary_institution") {
+    stats.feed_errors++;
+    console.error("nbs_cpi_source_unavailable",
+      sourceError?.message || "National Bureau of Statistics must be an active primary institution.");
+    return stats;
+  }
+
+  const feedKey = "nbs_cpi_monthly";
+  const {data:state,error:stateError} = await supabase.from("source_observation_feed_state")
+    .select("*").eq("source_id",source.id).eq("feed_key",feedKey).maybeSingle();
+  if (stateError) {
+    stats.feed_errors++;
+    console.error("nbs_cpi_feed_state_read_failed",stateError.message);
+    return stats;
+  }
+  const pollIntervalMinutes = observationFeedPollIntervalMinutes(
+    state?.poll_interval_minutes,Boolean(state?.last_error),
+  );
+  const lastAttemptMs = state?.last_attempted_at ? Date.parse(state.last_attempted_at) : 0;
+  if (lastAttemptMs && Date.now()-lastAttemptMs < pollIntervalMinutes*60_000) return stats;
+
+  const attemptAt = new Date().toISOString();
+  const stateId = state?.id || crypto.randomUUID();
+  const beginState = await supabase.from("source_observation_feed_state").upsert({
+    id:stateId,source_id:source.id,feed_key:feedKey,
+    source_url:NBS_CPI_METADATA_URL,poll_interval_minutes:pollIntervalMinutes,
+    last_attempted_at:attemptAt,last_error:null,updated_at:attemptAt,
+  },{onConflict:"source_id,feed_key"});
+  if (beginState.error) {
+    stats.feed_errors++;
+    console.error("nbs_cpi_feed_state_write_failed",beginState.error.message);
+    return stats;
+  }
+
+  stats.feeds_checked++;
+  let selectedFileUrl = NBS_CPI_METADATA_URL;
+  try {
+    const metadataResponse = await fetch(NBS_CPI_METADATA_URL,{
+      method:"GET",
+      headers:{"Accept":"application/json","User-Agent":USER_AGENT},
+      signal:AbortSignal.timeout(20_000),
+    });
+    if (!metadataResponse.ok) throw new Error("NBS CPI metadata HTTP "+metadataResponse.status);
+    if (new URL(metadataResponse.url).hostname !== "microdata.nigerianstat.gov.ng") {
+      throw new Error("NBS CPI metadata redirected outside the official microdata host.");
+    }
+    const metadata:unknown = await metadataResponse.json();
+    if (!metadata || typeof metadata !== "object") {
+      throw new Error("NBS CPI metadata returned an unexpected JSON document.");
+    }
+    const documentDescription = (metadata as Record<string,unknown>).document_description;
+    if (!documentDescription || typeof documentDescription !== "object") {
+      throw new Error("NBS CPI metadata is missing its document description.");
+    }
+    const titleStatement = (documentDescription as Record<string,unknown>).title_statement;
+    if (!titleStatement || typeof titleStatement !== "object" ||
+        (titleStatement as Record<string,unknown>).idno !== "NGA-NBS-CPI") {
+      throw new Error("NBS metadata identifier did not match NGA-NBS-CPI.");
+    }
+    const resources = (metadata as Record<string,unknown>).resources;
+    if (!Array.isArray(resources)) throw new Error("NBS CPI metadata resources are missing.");
+    const documents = (resources as Array<Record<string,unknown>>)
+      .filter(resource=>{
+        const title = String(resource.title || "");
+        const format = String(resource.dcformat || "").toLowerCase();
+        const filename = String(resource.filename || "");
+        const publicationDate = String(resource.dcdate || "").slice(0,10);
+        return /cpi report/i.test(title) &&
+          format.includes("application/zip") &&
+          /^20\d{2}-\d{2}-\d{2}$/.test(publicationDate) &&
+          Boolean(parseNbsCpiReleasePeriod(title)) &&
+          filename.length > 0;
+      })
+      .sort((first,second)=>
+        Date.parse(String(second.dcdate || ""))-Date.parse(String(first.dcdate || ""))
+      );
+    const document = documents[0];
+    if (!document) throw new Error("No dated official NBS CPI ZIP release was found.");
+    const documentId = String(document.resource_id || "");
+    const title = String(document.title || "");
+    const publicationDate = String(document.dcdate || "").slice(0,10);
+    const expectedPeriod = parseNbsCpiReleasePeriod(title);
+    if (!documentId || !expectedPeriod) {
+      throw new Error("NBS CPI report identity or reporting month could not be parsed.");
+    }
+    const fileUrl = new URL(String(document.filename));
+    if (fileUrl.protocol !== "https:" ||
+        fileUrl.hostname !== "microdata.nigerianstat.gov.ng" ||
+        !fileUrl.pathname.startsWith("/index.php/catalog/154/download/") ||
+        !/\.zip$/i.test(fileUrl.pathname)) {
+      throw new Error("NBS CPI catalogue supplied an unsafe or non-official release URL.");
+    }
+    selectedFileUrl = fileUrl.href;
+    const zipResponse = await fetch(fileUrl.href,{
+      method:"GET",
+      headers:{
+        "Accept":"application/zip, application/octet-stream",
+        "User-Agent":USER_AGENT,
+      },
+      signal:AbortSignal.timeout(40_000),
+    });
+    if (!zipResponse.ok) throw new Error("NBS CPI ZIP download HTTP "+zipResponse.status);
+    if (new URL(zipResponse.url).hostname !== "microdata.nigerianstat.gov.ng") {
+      throw new Error("NBS CPI ZIP redirected outside the official microdata host.");
+    }
+    const archiveBytes = new Uint8Array(await zipResponse.arrayBuffer());
+    const candidates = parseNbsCpiZip(archiveBytes,documentId,publicationDate);
+    const actualPeriod = candidates[0]?.reference_period;
+    if (!actualPeriod || actualPeriod !== expectedPeriod) {
+      throw new Error("NBS CPI workbook reporting month did not match its catalogue title.");
+    }
+    const retrievedAt = new Date().toISOString();
+    const nowMs = Date.now();
+    const rows = [];
+    for (const candidate of candidates) {
+      const id = await stableObservationId([
+        "nbs_cpi",source.id,documentId,candidate.source_record_id,
+      ].join("|"));
+      const freshnessWindow = observationFreshnessWindowMinutes(candidate.metric_name);
+      rows.push({
+        id,
+        source_id:source.id,
+        metric_name:candidate.metric_name,
+        value_text:candidate.value_text,
+        unit:candidate.unit,
+        reference_period:candidate.reference_period,
+        source_url:fileUrl.href,
+        published_at:candidate.published_at,
+        publication_timestamp_precision:candidate.publication_timestamp_precision,
+        ingestion_method:"official_api_feed",
+        retrieved_at:retrievedAt,
+        verified_at:null,
+        freshness_window_minutes:freshnessWindow,
+        reported_delay_minutes:0,
+        freshness_classification:observationFreshnessLabel(
+          candidate.published_at,nowMs,freshnessWindow
+        ),
+      });
+    }
+    const inserted = await supabase.from("source_observations")
+      .upsert(rows,{onConflict:"id",ignoreDuplicates:true}).select("id");
+    if (inserted.error) throw inserted.error;
+    const finishState = await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feedKey,
+      source_url:fileUrl.href,poll_interval_minutes:1440,
+      last_attempted_at:attemptAt,last_success_at:retrievedAt,
+      last_source_date:actualPeriod+"-01",
+      last_records_received:candidates.length,
+      last_observations_inserted:inserted.data?.length || 0,
+      last_error:null,updated_at:retrievedAt,
+    },{onConflict:"source_id,feed_key"});
+    if (finishState.error) throw finishState.error;
+    stats.observations_created = inserted.data?.length || 0;
+  } catch (error) {
+    stats.feed_errors++;
+    const message = String(error).slice(0,1200);
+    await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feedKey,
+      source_url:selectedFileUrl,poll_interval_minutes:60,
+      last_attempted_at:attemptAt,last_error:message,updated_at:new Date().toISOString(),
+    },{onConflict:"source_id,feed_key"});
+    console.error("nbs_cpi_feed_failed",message);
+  }
+  return stats;
+}
+
+async function runArticleEditorialBackfill(limit = 20): Promise<{
+  articles_checked:number;
+  story_links_processed:number;
+  observations_processed:number;
+  skipped_inconsistent:number;
+  failures:number;
+}> {
+  const stats = {
+    articles_checked:0,
+    story_links_processed:0,
+    observations_processed:0,
+    skipped_inconsistent:0,
+    failures:0,
+  };
+  const {data:articles,error:articleError} = await supabase.from("articles")
+    .select("id,source_id,title,canonical_url,original_url,author,publisher,published_at,updated_at,retrieved_at,text,feed_summary,extraction_method,content_hash,title_signature,syndication_group,original_publisher_url,structured_observations_processed_at,story_link_checked_at")
+    .eq("feed_summary",false)
+    .or("structured_observations_processed_at.is.null,story_link_checked_at.is.null")
+    .order("retrieved_at",{ascending:true})
+    .limit(Math.max(1,Math.min(limit,50)));
+  if (articleError) throw articleError;
+  const rows = articles || [];
+  if (!rows.length) return stats;
+
+  const sourceIds = [...new Set(rows.map(row=>row.source_id).filter(Boolean))];
+  const {data:sources,error:sourceError} = await supabase.from("sources")
+    .select("id,name,url,source_type,category,authority_level,active,feed_url,crawl_interval_minutes,last_checked_at,last_success_at")
+    .in("id",sourceIds);
+  if (sourceError) throw sourceError;
+  const sourceById = new Map((sources||[]).map(source=>[source.id,source as Source]));
+
+  for (const row of rows) {
+    stats.articles_checked++;
+    let phase = "resolve_source";
+    try {
+      const source = sourceById.get(row.source_id);
+      if (!source) throw new Error("Registered source not found for article " + row.id);
+      const wordCount = String(row.text || "").trim().split(/\s+/).filter(Boolean).length;
+      const consistent = wordCount >= 60 &&
+        isHeadlineBodyConsistent(String(row.title || ""),String(row.text || ""));
+      if (!consistent) {
+        // A mismatched or too-short body is deliberately held out of both
+        // editorial evidence and observations. Stamp the hold so it is not
+        // retried every minute; later content corrections can clear the stamps.
+        const held = await supabase.from("articles").update({
+          story_link_checked_at:new Date().toISOString(),
+          structured_observations_processed_at:new Date().toISOString(),
+        }).eq("id",row.id);
+        if (held.error) throw held.error;
+        stats.skipped_inconsistent++;
+        continue;
+      }
+
+      const article: ArticleItem = {
+        id:row.id,
+        source_id:row.source_id,
+        title:row.title,
+        canonical_url:row.canonical_url,
+        original_url:row.original_url,
+        author:row.author,
+        publisher:row.publisher || source.name,
+        published_at:row.published_at,
+        updated_at:row.updated_at,
+        retrieved_at:row.retrieved_at,
+        text:row.text,
+        feed_summary:Boolean(row.feed_summary),
+        extraction_method:row.extraction_method,
+        content_hash:row.content_hash,
+        title_signature:row.title_signature,
+        syndication_group:row.syndication_group || row.content_hash,
+        original_publisher_url:row.original_publisher_url,
+      };
+
+      if (!row.story_link_checked_at) {
+        phase = "link_story_candidate";
+        const related = await linkArticleToRelatedStory(article,source,(nextPhase)=>{ phase=nextPhase; });
+        if (!related) {
+          phase = "create_standalone_dossier";
+          await ensureStandaloneDossier(article,source);
+        }
+        const stamped = await supabase.from("articles").update({
+          story_link_checked_at:new Date().toISOString(),
+        }).eq("id",row.id);
+        if (stamped.error) throw stamped.error;
+        stats.story_links_processed++;
+      }
+      if (!row.structured_observations_processed_at) {
+        phase = "store_structured_observations";
+        await storeStructuredObservations(
+          source,row.title,row.text,row.original_url,row.published_at,
+        );
+        const stamped = await supabase.from("articles").update({
+          structured_observations_processed_at:new Date().toISOString(),
+        }).eq("id",row.id);
+        if (stamped.error) throw stamped.error;
+        stats.observations_processed++;
+      }
+    } catch (error) {
+      stats.failures++;
+      // Preserve the failing phase and PostgREST error fields. String(error)
+      // turns plain Supabase error objects into "[object Object]" and hides
+      // the actual database/API failure from production diagnostics.
+      const record = (error && typeof error === "object")
+        ? error as Record<string,unknown>
+        : {};
+      const diagnostic = {
+        phase,
+        name:error instanceof Error ? error.name : null,
+        message:typeof record.message === "string"
+          ? record.message
+          : error instanceof Error ? error.message : String(error),
+        code:record.code ?? null,
+        details:record.details ?? null,
+        hint:record.hint ?? null,
+      };
+      console.error("article_editorial_backfill_failed",row.id,
+        JSON.stringify(diagnostic).slice(0,1500));
+    }
+  }
+  return stats;
+}
+
 
 async function crawlSource(source: Source, limit = 4): Promise<{saved:number; found:number; status:string}> {
   const started = new Date().toISOString();
@@ -774,7 +1661,7 @@ async function createBriefs(occurrenceId: string, assignments: any[]): Promise<n
               {role:"user",content:JSON.stringify({
                 assignment:assignment.instructions,
                 desk:{name:desk?.name,remit:desk?.remit,scope:desk?.scope},
-                sources:fullArticles.map(row=>({article_id:row.id,title:row.title,publisher:row.publisher,url:row.original_url,published_at:row.published_at,retrieved_at:row.retrieved_at,text:(row.text||"").slice(0,3500)})),
+                sources:fullArticles.map(row=>({article_id:row.id,title:row.title,publisher:row.publisher,url:row.original_url,published_at:row.published_at,retrieved_at:row.retrieved_at,text:truncateCodePoints(row.text||"",3500)})),
               })},
             ],
           }),
@@ -1351,6 +2238,9 @@ Deno.serve(async (request: Request) => {
     tasks_failed:0,sources_attempted:0,articles_saved:0,findings_created:0,
     briefs_written:0,visual_assets_saved:0,occurrences_created:0,
     tasks_scheduled:0,assignments_created:0,
+    backfill_articles_checked:0,backfill_story_links_processed:0,
+    backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
+    structured_feeds_checked:0,structured_observations_created:0,structured_feed_errors:0,
   });
 
   let scheduleStats = {occurrences_created:0,tasks_scheduled:0,assignments_created:0};
@@ -1369,7 +2259,27 @@ Deno.serve(async (request: Request) => {
     tasks_claimed:0,tasks_completed:0,tasks_failed:0,sources_attempted:0,
     articles_saved:0,findings_created:0,briefs_written:0,visual_assets_saved:0,
     rundowns_created:0,archives_created:0,
+    backfill_articles_checked:0,backfill_story_links_processed:0,
+    backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
+    structured_feeds_checked:0,structured_observations_created:0,structured_feed_errors:0,
   };
+  const cbnStructured = await ingestCbnStructuredObservations();
+  const nuprcStructured = await ingestNuprcRigDispositionObservations();
+  const nbsStructured = await ingestNbsCpiObservations();
+  totals.structured_feeds_checked = cbnStructured.feeds_checked + nuprcStructured.feeds_checked + nbsStructured.feeds_checked;
+  totals.structured_observations_created = cbnStructured.observations_created + nuprcStructured.observations_created + nbsStructured.observations_created;
+  totals.structured_feed_errors = cbnStructured.feed_errors + nuprcStructured.feed_errors + nbsStructured.feed_errors;
+  try {
+    const backfill = await runArticleEditorialBackfill(25);
+    totals.backfill_articles_checked = backfill.articles_checked;
+    totals.backfill_story_links_processed = backfill.story_links_processed;
+    totals.backfill_observations_processed = backfill.observations_processed;
+    totals.backfill_skipped_inconsistent = backfill.skipped_inconsistent;
+    totals.backfill_failures = backfill.failures;
+  } catch (error) {
+    totals.backfill_failures = 1;
+    console.error("article_editorial_backfill_batch_failed",String(error).slice(0,1000));
+  }
   const claimed = await supabase.rpc("claim_newsroom_tasks",{p_limit:3});
   if (claimed.error) {
     await supabase.from("newsroom_worker_runs").update({
@@ -1411,7 +2321,9 @@ Deno.serve(async (request: Request) => {
     }
   }
 
-  const status = totals.tasks_failed ? (totals.tasks_completed ? "completed_with_errors" : "failed") : "healthy";
+  const hasExecutionErrors = totals.tasks_failed > 0 || totals.backfill_failures > 0 || totals.structured_feed_errors > 0;
+  const hasCompletedWork = totals.tasks_completed > 0 || totals.backfill_articles_checked > 0;
+  const status = hasExecutionErrors ? (hasCompletedWork ? "completed_with_errors" : "failed") : "healthy";
   const finished = new Date().toISOString();
   await supabase.from("newsroom_worker_runs").update({
     completed_at:finished,status,...scheduleStats,...totals,
