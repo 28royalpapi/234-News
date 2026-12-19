@@ -594,14 +594,14 @@ function nuprcMonthKey(value: unknown): string | null {
       const month = candidate.getUTCMonth.call(value) + 1;
       if (Number.isFinite(timestamp) && year >= 2000 && year <= 2099 &&
           month >= 1 && month <= 12) {
-        return \`\${year}-\${String(month).padStart(2,"0")}\`;
+        return String(year) + "-" + String(month).padStart(2,"0");
       }
     }
   }
   if (typeof value === "number" && Number.isFinite(value)) {
     const date = XLSX.SSF.parse_date_code(value);
     if (date && date.y >= 2000 && date.y <= 2099 && date.m >= 1 && date.m <= 12) {
-      return \`\${date.y}-\${String(date.m).padStart(2,"0")}\`;
+      return String(date.y) + "-" + String(date.m).padStart(2,"0");
     }
   }
   const text = String(value ?? "").trim();
@@ -611,10 +611,11 @@ function nuprcMonthKey(value: unknown): string | null {
     const year = Number(iso[1]);
     const month = Number(iso[2]);
     const day = Number(iso[3] || "1");
-    const dateText = \`\${iso[1]}-\${String(month).padStart(2,"0")}-\${String(day).padStart(2,"0")}T00:00:00.000Z\`;
+    const dateText = iso[1] + "-" + String(month).padStart(2,"0") + "-" +
+      String(day).padStart(2,"0") + "T00:00:00.000Z";
     const parsed = new Date(dateText);
     if (!Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === dateText.slice(0,10)) {
-      return \`\${year}-\${String(month).padStart(2,"0")}\`;
+      return String(year) + "-" + String(month).padStart(2,"0");
     }
     return null;
   }
@@ -626,7 +627,7 @@ function nuprcMonthKey(value: unknown): string | null {
   const yearToken = named[2];
   const year = yearToken.length === 2 ? Number("20"+yearToken) : Number(yearToken);
   if (monthIndex < 0 || year < 2000 || year > 2099) return null;
-  return \`\${year}-\${String(monthIndex+1).padStart(2,"0")}\`;
+  return String(year) + "-" + String(monthIndex+1).padStart(2,"0");
 }
 
 function nuprcNonNegativeInteger(value: unknown): number | null {
