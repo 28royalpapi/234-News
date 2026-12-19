@@ -403,3 +403,12 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 - The review card now presents those existing reports beside the proposed article. Supporting and primary links require an explicit editor acknowledgement that the original article was checked for copied/syndicated reporting; the API enforces the acknowledgement too.
 - This change does not approve any production candidates. Live review queue at the time of the change: 49 pending candidates and 4 rejected candidates. Editorial review remains outstanding.
 - Regression coverage added for same-text copies across different domains, original-publisher provenance, and the editor acknowledgement rule. CI for this new commit remains to be observed before describing it as passed.
+
+
+## AI research source deduplication and review audit — 19 December 2026
+
+- The AI research evidence selector now compares both URL-derived syndication fingerprints and full-text content hashes. It retains the highest-ranked report and prevents a copied article under a different URL from entering the same brief as a second independent source.
+- Aliases from skipped copies are retained during selection so a transitive syndicated copy cannot re-enter the evidence set through a second fingerprint.
+- Editorial acceptance of supporting/primary story-link evidence now records the explicit original-reporting acknowledgement in the editorial decision audit reason, not only in the request payload.
+- Regression test added for different URL fingerprints with identical content and transitive syndicated aliases.
+- Refreshed production queue snapshot: 54 story-link candidates, 50 pending review and 4 rejected. No candidates were automatically approved.

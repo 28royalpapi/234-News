@@ -1123,7 +1123,15 @@ def review_story_link_candidate(
         story_id=story.id,
         decision="story_link_accept",
         editor_name=payload.reviewed_by.strip(),
-        reason="Candidate " + candidate_id + " accepted as " + payload.evidence_role + ": " + payload.review_note.strip(),
+        reason=(
+            "Candidate " + candidate_id + " accepted as " + payload.evidence_role +
+            (
+                "; editor confirmed the original reporting is not copied or syndicated."
+                if payload.publisher_independence_confirmed
+                else "; no independence acknowledgement required for this evidence role."
+            ) +
+            " Editorial note: " + payload.review_note.strip()
+        ),
     ))
     db.commit()
     return {

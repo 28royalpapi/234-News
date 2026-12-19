@@ -147,6 +147,39 @@ def validate_brief_payload(payload: Any, allowed_article_ids: set[str]) -> dict:
     }
 
 
+
+
+
+def _research_reporting_keys(article) -> set[str]:
+    """Return aliases for repeated article text and known syndication families."""
+    keys = set()
+    syndication_group = getattr(article, "syndication_group", None)
+    content_hash = getattr(article, "content_hash", None)
+    if syndication_group:
+        keys.add("syndication:" + str(syndication_group))
+    if content_hash:
+        keys.add("content-hash:" + str(content_hash))
+    if not keys:
+        keys.add("article:" + str(getattr(article, "id", "unknown")))
+    return keys
+
+
+def _deduplicate_research_rows(rows: list[tuple]) -> list[tuple]:
+    """Keep the best-ranked copy while merging all syndication and text aliases."""
+    selected = []
+    seen_keys = set()
+    for row in rows:
+        article = row[1]
+        keys = _research_reporting_keys(article)
+        duplicate = bool(seen_keys.intersection(keys))
+        # Add aliases even for a skipped duplicate so transitive copies are
+        # grouped with the original report rather than re-entering the brief.
+        seen_keys.update(keys)
+        if not duplicate:
+            selected.append(row)
+    return selected
+
+
 def _evidence_for_assignment(db: Session, assignment_id: str, limit: int = 6) -> list[dict]:
     rows = (
         db.query(ResearchFinding, Article, Source)
@@ -166,12 +199,9 @@ def _evidence_for_assignment(db: Session, assignment_id: str, limit: int = 6) ->
         .all()
     )
     selected = []
-    seen_groups = set()
+    rows = _deduplicate_research_rows(rows)
     for finding, article, source in rows:
         group = article.syndication_group or article.content_hash
-        if group in seen_groups:
-            continue
-        seen_groups.add(group)
         article_text = (article.text or "").strip()
         if not article_text:
             continue
