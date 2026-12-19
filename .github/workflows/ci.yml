@@ -708,6 +708,7 @@ jobs:
                   json={"decision":"accept","evidence_role":"supporting",
                         "editor_name":"CI Editor",
                         "reason":"The full text independently reports the same commission action."},
+                        "publisher_independence_confirmed": True,
               )
               assert accepted.status_code == 200, accepted.text
               assert accepted.json()["evidence_role"] == "supporting"
