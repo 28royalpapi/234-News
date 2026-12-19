@@ -6,6 +6,7 @@ from datetime import timezone
 
 from app.config import NEWSROOM_TZ, SPEAKING_RATE_WPM
 from app.services.editorial import resolve_theme
+from app.services.dedup import deduplicate_reporting_items
 
 from app.models import (
     Article, Evidence, Programme, ProgrammeOccurrence, ProgrammeSlot,
@@ -84,14 +85,7 @@ def generate_draft_rundown(db: Session, occurrence: ProgrammeOccurrence) -> Rund
         .limit(120)
         .all()
     )
-    candidates = []
-    seen_groups = set()
-    for finding, article in candidate_rows:
-        group = article.syndication_group or article.content_hash
-        if group in seen_groups:
-            continue
-        seen_groups.add(group)
-        candidates.append((finding, article))
+    candidates = deduplicate_reporting_items(candidate_rows, lambda row: row[1])
 
     # A time-balanced outline is not proof that verified material fills airtime.
     # Keep the entire duration marked as a content gap until editors approve scripts.

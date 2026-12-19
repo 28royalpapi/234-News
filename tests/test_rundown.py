@@ -137,3 +137,44 @@ def test_generated_rundown_links_deduplicated_source_candidates_without_claiming
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_rundown_readiness_blocks_empty_scripts_unverified_evidence_and_uncleared_visuals():
+    from types import SimpleNamespace
+    from app.services.rundown_review import assess_rundown_readiness
+    rundown = SimpleNamespace(target_duration_minutes=6, shortage_minutes=6)
+    segment = SimpleNamespace(id="s1",position=1,title="Lead report",duration_minutes=6,
+        narration="",target_narration_words=120,transition_instructions="Return to presenter.",
+        evidence_refs=["a1"],visual_cues=[{"asset_id":"v1"}])
+    result=assess_rundown_readiness(rundown,[segment],verified_article_ids=set(),
+        full_text_article_ids=set(),cleared_visual_ids=set(),interview_ready=False)
+    assert not result["ready"] and result["shortage_minutes"]==6
+    assert any("narration" in x.lower() for x in result["blockers"])
+    assert any("verified story" in x.lower() for x in result["blockers"])
+    assert any("rights-cleared" in x.lower() for x in result["blockers"])
+
+
+def test_rundown_readiness_passes_only_with_complete_script_verified_full_text_and_cleared_media():
+    from types import SimpleNamespace
+    from app.services.rundown_review import assess_rundown_readiness
+    rundown=SimpleNamespace(target_duration_minutes=6,shortage_minutes=6)
+    segment=SimpleNamespace(id="s1",position=1,title="Lead report",duration_minutes=6,
+        narration=" ".join(["verified"]*120),target_narration_words=120,
+        transition_instructions="Return to presenter.",evidence_refs=["a1"],visual_cues=[{"asset_id":"v1"}])
+    result=assess_rundown_readiness(rundown,[segment],verified_article_ids={"a1"},
+        full_text_article_ids={"a1"},cleared_visual_ids={"v1"},interview_ready=False)
+    assert result["ready"] and result["shortage_minutes"]==0 and result["blockers"]==[]
+
+
+def test_interview_rundown_segment_requires_confirmed_consented_technical_guest():
+    from types import SimpleNamespace
+    from app.services.rundown_review import assess_rundown_readiness
+    rundown=SimpleNamespace(target_duration_minutes=6,shortage_minutes=0)
+    segment=SimpleNamespace(id="s1",position=1,title="Interview or discussion",duration_minutes=6,
+        narration=" ".join(["introduction"]*50),target_narration_words=50,
+        transition_instructions="Introduce guest.",evidence_refs=["a1"],visual_cues=[{"asset_id":"v1"}])
+    result=assess_rundown_readiness(rundown,[segment],verified_article_ids={"a1"},
+        full_text_article_ids={"a1"},cleared_visual_ids={"v1"},interview_ready=False)
+    assert not result["ready"]
+    assert any("confirmed" in x.lower() and "guest" in x.lower() for x in result["blockers"])

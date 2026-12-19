@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>234 News — Producer Interview Room</title>
+<style>
+body{margin:0;background:#10161f;color:#eef3f8;font:16px system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:22px}
+h1{font-size:22px}.status{padding:12px;background:#202b38;border-radius:9px;margin:16px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.tile{background:#202b38;border-radius:12px;min-height:240px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+.tile video{width:100%;height:100%;object-fit:cover;position:absolute}
+.controls{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
+button{border:0;border-radius:8px;padding:12px 16px;background:#edf3fa;color:#111827;font-weight:600}
+button:disabled{opacity:.45}.notice{color:#b6c6d9;line-height:1.5}
+</style></head><body><main>
+<h1>234 News — Producer Interview Room</h1>
+<p class="notice">Producer access is temporary and room-scoped. Recording is disabled. Use the operator dashboard to admit guests or terminate the room.</p>
+<div id="producer-status" class="status" role="status" aria-live="polite">Checking producer access…</div>
+<div class="grid"><div id="producer-video" class="tile">Producer camera</div><div id="guest-video" class="tile">Guest / interview participants</div></div>
+<div class="controls"><button id="producer-mic" disabled>Mute microphone</button><button id="producer-camera" disabled>Turn camera off</button><button id="producer-leave" disabled>Leave room</button></div>
+<p class="notice">Recording: OFF. No recording or transcript is being created by this interface.</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.min.js"></script>
+<script src="/static/meeting-producer.js"></script>
+</body></html>

@@ -1,4 +1,10 @@
+import json
+
+import httpx
+
 from app.services.ollama import validate_brief_payload
+from app.services.llm_provider import OllamaStructuredProvider
+
 
 
 def test_brief_rejects_a_source_id_not_in_the_retrieved_evidence_set():
@@ -121,3 +127,91 @@ def test_each_specialist_desk_has_distinct_domain_reporting_guidance():
     assert any("upstream" in item for item in DESK_RESEARCH_GUIDANCE["energy-oil-gas"])
     assert any("actual generation" in item for item in DESK_RESEARCH_GUIDANCE["electricity-infrastructure"])
     assert any("delayed" in item for item in DESK_RESEARCH_GUIDANCE["financial-markets"])
+
+
+
+def test_ai_research_evidence_deduplicates_by_both_syndication_and_full_text():
+    from types import SimpleNamespace
+    from app.services.dedup import deduplicate_reporting_items
+
+    rows = [
+        ("finding-a", SimpleNamespace(
+            id="article-a", syndication_group="url-fingerprint-a",
+            content_hash="same-full-text",
+        ), "source-a"),
+        # Different URL-derived group, but the full article text is identical.
+        ("finding-b", SimpleNamespace(
+            id="article-b", syndication_group="url-fingerprint-b",
+            content_hash="same-full-text",
+        ), "source-b"),
+        # This row shares the skipped duplicate's syndication alias. The alias
+        # must still be remembered so a transitive copy cannot be reintroduced.
+        ("finding-c", SimpleNamespace(
+            id="article-c", syndication_group="url-fingerprint-b",
+            content_hash="edited-copy",
+        ), "source-c"),
+        ("finding-d", SimpleNamespace(
+            id="article-d", syndication_group="url-fingerprint-d",
+            content_hash="unique-full-text",
+        ), "source-d"),
+    ]
+
+    selected = deduplicate_reporting_items(rows, lambda row: row[1])
+    assert [row[1].id for row in selected] == ["article-a", "article-d"]
+
+
+async def test_ollama_provider_uses_json_mode_and_parses_the_model_response():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "content": json.dumps({
+                        "summary": "The official source published a new report.",
+                        "summary_source_ids": ["article-1"],
+                        "key_points": [],
+                        "open_questions": [],
+                        "conflicts": [],
+                    })
+                }
+            },
+        )
+
+    provider = OllamaStructuredProvider(
+        base_url="http://ollama-test:11434",
+        model="qwen3.5:4b",
+    )
+    messages = [{"role": "system", "content": "Return cited JSON."}]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await provider.complete_json(client, messages, temperature=0.1)
+
+    assert captured["url"] == "http://ollama-test:11434/api/chat"
+    assert captured["payload"]["model"] == "qwen3.5:4b"
+    assert captured["payload"]["stream"] is False
+    assert captured["payload"]["format"] == "json"
+    assert captured["payload"]["messages"] == messages
+    assert result["summary_source_ids"] == ["article-1"]
+
+
+async def test_ollama_provider_rejects_non_object_model_output():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"message": {"content": json.dumps(["not", "an", "object"])}},
+        )
+
+    provider = OllamaStructuredProvider(
+        base_url="http://ollama-test:11434",
+        model="qwen3.5:4b",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        try:
+            await provider.complete_json(client, [], temperature=0.1)
+        except ValueError as exc:
+            assert "JSON object" in str(exc)
+        else:
+            raise AssertionError("The provider must reject non-object responses")

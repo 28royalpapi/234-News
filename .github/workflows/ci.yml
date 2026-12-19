@@ -21,9 +21,9 @@ jobs:
           deno-version: v2.x
       - name: Validate autonomous worker source and core tests
         run: |
-          deno check supabase/functions/newsroom-worker/worker_core.ts
-          deno test supabase/functions/newsroom-worker/worker_core_test.ts
-          deno check supabase/functions/newsroom-worker/index.ts
+          deno check --allow-import=cdn.sheetjs.com supabase/functions/newsroom-worker/worker_core.ts
+          deno test --allow-import=cdn.sheetjs.com supabase/functions/newsroom-worker/worker_core_test.ts
+          deno check --allow-import=cdn.sheetjs.com --allow-import=esm.sh supabase/functions/newsroom-worker/index.ts
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -35,7 +35,12 @@ jobs:
       - name: Run unit tests
         run: pytest -q
       - name: Validate dashboard JavaScript
-        run: node --check app/static/app.js
+        run: |
+          node --check app/static/app.js
+          node --check app/static/guest-relations.js
+          node --check app/static/guest-meeting.js
+          node --check app/static/meeting-producer.js
+          node --check app/static/story-link-review.js
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
@@ -48,7 +53,9 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
+          from datetime import datetime, timezone
           from fastapi.testclient import TestClient
+          from app.db import SessionLocal
           from app.main import app
 
           assert app.title == "234 Newsroom API"
@@ -64,8 +71,12 @@ jobs:
           assert "/api/articles/{article_id}/dossier" in paths
           assert "/api/briefs" in paths
           assert "/api/research-pipeline" in paths
+          assert "/api/research-readiness" in paths
           assert "/api/occurrences/{occurrence_id}/research-status" in paths
           assert "/api/visual-assets/{asset_id}" in paths
+          assert "/api/visual-assets/{asset_id}/review" in paths
+          assert "/api/evidence/{evidence_id}/review" in paths
+          assert "/api/evidence/{evidence_id}/resolve-contradiction" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
           assert "/api/stories/{story_id}/editorial-decision" in paths
           assert "/api/stories/{story_id}/verify" in paths
@@ -78,12 +89,60 @@ jobs:
           assert "/api/rundowns" in paths
           assert "/api/visual-assets" in paths
           assert "/api/source-health" in paths
+          assert "/api/observations" in paths
+          assert "/api/observation-feeds" in paths
+          assert "/api/observations/{observation_id}/review" in paths
+          assert "/api/observations/{observation_id}/review-history" in paths
+          assert "/api/story-link-candidates/{candidate_id}/review" in paths
+          assert "/api/story-link-candidates" in paths
+          assert "/api/guest-relations/summary" in paths
+          assert "/api/guest-relations/discover" in paths
+          assert "/api/guest-relations/guests/{guest_id}/research" in paths
+          assert "/api/guest-relations/guests" in paths
+          assert "/api/guest-relations/invitations" in paths
+          assert "/api/guest-relations/mailbox/poll" in paths
+          assert "/api/guest-relations/interviews" in paths
+          assert "/api/guest-relations/interviews/{interview_id}/attendance" in paths
+          assert "/api/guest-relations/meeting-rooms" in paths
+          assert "/api/guest-relations/responses" in paths
+          assert "/api/guest-relations/meeting-rooms/{room_id}/guests" in paths
+          assert "/api/guest-relations/responses/{response_id}/time-options" in paths
+          assert "/api/guest-relations/responses/{response_id}/review" in paths
+          assert "/api/guest-relations/webhooks/livekit" in paths
+          assert "/api/guest-relations/producer/interview/{room_id}" in paths
+          assert "/api/guest-relations/guest/interview/{access_code}" in paths
+          assert "/api/guest-relations/public/meeting-access/{access_code}/token" in paths
+          assert "/api/guest-relations/meeting-rooms/{room_id}/end" in paths
+          assert "/api/guest-relations/meeting-rooms/{room_id}/producer-link" in paths
+          assert "/api/guest-relations/meeting-rooms/{room_id}/admit/{guest_id}" in paths
+          assert "/api/guest-relations/interviews/{interview_id}/meeting-room" in paths
+          assert "/api/guest-relations/interviews/{interview_id}/editorial-approval" in paths
 
           dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
           dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
+          guest_dashboard_js = Path("app/static/guest-relations.js").read_text(encoding="utf-8")
+          story_link_review_js = Path("app/static/story-link-review.js").read_text(encoding="utf-8")
+          guest_meeting_js = Path("app/static/guest-meeting.js").read_text(encoding="utf-8")
+          producer_meeting_js = Path("app/static/meeting-producer.js").read_text(encoding="utf-8")
           for panel_id in ("weekly-timetable", "pipeline", "rundowns", "archives",
-                           "story-dossiers", "briefs", "findings", "visuals", "sources"):
+                           "story-dossiers", "briefs", "findings", "visuals", "sources", "guest-relations"):
               assert f'id="{panel_id}"' in dashboard_html
+          assert "refreshGuestRelations" in guest_dashboard_js
+          assert "refreshStoryLinkCandidates" in story_link_review_js
+          assert "resolve-contradiction" in dashboard_js
+          assert "review-observation" in dashboard_js
+          assert "review-guest-response" in guest_dashboard_js
+          assert "record-guest-time" in guest_dashboard_js
+          assert "confirm-guest-booking" in guest_dashboard_js
+          assert "meeting-room" in guest_dashboard_js
+          assert "waiting_for_host" in guest_meeting_js
+          assert "LivekitClient" in producer_meeting_js
+          assert "guest-discovery-form" in dashboard_html
+          assert "guest-responses" in dashboard_html
+          assert "interview-proposal-form" in dashboard_html
+          assert "meeting-room-links" in dashboard_html
+          assert Path("app/static/guest-meeting.html").exists()
+          assert Path("app/static/meeting-producer.html").exists()
           for renderer in ("renderWeeklyTimetable", "renderResearchPipeline",
                            "renderRundowns", "renderArchives", "renderSavedVisualAssets",
                            "renderSelectedDossier"):
@@ -99,6 +158,10 @@ jobs:
               assert health.json()["worker"]["enabled"] is False
               assert health.json()["worker"]["state"] == "disabled"
               assert health.json()["autonomous_worker"]["state"] == "not_configured"
+              ai_readiness = client.get("/api/research-readiness")
+              assert ai_readiness.status_code == 200, ai_readiness.text
+              assert ai_readiness.json()["llm"]["status"] == "not_configured"
+              assert ai_readiness.json()["llm"]["ready"] is False
               assert client.get("/").status_code == 200
               programmes = client.get("/api/programmes").json()
               assert len(programmes) == 91
@@ -122,7 +185,7 @@ jobs:
                   "scope": desk["scope"], "active": desk["active"],
               })
               assert desk_update.status_code == 200
-              source = client.get("/api/sources").json()[0]
+              source = next(row for row in client.get("/api/sources").json() if row["authority_level"] in ("primary", "regulator"))
               source_update = client.patch(f"/api/sources/{source['id']}", json={
                   "active": source["active"],
                   "crawl_interval_minutes": source["crawl_interval_minutes"],
@@ -131,9 +194,9 @@ jobs:
               assert source_update.status_code == 200
               observation_response = client.post("/api/observations", json={
                   "source_id": source["id"],
-                  "metric_name": "CI source freshness observation",
-                  "value_text": "Test observation",
-                  "unit": "sample",
+                  "metric_name": "exchange_rate_ngn_usd",
+                  "value_text": "1455",
+                  "unit": "NGN per USD",
                   "reference_period": "2026-12-10",
                   "source_url": source["url"],
                   "published_at": "2026-12-10T07:00:00+00:00",
@@ -141,6 +204,8 @@ jobs:
                   "reported_delay_minutes": 0,
               })
               assert observation_response.status_code == 200, observation_response.text
+              assert observation_response.json()["publication_timestamp_precision"] == "timestamp"
+              assert observation_response.json()["ingestion_method"] == "editorial_entry"
               assert observation_response.json()["freshness_classification"] == "stale"
               observation_rows = client.get("/api/observations?limit=5").json()
               persisted_observation = next(
@@ -148,6 +213,124 @@ jobs:
               )
               assert persisted_observation["freshness_classification"] == "stale"
               assert persisted_observation["freshness"]["classification"] == "stale"
+              assert persisted_observation["review_status"] == "awaiting_editorial_verification"
+
+              primary_review = client.post(
+                  f"/api/observations/{observation_response.json()['id']}/review",
+                  json={
+                      "decision": "verify",
+                      "reviewer_name": "CI Data Editor",
+                      "source_page_checked": True,
+                      "metric_label_checked": True,
+                      "unit_checked": True,
+                      "reference_period_checked": True,
+                      "review_note": "Checked the registered primary source page, metric definition, unit and reporting period.",
+                  },
+              )
+              assert primary_review.status_code == 200, primary_review.text
+              assert primary_review.json()["verified"] is True
+              review_history = client.get(
+                  f"/api/observations/{observation_response.json()['id']}/review-history"
+              )
+              assert review_history.status_code == 200
+              assert len(review_history.json()) == 1
+              feed_status = client.get("/api/observation-feeds")
+              assert feed_status.status_code == 200, feed_status.text
+              assert isinstance(feed_status.json(), list)
+              assert review_history.json()[0]["reviewer_name"] == "CI Data Editor"
+              assert review_history.json()[0]["decision"] == "verified"
+
+              # Secondary data is not verified from one publisher alone. A
+              # matching figure from a different registered domain is required.
+              from app.models import Source
+              db = SessionLocal()
+              try:
+                  secondary_a = Source(
+                      name="CI Secondary Market A", url="https://market-a.ci.example/",
+                      source_type="news_publisher", category="finance",
+                      authority_level="secondary",
+                  )
+                  secondary_b = Source(
+                      name="CI Secondary Market B", url="https://market-b.ci.example/",
+                      source_type="news_publisher", category="finance",
+                      authority_level="secondary",
+                  )
+                  db.add_all([secondary_a, secondary_b])
+                  db.commit()
+                  secondary_a_id, secondary_b_id = secondary_a.id, secondary_b.id
+              finally:
+                  db.close()
+              secondary_a_observation = client.post("/api/observations", json={
+                  "source_id": secondary_a_id,
+                  "metric_name": "CI independently reported exchange rate",
+                  "value_text": "1,455",
+                  "unit": "NGN per USD",
+                  "reference_period": "11 December 2026",
+                  "source_url": "https://market-a.ci.example/rate",
+                  "published_at": datetime.now(timezone.utc).isoformat(),
+                  "freshness_window_minutes": 1440,
+              })
+              secondary_b_observation = client.post("/api/observations", json={
+                  "source_id": secondary_b_id,
+                  "metric_name": "CI independently reported exchange rate",
+                  "value_text": "1455",
+                  "unit": "NGN per USD",
+                  "reference_period": "11 December 2026",
+                  "source_url": "https://market-b.ci.example/rate",
+                  "published_at": datetime.now(timezone.utc).isoformat(),
+                  "freshness_window_minutes": 1440,
+              })
+              assert secondary_a_observation.status_code == 200
+              assert secondary_b_observation.status_code == 200
+              review_payload = {
+                  "decision": "verify",
+                  "reviewer_name": "CI Data Editor",
+                  "source_page_checked": True,
+                  "metric_label_checked": True,
+                  "unit_checked": True,
+                  "reference_period_checked": True,
+                  "corroborating_source_checked": True,
+                  "review_note": "Compared two independent publishers and confirmed the same value, unit and period.",
+              }
+              single_source_review = client.post(
+                  f"/api/observations/{secondary_a_observation.json()['id']}/review",
+                  json=review_payload,
+              )
+              assert single_source_review.status_code == 409
+              review_payload["corroborating_observation_id"] = secondary_b_observation.json()["id"]
+              corroborated_review = client.post(
+                  f"/api/observations/{secondary_a_observation.json()['id']}/review",
+                  json=review_payload,
+              )
+              assert corroborated_review.status_code == 200, corroborated_review.text
+              assert corroborated_review.json()["verified"] is True
+              assert corroborated_review.json()["corroborating_observation_id"] == secondary_b_observation.json()["id"]
+              secondary_rows = client.get("/api/observations?limit=100").json()
+              secondary_a_row = next(row for row in secondary_rows if row["id"] == secondary_a_observation.json()["id"])
+              secondary_b_row = next(row for row in secondary_rows if row["id"] == secondary_b_observation.json()["id"])
+              assert secondary_a_row["review_status"] == "verified"
+              assert secondary_b_row["review_status"] == "awaiting_editorial_verification"
+
+              rejected_corroborator = client.post(
+                  f"/api/observations/{secondary_b_observation.json()['id']}/review",
+                  json={
+                      "decision": "reject",
+                      "reviewer_name": "CI Data Editor",
+                      "review_note": "The second source page did not support the submitted value after rechecking.",
+                  },
+              )
+              assert rejected_corroborator.status_code == 200, rejected_corroborator.text
+              assert rejected_corroborator.json()["verified"] is False
+              after_rejection = client.get("/api/observations?limit=100").json()
+              revoked_primary = next(row for row in after_rejection if row["id"] == secondary_a_observation.json()["id"])
+              # A previously verified record whose supporting observation was
+              # rejected retains its audit trail, but is no longer verified.
+              assert revoked_primary["review_status"] == "review_recorded_not_verified"
+              revoked_history = client.get(
+                  f"/api/observations/{secondary_a_observation.json()['id']}/review-history"
+              )
+              assert len(revoked_history.json()) == 2
+              assert revoked_history.json()[0]["decision"] == "rejected"
               occurrence_rows = client.get("/api/occurrences?days=8").json()
               task_rows = client.get("/api/tasks?limit=500").json()
               assignment_rows = client.get("/api/assignments?limit=500").json()
@@ -290,22 +473,68 @@ jobs:
               })
               assert visual.status_code == 200
               asset_id = visual.json()["id"]
-              denied = client.patch(
-                  f"/api/visual-assets/{asset_id}",
-                  json={"reuse_approved": True}
-              )
-              assert denied.status_code == 409
-              cleared = client.patch(
+              metadata = client.patch(
                   f"/api/visual-assets/{asset_id}",
                   json={
                       "licence_status": "cc_by",
                       "license_url": "https://creativecommons.org/licenses/by/4.0/",
                       "attribution_requirements": "Credit the creator; retain CC BY 4.0 attribution.",
-                      "reuse_approved": True,
                   },
               )
-              assert cleared.status_code == 200
+              assert metadata.status_code == 200
+              denied = client.patch(
+                  f"/api/visual-assets/{asset_id}",
+                  json={"reuse_approved": True}
+              )
+              assert denied.status_code == 409
+              incomplete_review = client.post(
+                  f"/api/visual-assets/{asset_id}/review",
+                  json={
+                      "decision": "approve",
+                      "reviewer_name": "CI Rights Editor",
+                      "source_page_checked": True,
+                      "licence_checked": True,
+                      "attribution_checked": False,
+                      "event_relevance_checked": True,
+                      "event_date_checked_or_unavailable": True,
+                      "notes": "Deliberately incomplete checklist must be rejected.",
+                  },
+              )
+              assert incomplete_review.status_code == 409
+              cleared = client.post(
+                  f"/api/visual-assets/{asset_id}/review",
+                  json={
+                      "decision": "approve",
+                      "reviewer_name": "CI Rights Editor",
+                      "source_page_checked": True,
+                      "licence_checked": True,
+                      "attribution_checked": True,
+                      "event_relevance_checked": True,
+                      "event_date_checked_or_unavailable": True,
+                      "notes": "CI confirms source, licence, attribution, relevance and date checks.",
+                  },
+              )
+              assert cleared.status_code == 200, cleared.text
               assert cleared.json()["reuse_approved"] is True
+              assert cleared.json()["illustrative_only"] is True
+              history = client.get(f"/api/visual-assets/{asset_id}/rights-history")
+              assert history.status_code == 200
+              assert len(history.json()) == 1
+              assert history.json()[0]["reviewer"] == "CI Rights Editor"
+              assert history.json()[0]["attribution_checked"] is True
+              revoked = client.patch(
+                  f"/api/visual-assets/{asset_id}",
+                  json={
+                      "attribution_requirements": "Updated terms require a new rights review.",
+                      "reviewed_by": "CI Rights Editor",
+                      "review_note": "Prior clearance revoked because the source attribution terms changed.",
+                  },
+              )
+              assert revoked.status_code == 200
+              assert revoked.json()["reuse_approved"] is False
+              history_after_revoke = client.get(f"/api/visual-assets/{asset_id}/rights-history")
+              assert len(history_after_revoke.json()) == 2
+              assert history_after_revoke.json()[0]["decision"] == "revoked"
               assert client.get("/api/briefs").status_code == 200
               source_health = client.get("/api/source-health")
               assert source_health.status_code == 200
@@ -314,7 +543,8 @@ jobs:
 
               from datetime import datetime, timezone
               from app.db import SessionLocal
-              from app.models import Article, Source
+              from app.models import Article, Evidence, Source, StoryLinkCandidate
+              from app.db import SessionLocal
               db = SessionLocal()
               try:
                   source = Source(
@@ -349,12 +579,158 @@ jobs:
               assert dossier.status_code == 200
               assert len(dossier.json()["evidence"]) == 1
               assert "commission published" in dossier.json()["evidence"][0]["evidence_excerpt"].lower()
+
+              # Candidate-link rejection must retain the source as a separate,
+              # unverified dossier rather than merge unrelated reporting.
+              db = SessionLocal()
+              try:
+                  rejected_source = Source(
+                      name="Candidate Reject CI Source", url="https://candidate-reject.example/",
+                      source_type="news_publisher", category="general",
+                      authority_level="secondary",
+                  )
+                  accepted_source = Source(
+                      name="Candidate Accept CI Source", url="https://candidate-accept.example/",
+                      source_type="news_publisher", category="general",
+                      authority_level="secondary",
+                  )
+                  db.add_all([rejected_source, accepted_source])
+                  db.flush()
+                  rejected_article = Article(
+                      source_id=rejected_source.id,
+                      title="Separate report on an unrelated public works dispute",
+                      canonical_url="https://candidate-reject.example/unrelated",
+                      original_url="https://candidate-reject.example/unrelated",
+                      publisher=rejected_source.name,
+                      retrieved_at=datetime.now(timezone.utc),
+                      text=(
+                          "The state transport commission opened a separate public works dispute after "
+                          "residents challenged the location and procurement process for a proposed bridge. "
+                          "The report describes the community petition, the contractor response, the route "
+                          "assessment, the environmental objections and the commission's public hearing. "
+                          "It records statements from residents and local engineers and explains that the "
+                          "matter concerns a different project from the national infrastructure report. "
+                          "The commission said it would publish a separate technical assessment after the "
+                          "hearing and invited affected communities to submit supporting documents."
+                      ),
+                      content_hash="e" * 64,
+                      title_signature="f" * 64,
+                  )
+                  accepted_article = Article(
+                      source_id=accepted_source.id,
+                      title="Independent follow-up report on the commission's infrastructure report",
+                      canonical_url="https://candidate-accept.example/independent",
+                      original_url="https://candidate-accept.example/independent",
+                      publisher=accepted_source.name,
+                      retrieved_at=datetime.now(timezone.utc),
+                      text=(
+                          "A second publisher independently examined the federal commission's infrastructure "
+                          "report and interviewed engineers who reviewed the same project documents. The "
+                          "article describes the commission's published findings, the project locations, "
+                          "the procurement schedule and the technical recommendations in the report. It "
+                          "quotes the commission's public statement and compares the same dates and figures "
+                          "with the original document. The report also explains which recommendations remain "
+                          "under review and identifies the agency responsible for the next implementation "
+                          "stage. It is a full article, not a feed summary or a syndicated copy."
+                      ),
+                      content_hash="a" * 64,
+                      title_signature="b" * 64,
+                  )
+                  db.add_all([rejected_article, accepted_article])
+                  db.flush()
+                  rejected_candidate = Evidence(
+                      story_id=dossier_id, article_id=rejected_article.id,
+                      claim_text="POTENTIAL RELATED REPORT — editor decision required.",
+                      evidence_excerpt=rejected_article.text,
+                      source_url=rejected_article.original_url,
+                      evidence_role="candidate_link",
+                      independent_source_key="candidate-reject-independent",
+                  )
+                  accepted_candidate = Evidence(
+                      story_id=dossier_id, article_id=accepted_article.id,
+                      claim_text="POTENTIAL RELATED REPORT — editor decision required.",
+                      evidence_excerpt=accepted_article.text,
+                      source_url=accepted_article.original_url,
+                      evidence_role="candidate_link",
+                      independent_source_key="candidate-accept-independent",
+                  )
+                  rejected_link = StoryLinkCandidate(
+                      candidate_story_id=dossier_id,
+                      candidate_article_id=rejected_article.id,
+                      match_score=82,
+                      match_reason="Synthetic candidate for CI queue review.",
+                      status="pending_review",
+                  )
+                  accepted_link = StoryLinkCandidate(
+                      candidate_story_id=dossier_id,
+                      candidate_article_id=accepted_article.id,
+                      match_score=86,
+                      match_reason="Synthetic candidate for CI queue review.",
+                      status="pending_review",
+                  )
+                  db.add_all([rejected_candidate, accepted_candidate, rejected_link, accepted_link])
+                  db.commit()
+                  rejected_candidate_id = rejected_candidate.id
+                  accepted_candidate_id = accepted_candidate.id
+                  rejected_link_id = rejected_link.id
+                  accepted_link_id = accepted_link.id
+              finally:
+                  db.close()
+
+              queued_candidates = client.get("/api/story-link-candidates?status=pending_review")
+              assert queued_candidates.status_code == 200
+              assert any(row["id"] == rejected_link_id for row in queued_candidates.json())
+              rejected = client.post(
+                  f"/api/story-link-candidates/{rejected_link_id}/review",
+                  json={"decision":"reject","reviewed_by":"CI Editor",
+                        "review_note":"The reports concern different events and must remain separate."},
+              )
+              assert rejected.status_code == 200, rejected.text
+              assert rejected.json()["decision"] == "rejected"
+              assert rejected.json()["verification_status_unchanged"] is True
+              separate_story_id = rejected.json()["separate_dossier_story_id"]
+              rejected_queue_row = next(
+                  row for row in client.get("/api/story-link-candidates?status=all").json()
+                  if row["id"] == rejected_link_id
+              )
+              assert rejected_queue_row["status"] == "rejected"
+              rejected_evidence = client.get(f"/api/dossiers/{dossier_id}").json()
+              assert any(row["id"] == rejected_candidate_id and row["evidence_role"] == "rejected_candidate"
+                         for row in rejected_evidence["evidence"])
+              assert separate_story_id and separate_story_id != dossier_id
+              separate_dossier = client.get(f"/api/dossiers/{separate_story_id}")
+              assert separate_dossier.status_code == 200
+              assert separate_dossier.json()["story"]["verification_status"] == "unverified"
+
               blocked_approval = client.post(
                   f"/api/stories/{dossier_id}/editorial-decision",
                   json={"decision": "approve", "editor_name": "CI Editor",
                         "reason": "Cannot approve an unverified story."},
               )
               assert blocked_approval.status_code == 409
+              accepted = client.post(
+                  f"/api/story-link-candidates/{accepted_link_id}/review",
+                  json={
+                      "decision":"accept",
+                      "reviewed_by":"CI Editor",
+                      "review_note":"The full text independently reports the same commission action and its original reporting was checked.",
+                      "evidence_role":"supporting",
+                      "publisher_independence_confirmed": True,
+                  },
+              )
+              assert accepted.status_code == 200, accepted.text
+              assert accepted.json()["decision"] == "accepted"
+              assert accepted.json()["evidence_linked"] is True
+              assert accepted.json()["verification_status"] in ("developing", "corroborated")
+              accepted_dossier = client.get(f"/api/dossiers/{dossier_id}")
+              assert accepted_dossier.status_code == 200
+              assert any(row["id"] == accepted_candidate_id and row["evidence_role"] == "supporting"
+                         for row in accepted_dossier.json()["evidence"])
+              accepted_queue_row = next(
+                  row for row in client.get("/api/story-link-candidates?status=all").json()
+                  if row["id"] == accepted_link_id
+              )
+              assert accepted_queue_row["status"] == "accepted"
               held = client.post(
                   f"/api/stories/{dossier_id}/editorial-decision",
                   json={"decision": "hold", "editor_name": "CI Editor",
@@ -362,7 +738,7 @@ jobs:
               )
               assert held.status_code == 200, held.text
               updated_dossier = client.get(f"/api/dossiers/{dossier_id}")
-              assert updated_dossier.json()["editorial_decisions"][0]["decision"] == "hold"
+              assert updated_dossier.json()["editorial_decisions"][-1]["decision"] == "hold"
               assert updated_dossier.json()["story"]["editorial_status"] == "on_hold"
               verification = client.post(
                   f"/api/stories/{dossier_id}/verify", json={"status":"developing"}

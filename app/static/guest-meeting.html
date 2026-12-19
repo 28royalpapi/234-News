@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>234 News — Guest Interview</title>
+  <style>
+    body{margin:0;background:#10161f;color:#eef3f8;font:16px system-ui,sans-serif}
+    main{max-width:1100px;margin:auto;padding:22px}
+    h1{font-size:22px}
+    .notice{color:#b6c6d9;line-height:1.5}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+    .tile{background:#202b38;border-radius:12px;min-height:240px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+    .tile video{width:100%;height:100%;object-fit:cover;position:absolute}
+    .controls{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
+    button{border:0;border-radius:8px;padding:12px 16px;background:#edf3fa;color:#111827;font-weight:600}
+    button:disabled{opacity:.45}
+    .status{padding:12px;background:#202b38;border-radius:9px;margin:16px 0}
+    .meta{display:flex;gap:18px;flex-wrap:wrap;color:#c4d1df}
+  </style>
+</head>
+<body data-access-code="__ACCESS_CODE__">
+  <main>
+    <h1>234 News — Remote Guest Interview</h1>
+    <p class="notice">You are joining a remote interview with 234 News. This meeting currently uses a human producer. The AI interviewer is not active in this meeting. The meeting service does not record this call. Do not share this private join link.</p>
+    <div id="meeting-status" class="status" role="status" aria-live="polite">Your secure invitation is ready. Select Join interview when you are ready.</div>
+    <div class="grid">
+      <div id="local-video" class="tile">Your camera</div>
+      <div id="remote-video" class="tile">Presenter / producer</div>
+    </div>
+    <div class="controls">
+      <button id="start-call" type="button">Join interview</button>
+      <button id="mic-toggle" type="button" disabled>Mute microphone</button>
+      <button id="camera-toggle" type="button" disabled>Turn camera off</button>
+      <button id="leave-call" type="button" disabled>Leave interview</button>
+    </div>
+    <div class="meta"><span>Duration: <strong id="call-duration">00:00</strong></span><span>Recording: OFF</span></div>
+    <p class="notice">Microphone and camera access begin only after you press Join. Leaving the call does not cancel the interview; contact the producer if you need to reschedule.</p>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.min.js"></script>
+  <script src="/static/guest-meeting.js"></script>
+</body>
+</html>

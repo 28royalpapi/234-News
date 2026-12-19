@@ -1,3 +1,12 @@
+// @deno-types="./xlsx.d.ts"
+import * as XLSX from "npm:xlsx@0.18.5";
+import { unzipSync } from "npm:fflate@0.8.2";
+
+export function truncateCodePoints(value: string, maxCodePoints: number): string {
+  const limit = Math.max(0, Math.floor(maxCodePoints));
+  return Array.from(value || "").slice(0, limit).join("");
+}
+
 export type FeedCandidate = {
   title: string;
   url: string;
@@ -101,6 +110,75 @@ export function canonicaliseUrl(raw: string): string {
   }
   if (parsed.pathname.length > 1) parsed.pathname = parsed.pathname.replace(/\/$/, "");
   return parsed.toString();
+}
+
+/** Normalise an article URL to its publisher host for source-independence checks. */
+export function canonicalPublisherHost(raw: string): string {
+  try {
+    const parsed = new URL(String(raw || ""));
+    if (!["http:","https:"].includes(parsed.protocol)) return "";
+    return parsed.hostname.toLowerCase().replace(/^www\./,"").replace(/\.$/,"");
+  } catch {
+    return "";
+  }
+}
+
+type PublisherReportingIdentity = {
+  source_id?: string | null;
+  publisher?: string | null;
+  syndication_group?: string | null;
+  content_hash?: string | null;
+  original_url?: string | null;
+  canonical_url?: string | null;
+  original_publisher_url?: string | null;
+  feed_summary?: boolean;
+};
+
+function reportingIdentityKeys(article: PublisherReportingIdentity): Set<string> {
+  const keys = new Set<string>();
+  if (article.feed_summary) return keys;
+  if (article.source_id) keys.add("source:" + article.source_id.trim());
+  const publisher = String(article.publisher || "").normalize("NFKC")
+    .toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  if (publisher && !["unknown", "unknown publisher", "n a", "na"].includes(publisher)) {
+    keys.add("publisher:" + publisher);
+  }
+  if (article.syndication_group) keys.add("syndication:" + article.syndication_group);
+  if (article.content_hash) keys.add("content:" + article.content_hash);
+  for (const raw of [
+    article.original_publisher_url,
+    article.original_url,
+    article.canonical_url,
+  ]) {
+    const host = canonicalPublisherHost(String(raw || ""));
+    if (host) keys.add("host:" + host);
+  }
+  return keys;
+}
+
+/** Treat a publisher, its syndication copies and identical full text as one reporting origin. */
+export function sharesPublisherReportingGroup(
+  first: PublisherReportingIdentity,
+  second: PublisherReportingIdentity,
+): boolean {
+  if (first.feed_summary || second.feed_summary) return false;
+  const firstKeys = reportingIdentityKeys(first);
+  const secondKeys = reportingIdentityKeys(second);
+  for (const key of firstKeys) if (secondKeys.has(key)) return true;
+  return false;
+}
+
+/** Only complete article pages can enter the independent story-link candidate queue. */
+export function isEligibleStoryLinkArticle(
+  title: string,
+  url: string,
+  body: string,
+  feedSummary: boolean,
+): boolean {
+  if (feedSummary) return false;
+  const wordCount = String(body || "").trim().split(/\s+/).filter(Boolean).length;
+  if (wordCount < 60) return false;
+  return isLikelyArticleCandidate(title, url, url);
 }
 
 export function scoreForDesk(title: string, body: string, keywords: unknown): {
@@ -230,6 +308,33 @@ export function commonsCandidateRelevanceScore(
   return overlap;
 }
 
+/**
+ * Conservative syndicated-copy similarity. This is a grouping hint, not a
+ * statement that two outlets are independent or that a claim is true.
+ */
+export function syndicationTextSimilarity(left: string, right: string): number {
+  const shingles = (value: string): Set<string> => {
+    const tokens = (value || "").toLowerCase().normalize("NFKC")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim().split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 1800);
+    const result = new Set<string>();
+    if (tokens.length < 12) return result;
+    for (let index = 0; index <= tokens.length - 5; index++) {
+      result.add(tokens.slice(index, index + 5).join(" "));
+    }
+    return result;
+  };
+  const a = shingles(left);
+  const b = shingles(right);
+  if (!a.size || !b.size) return 0;
+  let intersection = 0;
+  for (const item of a) if (b.has(item)) intersection++;
+  const union = a.size + b.size - intersection;
+  return union ? intersection / union : 0;
+}
+
 export function buildVisualCue(asset: Record<string, unknown>, position: number): Record<string, unknown> {
   const mediaType = String(asset.media_type || "image");
   const approved = asset.reuse_approved === true &&
@@ -269,6 +374,18 @@ export function mapCommonsLicence(name: string, url: string, copyrighted: string
   return name || url ? "licence_identified_review_required" : "unknown";
 }
 
+
+export function observationFeedPollIntervalMinutes(
+  configuredMinutes: number | null | undefined,
+  hasPreviousError: boolean,
+): number {
+  const configured = Number(configuredMinutes || 1440);
+  const normalInterval = Number.isFinite(configured)
+    ? Math.max(60, Math.floor(configured))
+    : 1440;
+  // A failed daily feed should retry hourly instead of sleeping for another day.
+  return hasPreviousError ? Math.min(normalInterval, 60) : normalInterval;
+}
 
 export function boundedRetryDelayMs(retryAfter: string | null, attempt: number): number {
   if (attempt < 0 || attempt > 1) return 0;
@@ -345,6 +462,24 @@ export function extractObservationCandidates(
         ? "million barrels per day" : "barrels per day",
     },
     {
+      metric: "nuprc_rig_count_total",
+      categories: ["energy"],
+      pattern: /\b(\d{1,3})\s+rigs?\s+(?:(?:were|are|currently)\s+)?in (?:the )?country\b/i,
+      unit: () => "rigs",
+    },
+    {
+      metric: "nuprc_rig_count_total",
+      categories: ["energy"],
+      pattern: /\brig count\b[^.!?]{0,100}?\b(?:stands at|is|reached|was)\s+(\d{1,3})\b/i,
+      unit: () => "rigs",
+    },
+    {
+      metric: "nuprc_rig_count_active",
+      categories: ["energy"],
+      pattern: /\brig(?:s)?\b[^.!?]{0,120}?\b(\d{1,3})\s+(?:(?:(?:out )?of which|were|are)(?:\s+currently)?\s+)?(?:currently\s+)?active\b/i,
+      unit: () => "rigs",
+    },
+    {
       metric: "electricity_generation",
       categories: ["electricity"],
       pattern: /\b(?:grid generation|power generation|electricity generation|available generation capacity)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(MW|megawatts)\b/i,
@@ -363,6 +498,67 @@ export function extractObservationCandidates(
       pattern: /\b(?:NGX All[- ]Share Index|All[- ]Share Index|ASI)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(index points|points|pts)\b/i,
       unit: () => "index points",
     },
+    {
+      metric: "public_debt",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bpublic (?:sector )?debt\b[^.!?]{0,120}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(trillion|trn|billion|bn)\b/i,
+      unit: (raw) => raw.toLowerCase().startsWith("tr") ? "NGN trillion" : "NGN billion",
+    },
+    {
+      metric: "external_reserves_usd",
+      categories: ["economy", "finance", "markets"],
+      pattern: /\b(?:gross )?(?:external|foreign exchange) reserves\b[^.!?]{0,100}?\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(billion|bn|million|mn)\b/i,
+      unit: (raw) => raw.toLowerCase().startsWith("b") ? "USD billion" : "USD million",
+    },
+    {
+      metric: "unemployment_rate",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bunemployment rate\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
+      unit: () => "%",
+    },
+    {
+      metric: "poverty_rate",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bpoverty rate\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(%|per cent|percent)(?![A-Za-z])/i,
+      unit: () => "%",
+    },
+    {
+      metric: "exchange_rate_ngn_usd",
+      categories: ["economy", "finance", "markets"],
+      pattern: /\b(?:exchange rate|naira (?:traded|stood|weakened|strengthened|exchanged))\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,4}(?:,\d{3})*(?:\.\d+)?)\s*(?:per|\/)\s*(?:US ?\$?|USD|dollar)\b/i,
+      unit: () => "NGN per USD",
+    },
+    {
+      metric: "petrol_pump_price",
+      categories: ["energy", "economy", "business"],
+      pattern: /\b(?:petrol|PMS)\s+(?:pump\s+)?price\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)(?:\s*(?:per\s+litre|\/\s*litre))?/i,
+      unit: () => "NGN per litre",
+    },
+    {
+      metric: "electricity_tariff_ngn_kwh",
+      categories: ["electricity", "finance", "business"],
+      pattern: /\b(?:electricity|power) tariff\b[^.!?]{0,100}?(?:₦|NGN|N)\s*(\d{1,3}(?:\.\d+)?)\s*(?:\/\s*kWh|per\s+kWh|per\s+kilowatt.hour)\b/i,
+      unit: () => "NGN per kWh",
+    },
+    {
+      metric: "natural_gas_production",
+      categories: ["energy"],
+      pattern: /\b(?:natural gas production|gas production|gas output)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(billion cubic feet per day|bscf\/?d|million standard cubic feet per day|mmscf\/?d)\b/i,
+      unit: (raw) => /^(?:bscf|billion)/i.test(raw.trim())
+        ? "billion cubic feet per day" : "million standard cubic feet per day",
+    },
+    {
+      metric: "fiscal_deficit",
+      categories: ["economy", "finance", "business"],
+      pattern: /\bfiscal deficit\b[^.!?]{0,120}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(trillion|trn|billion|bn)\b/i,
+      unit: (raw) => raw.toLowerCase().startsWith("tr") ? "NGN trillion" : "NGN billion",
+    },
+    {
+      metric: "federal_government_revenue",
+      categories: ["economy", "finance", "business"],
+      pattern: /\b(?:federal government|FG) revenue\b[^.!?]{0,120}?(?:₦|NGN|N)\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(trillion|trn|billion|bn)\b/i,
+      unit: (raw) => raw.toLowerCase().startsWith("tr") ? "NGN trillion" : "NGN billion",
+    },
   ];
 
   const sentences = fullText.split(/(?<=[.!?])\s+/).filter(Boolean);
@@ -373,15 +569,20 @@ export function extractObservationCandidates(
   for (const sentence of sentences) {
     const matched: ObservationCandidate[] = [];
     for (const spec of specs) {
-      if (!spec.categories.includes(categoryKey)) continue;
+      // General desk articles can contain explicit economic/energy indicators too.
+      // Extraction still requires the full labelled metric and unit pattern below.
+      if (!spec.categories.includes(categoryKey) && categoryKey !== "general") continue;
       const match = sentence.match(spec.pattern);
-      if (!match?.[1] || !match?.[2]) continue;
+      if (!match?.[1]) continue;
+      // Do not store forecasts, policy promises, campaign pledges or targets as
+      // observed values. Those require a distinct projection/policy dataset.
+      if (/\b(?:promised?|pledged?|proposed?|proposal|would|could|should|target(?:ed|s|ing)?|goal|aim(?:ed|s)?|forecast(?:ed)?|projected|estimated?|expected to|if elected|campaign)\b/i.test(sentence)) continue;
       if (spec.metric === "inflation_rate" &&
           /\b(?:headline|food|core)\s+inflation\b/i.test(sentence)) continue;
       matched.push({
         metric_name: spec.metric,
         value_text: match[1],
-        unit: spec.unit(match[2]),
+        unit: spec.unit(match[2] || ""),
         reference_period: sentence.match(periodPattern)?.[0] || null,
       });
     }
@@ -396,6 +597,527 @@ export function extractObservationCandidates(
 }
 
 
+const STORY_TITLE_STOPWORDS = new Set([
+  "about","after","amid","among","and","are","around","before","being","been","between",
+  "but","could","from","have","into","its","more","over","says","said","that","the","their",
+  "them","there","these","this","through","under","was","were","will","with","would","what",
+  "when","where","which","while","who","why","how","for","has","had","not","also","than",
+  "nigeria","nigerian","africa","african",
+]);
+
+/**
+ * Conservative title-only story linking. A match is a candidate for shared
+ * dossier evidence, never a verification decision. It deliberately favours
+ * precision over recall to avoid merging unrelated reports.
+ */
+export function isHeadlineBodyConsistent(headline: string, body: string): boolean {
+  if (!headline || !body) return false;
+  // At least two meaningful title terms must be present in the extracted body.
+  // This catches wrong-page/cache contamination without relying on the LLM.
+  return scoreRelatedStoryTitles(headline, body.slice(0, 12000)) >= 0.18;
+}
+
+export function minimumStoryCandidateScore(category: string): number {
+  return String(category || "").toLowerCase() === "general" ? 0.64 : 0.72;
+}
+
+export function scoreRelatedStoryTitles(first: string, second: string): number {
+  const tokens = (value: string) => new Set(
+    String(value || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter(token =>
+      !STORY_TITLE_STOPWORDS.has(token)
+    ) || [],
+  );
+  const a = tokens(first);
+  const b = tokens(second);
+  if (a.size < 2 || b.size < 2) return 0;
+  const shared = [...a].filter(token => b.has(token)).length;
+  if (shared < 2) return 0;
+  const dice = (2 * shared) / (a.size + b.size);
+  const overlap = shared / Math.min(a.size, b.size);
+  return Math.round(Math.max(dice, overlap * 0.85) * 100) / 100;
+}
+
+
+export type NuprcRigObservation = {
+  metric_name:string;
+  value_text:string;
+  unit:string;
+  reference_period:string;
+  published_at:string;
+  publication_timestamp_precision:"date";
+  source_record_id:string;
+};
+
+function nuprcMonthKey(value: unknown): string | null {
+  // Spreadsheet libraries can return Date-like values across module realms,
+  // where instanceof Date is not reliable.
+  if (value && typeof value === "object") {
+    const candidate = value as {
+      getTime?: () => number;
+      getUTCFullYear?: () => number;
+      getUTCMonth?: () => number;
+    };
+    if (typeof candidate.getTime === "function" &&
+        typeof candidate.getUTCFullYear === "function" &&
+        typeof candidate.getUTCMonth === "function") {
+      const timestamp = candidate.getTime.call(value);
+      const year = candidate.getUTCFullYear.call(value);
+      const month = candidate.getUTCMonth.call(value) + 1;
+      if (Number.isFinite(timestamp) && year >= 2000 && year <= 2099 &&
+          month >= 1 && month <= 12) {
+        return String(year) + "-" + String(month).padStart(2,"0");
+      }
+    }
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    // Excel's default 1900 date system counts days from 1899-12-30.
+    // Use the serial directly instead of XLSX.SSF, which is not exported
+    // by the runtime bundle used by the Edge Function.
+    const excelEpochUtc = Date.UTC(1899,11,30);
+    const date = new Date(excelEpochUtc + Math.floor(value) * 86_400_000);
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth() + 1;
+    if (!Number.isNaN(date.getTime()) && year >= 2000 && year <= 2099 &&
+        month >= 1 && month <= 12) {
+      return String(year) + "-" + String(month).padStart(2,"0");
+    }
+  }
+  const text = String(value ?? "").trim();
+  // Support month labels, Excel-exported ISO dates, and ISO timestamps.
+  const iso = text.match(/^(20\d{2})[-/](0?[1-9]|1[0-2])(?:[-/](0?[1-9]|[12]\d|3[01]))?(?:[T\s].*)?$/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    const day = Number(iso[3] || "1");
+    const dateText = iso[1] + "-" + String(month).padStart(2,"0") + "-" +
+      String(day).padStart(2,"0") + "T00:00:00.000Z";
+    const parsed = new Date(dateText);
+    if (!Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === dateText.slice(0,10)) {
+      return String(year) + "-" + String(month).padStart(2,"0");
+    }
+    return null;
+  }
+
+  const named = text.match(/^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[\s/-]+(\d{2}|20\d{2})$/i);
+  if (!named) return null;
+  const monthKeys = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+  const monthIndex = monthKeys.indexOf(named[1].slice(0,3).toLowerCase());
+  const yearToken = named[2];
+  const year = yearToken.length === 2 ? Number("20"+yearToken) : Number(yearToken);
+  if (monthIndex < 0 || year < 2000 || year > 2099) return null;
+  return String(year) + "-" + String(monthIndex+1).padStart(2,"0");
+}
+
+function nuprcNonNegativeInteger(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(String(value).replace(/,/g,"").trim());
+  return Number.isFinite(parsed) && Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+/**
+ * Parse the NUPRC public rig-disposition workbook. All row totals must reconcile:
+ * active + standby + stacked + rig-move = total rigs; active + non-active = total vessels.
+ * A changed workbook layout or an inconsistent total is rejected rather than guessed.
+ */
+export function parseNuprcRigDispositionXlsx(
+  data: Uint8Array,
+  documentId: string,
+  publishedAt: string,
+): NuprcRigObservation[] {
+  const workbook = XLSX.read(data,{type:"array",cellDates:true});
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) throw new Error("NUPRC rig-disposition workbook contains no worksheets.");
+  const sheet = workbook.Sheets[sheetName];
+  const matrix = XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null}) as unknown[][];
+  // NUPRC publishes both a compact summary workbook (Month on the first
+  // header row, grouped headings above the metrics) and older two-row layouts.
+  // Accept only the known paired header shapes; never guess column positions.
+  let headerIndex = -1;
+  let groupHeader: unknown[] | null = null;
+  let columnHeader: unknown[] | null = null;
+  let dataStartIndex = -1;
+  for (let index=0; index<matrix.length-1; index++) {
+    const current = matrix[index] || [];
+    const next = matrix[index+1] || [];
+    const currentFirst = String(current[0] ?? "").trim().toLowerCase();
+    const nextFirst = String(next[0] ?? "").trim().toLowerCase();
+    const currentSecond = String(current[1] ?? "").trim().toLowerCase();
+    const nextSecond = String(next[1] ?? "").trim().toLowerCase();
+    if (currentFirst === "month" && currentSecond.includes("rig count") &&
+        nextSecond === "active") {
+      headerIndex = index;
+      groupHeader = current;
+      columnHeader = next;
+      dataStartIndex = index+2;
+      break;
+    }
+    if (nextFirst === "month" && nextSecond === "active" &&
+        currentSecond.includes("rig count")) {
+      headerIndex = index+1;
+      groupHeader = current;
+      columnHeader = next;
+      dataStartIndex = index+2;
+      break;
+    }
+  }
+  if (headerIndex < 0 || !groupHeader || !columnHeader) {
+    throw new Error("NUPRC rig-disposition workbook is missing its recognised Month / grouped metric headers.");
+  }
+  if (!String(groupHeader[1] ?? "").toLowerCase().includes("rig count") ||
+      !String(groupHeader[6] ?? "").toLowerCase().includes("vessel") ||
+      ["active","standby","stacked","rig move","total","active","non-active","total"]
+        .some((expected,index)=>String(columnHeader![index+1] ?? "").trim().toLowerCase() !== expected)) {
+    throw new Error("NUPRC rig-disposition workbook has an unrecognised grouped-column layout.");
+  }
+  const output:NuprcRigObservation[] = [];
+  const fields:Array<[string,number,string]> = [
+    ["nuprc_rig_count_active",1,"rigs"],
+    ["nuprc_rig_count_standby",2,"rigs"],
+    ["nuprc_rig_count_stacked",3,"rigs"],
+    ["nuprc_rig_count_moving",4,"rigs"],
+    ["nuprc_rig_count_total",5,"rigs"],
+    ["nuprc_vessel_count_active",6,"vessels"],
+    ["nuprc_vessel_count_non_active",7,"vessels"],
+    ["nuprc_vessel_count_total",8,"vessels"],
+  ];
+  const publicationDate = String(publishedAt || "").slice(0,10);
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(publicationDate)) {
+    throw new Error("NUPRC report catalogue did not provide a valid document publication date.");
+  }
+  const publicationDateValue = new Date(publicationDate + "T00:00:00.000Z");
+  if (Number.isNaN(publicationDateValue.getTime()) ||
+      publicationDateValue.toISOString().slice(0,10) !== publicationDate) {
+    throw new Error("NUPRC report catalogue supplied an impossible document publication date.");
+  }
+  const seen = new Set<string>();
+  for (const row of matrix.slice(dataStartIndex)) {
+    const period = nuprcMonthKey(row?.[0]);
+    if (!period) continue;
+    const values = fields.map(([,column])=>nuprcNonNegativeInteger(row?.[column]));
+    if (values.some(value=>value===null)) {
+      throw new Error(`NUPRC rig-disposition row ${period} contains missing or non-integer counts.`);
+    }
+    if (seen.has(period)) throw new Error(`NUPRC workbook contains duplicate month ${period}.`);
+    seen.add(period);
+    if (values[0]!+values[1]!+values[2]!+values[3]! !== values[4]) {
+      throw new Error(`NUPRC rig-count totals do not reconcile for ${period}.`);
+    }
+    if (values[5]!+values[6]! !== values[7]) {
+      throw new Error(`NUPRC vessel-count totals do not reconcile for ${period}.`);
+    }
+    for (let index=0;index<fields.length;index++) {
+      const [metric_name,,unit] = fields[index];
+      output.push({
+        metric_name,
+        value_text:String(values[index]!),
+        unit,
+        reference_period:period,
+        published_at:publicationDate+"T00:00:00.000Z",
+        publication_timestamp_precision:"date",
+        source_record_id:`${documentId}:${period}:${metric_name}`,
+      });
+    }
+  }
+  if (!output.length) throw new Error("NUPRC rig-disposition workbook contained no recognised monthly rows.");
+  return output;
+}
+
+export type CbnStructuredObservation = {
+  metric_name: string;
+  value_text: string;
+  unit: string;
+  reference_period: string;
+  published_at: string;
+  publication_timestamp_precision: "date";
+  source_record_id: string;
+};
+
+function cbnIsoDate(raw: unknown): string | null {
+  const value = String(raw ?? "").trim();
+  const iso = value.match(/^(20\d{2})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+  if (iso) {
+    const month = Number(iso[2]);
+    const day = Number(iso[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return `${iso[1]}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+  }
+  const named = value.match(/^([A-Za-z]+)[-\s](\d{1,2})[-\s](20\d{2})$/);
+  if (named) {
+    const months: Record<string,string> = {
+      january:"01",february:"02",march:"03",april:"04",may:"05",june:"06",
+      july:"07",august:"08",september:"09",october:"10",november:"11",december:"12",
+    };
+    const month = months[named[1].toLowerCase()];
+    const day = Number(named[2]);
+    if (!month || day < 1 || day > 31) return null;
+    return `${named[3]}-${month}-${String(day).padStart(2,"0")}`;
+  }
+  return null;
+}
+
+function cbnPositiveNumber(value: unknown): string | null {
+  const parsed = typeof value === "number"
+    ? value
+    : Number(String(value ?? "").replace(/,/g,"").trim());
+  return Number.isFinite(parsed) && parsed > 0 ? String(parsed) : null;
+}
+
+function latestCbnRecords(records: unknown): Array<{date:string;record:Record<string,unknown>}> {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN response: expected a JSON array.");
+  const latest = new Map<string,{id:number;record:Record<string,unknown>}>();
+  for (const raw of records) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const record = raw as Record<string,unknown>;
+    const date = cbnIsoDate(record.ratedate);
+    if (!date) continue;
+    const numericId = Number(record.id ?? 0);
+    const candidateId = Number.isFinite(numericId) ? numericId : 0;
+    const previous = latest.get(date);
+    if (!previous || candidateId >= previous.id) latest.set(date,{id:candidateId,record});
+  }
+  return [...latest.entries()]
+    .map(([date,row])=>({date,record:row.record}))
+    .sort((a,b)=>b.date.localeCompare(a.date))
+    .slice(0,7);
+}
+
+/** Parse CBN's public NFEM JSON feed. It is source-native data, not article inference. */
+export function parseCbnNfemFeed(records: unknown): CbnStructuredObservation[] {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN NFEM response: expected a JSON array.");
+  if (records.length && !records.some(row => row && typeof row === "object" && "weightedAvgRate" in row && "ratedate" in row)) {
+    throw new Error("Unexpected CBN NFEM response schema: weightedAvgRate/ratedate fields are missing.");
+  }
+  const output: CbnStructuredObservation[] = [];
+  for (const {date,record} of latestCbnRecords(records)) {
+    const metrics: Array<[string,unknown,string]> = [
+      ["exchange_rate_ngn_usd",record.weightedAvgRate,"NGN per USD (NFEM volume-weighted average)"],
+      ["nfem_high_ngn_usd",record.highestrate,"NGN per USD"],
+      ["nfem_low_ngn_usd",record.lowestrate,"NGN per USD"],
+      ["nfem_close_ngn_usd",record.closingrate,"NGN per USD"],
+      ["nfem_simple_avg_ngn_usd",record.simpleAvgRate,"NGN per USD"],
+    ];
+    for (const [metric_name,rawValue,unit] of metrics) {
+      const value_text = cbnPositiveNumber(rawValue);
+      if (!value_text) continue;
+      output.push({
+        metric_name,value_text,unit,
+        reference_period:date,
+        published_at:`${date}T00:00:00.000Z`,
+        publication_timestamp_precision:"date",
+        source_record_id:String(record.id ?? date),
+      });
+    }
+  }
+  return output;
+}
+
+/** Parse the CBN exchange-rate table's official central rate, keeping USD distinct from NFEM. */
+export function parseCbnExchangeRateFeed(records: unknown): CbnStructuredObservation[] {
+  if (!Array.isArray(records)) throw new Error("Unexpected CBN exchange-rate response: expected a JSON array.");
+  if (records.length && !records.some(row => row && typeof row === "object" && "currency" in row && "ratedate" in row && "centralrate" in row)) {
+    throw new Error("Unexpected CBN exchange-rate response schema: currency/ratedate/centralrate fields are missing.");
+  }
+  // The exchange-rate feed carries multiple currencies per date. Filter USD
+  // before date de-duplication so a later EUR row cannot replace the USD row.
+  const usdRows = records.filter((row) => row && typeof row === "object" &&
+    String((row as Record<string,unknown>).currency ?? "").trim().toUpperCase() === "US DOLLAR");
+  const latest = latestCbnRecords(usdRows);
+  return latest.flatMap(({date,record}) => {
+    const value_text = cbnPositiveNumber(record.centralrate);
+    if (!value_text) return [];
+    return [{
+      metric_name:"cbn_central_rate_ngn_usd",
+      value_text,
+      unit:"NGN per USD (CBN central rate)",
+      reference_period:date,
+      published_at:`${date}T00:00:00.000Z`,
+      publication_timestamp_precision:"date",
+      source_record_id:String(record.id ?? date),
+    }];
+  });
+}
+
+export type NbsCpiObservation = {
+  metric_name:string;
+  value_text:string;
+  unit:string;
+  reference_period:string;
+  published_at:string;
+  publication_timestamp_precision:"date";
+  source_record_id:string;
+};
+
+export function parseNbsCpiReleasePeriod(title: string): string | null {
+  const months = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+  const match = String(title || "").match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\s+CPI\s+Report\b/i);
+  if (!match) return null;
+  const month = months.indexOf(match[1].toLowerCase()) + 1;
+  const year = Number(match[2]);
+  if (month < 1 || month > 12 || year < 2000 || year > 2099) return null;
+  return String(year) + "-" + String(month).padStart(2,"0");
+}
+
+/**
+ * Parse the official NBS CPI release bundle. The archive contains a PDF and
+ * one Excel workbook; only the labelled national Table1 is used here.
+ * The output is restricted to the latest reporting month in the workbook.
+ */
+export function parseNbsCpiZip(
+  archiveBytes: Uint8Array,
+  documentId: string,
+  publishedAt: string,
+): NbsCpiObservation[] {
+  if (archiveBytes.byteLength < 100 || archiveBytes.byteLength > 20*1024*1024) {
+    throw new Error("NBS CPI ZIP size was outside the allowed 100B–20MB range.");
+  }
+  const publicationDate = String(publishedAt || "").slice(0,10);
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(publicationDate)) {
+    throw new Error("NBS CPI catalogue did not provide a valid publication date.");
+  }
+  const publicationDateValue = new Date(publicationDate + "T00:00:00.000Z");
+  if (Number.isNaN(publicationDateValue.getTime()) ||
+      publicationDateValue.toISOString().slice(0,10) !== publicationDate) {
+    throw new Error("NBS CPI catalogue supplied an impossible publication date.");
+  }
+  if (!String(documentId || "").trim()) {
+    throw new Error("NBS CPI catalogue document identifier is missing.");
+  }
+
+  const archive = unzipSync(archiveBytes);
+  const workbookNames = Object.keys(archive).filter(name=>/\.xlsx$/i.test(name));
+  const preferred = workbookNames.filter(name=>/(^|\/)cpi_1new_[^/]*\.xlsx$/i.test(name));
+  const workbookName = preferred.length === 1
+    ? preferred[0]
+    : workbookNames.length === 1 ? workbookNames[0] : "";
+  if (!workbookName) {
+    throw new Error("NBS CPI ZIP must contain one unambiguous CPI Excel workbook.");
+  }
+  const workbookBytes = archive[workbookName];
+  if (!workbookBytes || workbookBytes.byteLength < 100 || workbookBytes.byteLength > 20*1024*1024) {
+    throw new Error("NBS CPI Excel workbook size was outside the allowed 100B–20MB range.");
+  }
+
+  const workbook = XLSX.read(workbookBytes,{type:"array",cellDates:false});
+  const sheetName = workbook.SheetNames.find(name=>name.trim().toLowerCase()==="table1");
+  if (!sheetName) throw new Error("NBS CPI workbook is missing the national Table1 sheet.");
+  const matrix = XLSX.utils.sheet_to_json(
+    workbook.Sheets[sheetName],{header:1,raw:true,defval:null},
+  ) as unknown[][];
+  const groupHeaders = matrix[1] || [];
+  const metricHeaders = matrix[2] || [];
+  const normalise = (value:unknown)=>String(value ?? "").replace(/\s+/g," ").trim().toLowerCase();
+  const expectedGroups = [
+    [2,"all items index"],
+    [7,"all items less farm produce"],
+    [12,"food"],
+    [17,"all items less farm produce and energy"],
+  ] as const;
+  for (const [column,label] of expectedGroups) {
+    if (!normalise(groupHeaders[column]).includes(label)) {
+      throw new Error("NBS CPI Table1 contains an unrecognised grouped heading at column " + column + ".");
+    }
+  }
+  const expectedSubheaders = [
+    "monthly","12-month average","month-on change (%)","year-on change (%)","12-month average change (%)",
+  ];
+  for (const start of [2,7,12,17]) {
+    for (let offset=0;offset<expectedSubheaders.length;offset++) {
+      if (normalise(metricHeaders[start+offset]) !== expectedSubheaders[offset]) {
+        throw new Error("NBS CPI Table1 has an unrecognised metric label at column " + (start+offset) + ".");
+      }
+    }
+  }
+
+  const monthNumbers:Record<string,string> = {
+    jan:"01",january:"01",feb:"02",february:"02",mar:"03",march:"03",
+    apr:"04",april:"04",may:"05",jun:"06",june:"06",jul:"07",july:"07",
+    aug:"08",august:"08",sep:"09",sept:"09",september:"09",
+    oct:"10",october:"10",nov:"11",november:"11",dec:"12",december:"12",
+  };
+  let currentYear = 0;
+  const datedRows:Array<{period:string;row:unknown[]}> = [];
+  for (const row of matrix.slice(4)) {
+    const yearCell = String(row?.[0] ?? "").trim();
+    if (yearCell) {
+      const year = Number(yearCell);
+      if (Number.isInteger(year) && year >= 2000 && year <= 2099) currentYear = year;
+    }
+    const monthName = String(row?.[1] ?? "").trim().toLowerCase();
+    const month = monthNumbers[monthName];
+    if (!currentYear || !month) continue;
+    const period = String(currentYear) + "-" + month;
+    const serialDate = Number(row?.[22]);
+    if (Number.isFinite(serialDate) && serialDate > 0) {
+      const date = new Date(Date.UTC(1899,11,30) + Math.floor(serialDate)*86_400_000);
+      if (date.getUTCFullYear() !== currentYear ||
+          String(date.getUTCMonth()+1).padStart(2,"0") !== month) {
+        throw new Error("NBS CPI Table1 date serial does not match its year/month label for " + period + ".");
+      }
+    }
+    datedRows.push({period,row});
+  }
+  datedRows.sort((a,b)=>a.period.localeCompare(b.period));
+  const latest = datedRows.at(-1);
+  if (!latest) throw new Error("NBS CPI Table1 contains no recognised monthly reporting rows.");
+  if (latest.period >= publicationDate.slice(0,7)) {
+    throw new Error("NBS CPI release period must precede its publication month.");
+  }
+
+  const groups:Array<{start:number;metrics:[string,string,string,string,string]}> = [
+    {start:2,metrics:[
+      "cpi_all_items_index",
+      "cpi_all_items_12_month_average_index",
+      "headline_inflation_month_on_month",
+      "headline_inflation",
+      "headline_inflation_12_month_average",
+    ]},
+    {start:7,metrics:[
+      "all_items_less_farm_produce_cpi_index",
+      "all_items_less_farm_produce_cpi_12_month_average_index",
+      "all_items_less_farm_produce_inflation_month_on_month",
+      "all_items_less_farm_produce_inflation",
+      "all_items_less_farm_produce_inflation_12_month_average",
+    ]},
+    {start:12,metrics:[
+      "food_cpi_index",
+      "food_cpi_12_month_average_index",
+      "food_inflation_month_on_month",
+      "food_inflation",
+      "food_inflation_12_month_average",
+    ]},
+    {start:17,metrics:[
+      "core_cpi_index",
+      "core_cpi_12_month_average_index",
+      "core_inflation_month_on_month",
+      "core_inflation",
+      "core_inflation_12_month_average",
+    ]},
+  ];
+  const output:NbsCpiObservation[] = [];
+  for (const group of groups) {
+    for (let offset=0;offset<group.metrics.length;offset++) {
+      const metric_name = group.metrics[offset];
+      const raw = latest.row[group.start+offset];
+      const value = typeof raw === "number" ? raw : Number(String(raw ?? "").replace(/,/g,"").trim());
+      if (!Number.isFinite(value)) {
+        throw new Error("NBS CPI latest month is missing a numeric value for " + metric_name + ".");
+      }
+      const indexMetric = metric_name.endsWith("_index");
+      output.push({
+        metric_name,
+        value_text:String(Number(value.toFixed(6))),
+        unit:indexMetric ? "index points (2024=100)" : "%",
+        reference_period:latest.period,
+        published_at:publicationDate + "T00:00:00.000Z",
+        publication_timestamp_precision:"date",
+        source_record_id:String(documentId) + ":" + latest.period + ":" + metric_name,
+      });
+    }
+  }
+  if (output.length !== 20) throw new Error("NBS CPI parser did not produce all 20 national metrics.");
+  return output;
+}
+
 export function observationFreshnessWindowMinutes(metricName: string): number {
   switch (metricName) {
     case "electricity_generation":
@@ -404,19 +1126,64 @@ export function observationFreshnessWindowMinutes(metricName: string): number {
     case "crude_oil_production":
     case "ngx_market_capitalisation":
       return 1440;
+    case "nuprc_rig_count_active":
+    case "nuprc_rig_count_standby":
+    case "nuprc_rig_count_stacked":
+    case "nuprc_rig_count_moving":
+    case "nuprc_rig_count_total":
+    case "nuprc_vessel_count_active":
+    case "nuprc_vessel_count_non_active":
+    case "nuprc_vessel_count_total":
+      return 43200;
     case "headline_inflation":
+    case "headline_inflation_month_on_month":
+    case "headline_inflation_12_month_average":
     case "food_inflation":
+    case "food_inflation_month_on_month":
+    case "food_inflation_12_month_average":
     case "core_inflation":
+    case "core_inflation_month_on_month":
+    case "core_inflation_12_month_average":
+    case "all_items_less_farm_produce_inflation":
+    case "all_items_less_farm_produce_inflation_month_on_month":
+    case "all_items_less_farm_produce_inflation_12_month_average":
+    case "cpi_all_items_index":
+    case "cpi_all_items_12_month_average_index":
+    case "all_items_less_farm_produce_cpi_index":
+    case "all_items_less_farm_produce_cpi_12_month_average_index":
+    case "food_cpi_index":
+    case "food_cpi_12_month_average_index":
+    case "core_cpi_index":
+    case "core_cpi_12_month_average_index":
     case "inflation_rate":
     case "monetary_policy_rate":
+    case "external_reserves_usd":
       return 43200;
+    case "public_debt":
+    case "fiscal_deficit":
+    case "federal_government_revenue":
+    case "poverty_rate":
+    case "unemployment_rate":
     case "gdp_growth":
       return 129600;
+    // CBN publishes daily rates by business date, not a timestamp. A
+    // 96-hour window allows a Friday publication to remain the latest
+    // expected publication over a normal Saturday/Sunday closure.
+    case "exchange_rate_ngn_usd":
+    case "cbn_central_rate_ngn_usd":
+    case "nfem_high_ngn_usd":
+    case "nfem_low_ngn_usd":
+    case "nfem_close_ngn_usd":
+    case "nfem_simple_avg_ngn_usd":
+      return 5760;
+    case "petrol_pump_price":
+    case "electricity_tariff_ngn_kwh":
+    case "natural_gas_production":
+      return 1440;
     default:
       return 1440;
   }
 }
-
 
 export function observationRecordIdFromHash(hash: string): string {
   const hex = String(hash || "").toLowerCase().replace(/[^0-9a-f]/g, "");

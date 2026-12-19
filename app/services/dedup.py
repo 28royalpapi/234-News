@@ -52,3 +52,33 @@ def syndication_key(original_url: str | None, content_hash: str, signature: str)
     if original_url:
         return hashlib.sha256(canonicalize_url(original_url).encode("utf-8")).hexdigest()
     return content_hash or signature
+
+
+
+def reporting_fingerprint_keys(article) -> set[str]:
+    """Return article-level aliases that identify the same syndicated/full-text report."""
+    keys = set()
+    syndication_group = getattr(article, "syndication_group", None)
+    content_hash = getattr(article, "content_hash", None)
+    if syndication_group:
+        keys.add("syndication:" + str(syndication_group))
+    if content_hash:
+        keys.add("content-hash:" + str(content_hash))
+    if not keys:
+        keys.add("article:" + str(getattr(article, "id", "unknown")))
+    return keys
+
+
+def deduplicate_reporting_items(items, article_getter) -> list:
+    """Keep the first-ranked copy while merging both URL and full-text aliases."""
+    selected = []
+    seen_keys = set()
+    for item in items:
+        keys = reporting_fingerprint_keys(article_getter(item))
+        duplicate = bool(seen_keys.intersection(keys))
+        # Keep aliases from skipped copies so transitive copies cannot re-enter
+        # through a second URL-derived or content-derived fingerprint.
+        seen_keys.update(keys)
+        if not duplicate:
+            selected.append(item)
+    return selected

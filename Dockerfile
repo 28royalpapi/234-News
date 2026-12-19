@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY pyproject.toml ./
 COPY app ./app
-RUN pip install --upgrade pip && pip install ".[browser]"
+RUN pip install --upgrade pip && pip install ".[browser,livekit]"
 
 # Crawl4AI installs its own Playwright browser dependencies during setup.
 RUN crawl4ai-setup

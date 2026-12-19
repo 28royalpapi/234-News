@@ -55,37 +55,46 @@ The scheduler uses Redis as a distributed lock. When Redis is unavailable, it sk
 
 ## Local AI provider
 
-Evidence-cited research briefs use an optional self-hosted Ollama service. No paid LLM API is required.
+Evidence-cited research briefs use a self-hosted Ollama service. No paid LLM inference API is required. The Ollama container is optional and stores downloaded model files in the persistent `ollama-data` Docker volume.
 
-1. Start the optional Ollama container:
+1. Start the Ollama service:
 
    ~~~bash
    docker compose --profile local-ai up -d ollama
    ~~~
 
-2. Pull a model appropriate for the host's memory and compute. Replace the placeholder with a model available in the Ollama library:
+   Wait until it is healthy:
 
    ~~~bash
-   docker compose exec ollama ollama pull <model-name>
+   docker compose ps ollama
    ~~~
 
-3. Set these values in the server-side .env file:
+2. Pull a model appropriate for the host's available memory and CPU/GPU. A practical first evaluation target is `qwen3.5:4b`; Ollama lists its model files at approximately 3.3–4.0 GB. Model-file size is not the full runtime memory requirement. Check host resources before pulling it. Smaller Qwen3.5 variants are available when the host cannot support the 4B model. See the [official Ollama Qwen3.5 model tags](https://ollama.com/library/qwen3.5/tags).
+
+   ~~~bash
+   docker compose exec ollama ollama pull qwen3.5:4b
+   docker compose exec ollama ollama list
+   ~~~
+
+3. Configure the same model name in the server-side `.env` file:
 
    ~~~dotenv
    OLLAMA_BASE_URL=http://ollama:11434
-   OLLAMA_MODEL=<model-name>
+   OLLAMA_MODEL=qwen3.5:4b
    OLLAMA_TIMEOUT_SECONDS=120
    ~~~
 
-4. Restart the newsroom service:
+4. Restart the newsroom application:
 
    ~~~bash
    docker compose up -d --build newsroom
    ~~~
 
-Leave OLLAMA_MODEL blank to disable AI synthesis. Crawling, candidate triage, evidence storage, scheduling and editorial controls continue to work without a model.
+5. Open the operator dashboard's research readiness section. `GET /api/research-readiness` checks whether Ollama is reachable and whether the configured model is actually installed. The dashboard should report **ready**, not merely configured, before AI research is treated as available.
 
-The brief generator supplies only retrieved article text and source metadata to the model. It removes syndicated duplicates from the input set and rejects summaries or key points that cite article IDs not supplied to the model. Output is stored as a draft requiring human editorial review. Citation validation is not independent fact verification: editors must inspect original sources before broadcast and must not treat model confidence labels as verification statuses.
+Leave `OLLAMA_MODEL` blank to intentionally disable AI synthesis. Crawling, candidate triage, evidence storage, scheduling and editorial controls continue to work without a model. The Ollama container's health check confirms that the local service responds; the separate research-readiness check confirms that the requested model is present.
+
+The brief generator supplies only retrieved article text and source metadata to the model. It removes syndicated duplicates from the input set and rejects summaries or key points that cite article IDs not supplied to the model. Output is stored as a draft requiring human editorial review. Citation validation is not independent fact verification: editors must inspect original sources before broadcast and must not treat model confidence labels as verification statuses. Before production use, editors should compare generated drafts with the original source articles and reject unsupported claims.
 
 ## Security boundary
 
@@ -101,7 +110,7 @@ The operator dashboard supports schedule/theme/desk/source edits, story dossier 
 
 The 234 News Supabase project now has a deployed `newsroom-worker` Edge Function and an active `pg_cron` job named `234-newsroom-autonomous-worker` scheduled every minute. The cron job invokes the worker through the Supabase Edge Runtime. The worker authenticates its invocation, maintains the rolling programme horizon, claims persisted due tasks, records each run, retries failed tasks with bounded backoff, and writes results to the database. This hosted worker does not depend on the operator opening the dashboard or keeping a personal computer online.
 
-Operational verification on 11 December 2026: the Edge Function was upgraded to version 3; the cron schedule was confirmed active; successive invocations were recorded; a due task was claimed and completed with no task failures; that run attempted four sources, saved two articles, created 54 research findings and wrote five extractive research briefs. These figures are a point-in-time verification, not a guarantee that every future source or run will succeed. The worker retries transient HTTP/network failures once with bounded backoff, records failures and robots.txt blocks, and continues with other available sources rather than silently treating them as successful.
+Operational verification on 13 December 2026: the `newsroom-worker` is deployed as version 12 and the `234-newsroom-autonomous-worker` cron remains active every minute. The worker's CBN structured-data collector successfully polled two official CBN JSON feeds and inserted 42 source-native observations across the NFEM daily rate series and the CBN USD central-rate table. The newsroom also imported seven observations from the CBN Monetary Policy Communiqué No. 165, dated 24 November 2026, after inspecting the original PDF page containing the domestic indicators. A separate query confirmed 52 source observations in total at that audit point: 42 official API-feed records, seven manual CBN-communiqué imports and three article-extracted records, with zero editor-verified. These are point-in-time checks, not a guarantee that every future source or request will succeed.
 
 The hosted Edge worker uses direct HTTP/RSS/Atom/sitemap retrieval. The full Python service remains the richer local crawler path: Trafilatura extraction, Crawl4AI and Playwright browser fallback. The Edge worker does not currently execute those Python browser components. Do not describe a blocked source as crawled; record the block and continue with other sources.
 
@@ -113,7 +122,7 @@ The worker currently has no configured Ollama inference endpoint. It therefore w
 
 The FastAPI dashboard and complete operator API are implemented and tested in the repository and can be started with Docker Compose. They are not yet deployed as a public hosted operator application: no Vercel project is currently connected to this repository. The Supabase autonomous worker is hosted independently and continues to execute its scheduled jobs. Before exposing the dashboard, deploy the API behind HTTPS and operator authentication, provide its server-side database connection securely, and verify all dashboard actions against the production database. Do not expose service-role credentials or the worker secret to browser JavaScript.
 
-**Live-data extraction remains partial.** The source-observation API stores values, units, reference periods and timestamps and classifies freshness, but automatic extraction of market quotes, regulator statistics and other structured data feeds is not yet running. Do not describe periodically published or manually entered observations as live.
+**Structured source ingestion is operational for the two CBN JSON feeds; overall structured-observation acceptance is NOT COMPLETE.** The hosted worker polls `https://www.cbn.gov.ng/api/GetAllNFEM_Rates` and `https://www.cbn.gov.ng/api/GetAllExchangeRatesGRAPH` no more than once per hour. NFEM weighted-average/high/low/closing/simple-average values are stored as separate metrics from the CBN currency-table USD central rate. The CBN PDF communiqué import added October 2026 headline inflation (14.06%), core inflation (10.78%), food inflation (19.13%), composite PMI (53.2 points), external reserves (US$54.02 billion as of 17 November 2026), import cover (10.26 months) and the 23.00% monetary policy rate. These seven values are explicitly labelled `manual_source_import`; they are not reported as an automated feed. Every observation records its acquisition method, publisher source URL, publication-date precision, retrieval time, unit and reference period. Poll state and errors are stored in `source_observation_feed_state`; operators can inspect it at the authenticated `GET /api/observation-feeds` endpoint and in the dashboard's Official structured data feeds panel. All newly imported records use `verified_at = null`. The editorial review endpoint requires a named human editor to check the source page, metric label, unit and period; secondary-source figures also require an independent registered publisher. The wider requirement remains NOT COMPLETE: NBS, NUPRC, NERC, NGX and other primary feeds are not yet operational, and no observation has been editor-verified.
 
 **Visual research is candidate discovery, not automatic rights clearance.** Wikimedia Commons search supports still images and video metadata. Results remain unapproved until a human checks the specific file page, licence, attribution and whether the media depicts the event or is merely illustrative. Rundown segments include linked visual candidates and explicit rights holds where available; an empty visual search is a recorded gap.
 
