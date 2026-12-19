@@ -8,6 +8,31 @@
 
 A requirement is marked **COMPLETE** only when its required capability is operational and has supporting implementation or runtime evidence. Otherwise it is **NOT COMPLETE**. A schema, API route, source count, queued task, draft or passing unit test alone does not make an end-to-end newsroom capability complete.
 
+## Latest live completion snapshot — 19 December 2026
+
+This is the current production-state snapshot, superseding older point-in-time counts in the reconstructed register below. The checks queried the connected 234 News Supabase production project. Recent GitHub branch changes remain in the open PR and are not treated as production deployment.
+
+| Priority | Live result | Status |
+|---|---:|---|
+| Independent story collaboration | 56 candidates awaiting editorial review; 4 rejected; all 885 stories remain unverified | **NOT COMPLETE** |
+| Structured source observations | 137 observations; 0 editor-verified. NUPRC latest successful poll inserted 24 observations from 3 monthly records; NBS inserted 20 from 20 records. CBN feeds last polled successfully but inserted 0 new observations in their latest polls. | **NOT COMPLETE** |
+| AI-generated research | 607 briefs: 591 extractive-review-required, 16 awaiting AI model, 0 AI-generated | **NOT COMPLETE** |
+| Broadcast-cleared visuals | 11 assets; 0 reuse-approved; 0 rights-review records; all 11 illustrative-only | **NOT COMPLETE** |
+| Complete programme rundown | 116 rundowns, all drafts; 794 segments, 0 with narration and 0 approved | **NOT COMPLETE** |
+| Public operator dashboard | Application and operator API exist in the repository; no public hosted dashboard deployment has been verified | **NOT COMPLETE** |
+| Guest Relations | 0 guest profiles and 0 interviews; no live mail or meeting service has been verified | **NOT COMPLETE** |
+
+### Work order and closure tests
+
+1. **Independent story collaboration:** finish the source-independence checks, verify the review queue works end-to-end, and demonstrate that editor-reviewed evidence changes story status correctly without auto-approving any story. Close only after the workflow is tested and the production state is honestly reconciled.
+2. **AI-generated research:** provide a reachable, persistent self-hosted inference runtime; generate real cited desk briefs from retrieved full-text evidence; validate source IDs and editorial review; demonstrate successful generation in the live system.
+3. **Broadcast-cleared visuals:** source event-specific images, retain creator/licence/attribution provenance, complete the rights review and verify the API/dashboard blocks use until approved. Illustrative art must never be represented as event evidence.
+4. **Complete programme rundown:** produce a timed rundown with narration for every required segment, source-linked factual claims, appropriate visuals and transitions; pass the editorial preflight; demonstrate an approved production-ready rundown. Studio/transmission readiness remains a separate final check.
+5. **Public operator dashboard:** deploy the FastAPI application behind HTTPS and operator authentication, connect it securely to the production database, and verify operator workflows against the live backend. A CI build or local dashboard is not a public deployment.
+6. **Guest Relations and remaining newsroom scope:** configure real mail and meeting infrastructure, then exercise discovery, invitation, consent, scheduling, attendance and interview workflows with test accounts before declaring them operational. Continue closing the outstanding source coverage, crawler, verification, archive and broadcast-production requirements in this register.
+
+**Branch status:** latest reviewed code is in the open PR at `feat/guest-relations-foundation`. New source-independence changes are being tested by GitHub Actions. They have not been merged or deployed to production. No candidate, observation, visual or rundown has been automatically editorially approved.
+
 ## Original newsroom prompt register: items 1–17
 
 The verbatim text of the original numbered prompts 1–17 was supplied in a separate GPT interface and is not present in the accessible 234 News repository or this conversation's files. The following 1–17 headings are therefore a **reconstruction of the first newsroom scope from the repository README, deployment guide, migrations and live backend**, not a claim that these are the original prompt titles or exact wording.
