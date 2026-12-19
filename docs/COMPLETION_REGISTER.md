@@ -1,6 +1,6 @@
 # 234 News operational completion register
 
-**Audit date:** 18 December 2026  
+**Audit date:** 19 December 2026  
 **Repository:** `28royalpapi/234-News`  
 **Backend:** Supabase project `wracxqavqktpqwidwuih`
 
@@ -14,13 +14,21 @@ This is the current production-state snapshot, superseding older point-in-time c
 
 | Priority | Live result | Status |
 |---|---:|---|
-| Independent story collaboration | 56 candidates awaiting editorial review; 4 rejected; all 885 stories remain unverified | **NOT COMPLETE** |
+| Independent story collaboration | 60 candidates: 56 pending, 0 accepted, 4 rejected; all 888 stories remain unverified. Branch-only review hardening is under test; no production deployment or editor review is claimed. | **NOT COMPLETE** |
 | Structured source observations | 137 observations; 0 editor-verified. NUPRC latest successful poll inserted 24 observations from 3 monthly records; NBS inserted 20 from 20 records. CBN feeds last polled successfully but inserted 0 new observations in their latest polls. | **NOT COMPLETE** |
 | AI-generated research | 607 briefs: 591 extractive-review-required, 16 awaiting AI model, 0 AI-generated | **NOT COMPLETE** |
 | Broadcast-cleared visuals | 11 assets; 0 reuse-approved; 0 rights-review records; all 11 illustrative-only | **NOT COMPLETE** |
 | Complete programme rundown | 116 rundowns, all drafts; 794 segments, 0 with narration and 0 approved | **NOT COMPLETE** |
 | Public operator dashboard | Application and operator API exist in the repository; no public hosted dashboard deployment has been verified | **NOT COMPLETE** |
 | Guest Relations | 0 guest profiles and 0 interviews; no live mail or meeting service has been verified | **NOT COMPLETE** |
+
+### Latest story-collaboration engineering — branch only, 19 December 2026
+
+The open branch now applies the same independence controls to both story-link review paths. Independence grouping includes registered source ID, normalized publisher label, publisher/original-publisher host, syndication fingerprint and full-text hash. Supporting and primary acceptance requires an explicit editor confirmation that the original reporting was checked for copying or syndication; feed summaries and incomplete articles are rejected as corroborating evidence. Only registered primary institutions and regulators can be assigned the primary role.
+
+Unresolved contradictory evidence now blocks corroboration, primary confirmation and editorial approval. Editors can resolve a contradiction as context or reject it, with the editor name and reason written to the editorial decision history; the story status is recalculated and remains in editorial review. Regression tests cover publisher-name variants, approval blocking, remaining unresolved conflicts and SQLite route behaviour.
+
+**Latest code commit at this register update:** `0b67fd8ccb447dbf099948a2c45b7cea6435c874`. Python unit tests and dashboard JavaScript validation have passed in GitHub Actions run 659, as has Docker Compose validation. The production container build and application-startup checks are still running. This code remains on the unmerged PR branch and has not changed production data.
 
 ### Work order and closure tests
 
