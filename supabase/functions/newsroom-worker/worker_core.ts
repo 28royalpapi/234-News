@@ -391,6 +391,24 @@ export function extractObservationCandidates(
         ? "million barrels per day" : "barrels per day",
     },
     {
+      metric: "nuprc_rig_count_total",
+      categories: ["energy"],
+      pattern: /\b(\d{1,3})\s+rigs?\s+in (?:the )?country\b/i,
+      unit: () => "rigs",
+    },
+    {
+      metric: "nuprc_rig_count_total",
+      categories: ["energy"],
+      pattern: /\brig count\b[^.!?]{0,100}?\b(?:stands at|is|reached|was)\s+(\d{1,3})\b/i,
+      unit: () => "rigs",
+    },
+    {
+      metric: "nuprc_rig_count_active",
+      categories: ["energy"],
+      pattern: /\brig(?:s)?\b[^.!?]{0,120}?\b(\d{1,3})\s+(?:(?:of which|were|are)\s+)?active\b/i,
+      unit: () => "rigs",
+    },
+    {
       metric: "electricity_generation",
       categories: ["electricity"],
       pattern: /\b(?:grid generation|power generation|electricity generation|available generation capacity)\b[^.!?]{0,100}?\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(MW|megawatts)\b/i,
