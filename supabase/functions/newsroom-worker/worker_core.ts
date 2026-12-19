@@ -651,18 +651,44 @@ export function parseNuprcRigDispositionXlsx(
   if (!sheetName) throw new Error("NUPRC rig-disposition workbook contains no worksheets.");
   const sheet = workbook.Sheets[sheetName];
   const matrix = XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null}) as unknown[][];
-  const headerIndex = matrix.findIndex(row =>
-    String(row?.[0] ?? "").trim().toLowerCase() === "month" &&
-    String(row?.[1] ?? "").trim().toLowerCase() === "active"
-  );
-  if (headerIndex <= 0) throw new Error("NUPRC rig-disposition workbook is missing its Month / Active headers.");
-  const groupHeader = matrix[headerIndex-1];
-  const columnHeader = matrix[headerIndex];
-  if (!Array.isArray(columnHeader) ||
-      !String(groupHeader?.[1] ?? "").toLowerCase().includes("rig count") ||
-      !String(groupHeader?.[6] ?? "").toLowerCase().includes("vessel") ||
+  // NUPRC publishes both a compact summary workbook (Month on the first
+  // header row, grouped headings above the metrics) and older two-row layouts.
+  // Accept only the known paired header shapes; never guess column positions.
+  let headerIndex = -1;
+  let groupHeader: unknown[] | null = null;
+  let columnHeader: unknown[] | null = null;
+  let dataStartIndex = -1;
+  for (let index=0; index<matrix.length-1; index++) {
+    const current = matrix[index] || [];
+    const next = matrix[index+1] || [];
+    const currentFirst = String(current[0] ?? "").trim().toLowerCase();
+    const nextFirst = String(next[0] ?? "").trim().toLowerCase();
+    const currentSecond = String(current[1] ?? "").trim().toLowerCase();
+    const nextSecond = String(next[1] ?? "").trim().toLowerCase();
+    if (currentFirst === "month" && currentSecond.includes("rig count") &&
+        nextSecond === "active") {
+      headerIndex = index;
+      groupHeader = current;
+      columnHeader = next;
+      dataStartIndex = index+2;
+      break;
+    }
+    if (nextFirst === "month" && nextSecond === "active" &&
+        currentSecond.includes("rig count")) {
+      headerIndex = index+1;
+      groupHeader = current;
+      columnHeader = next;
+      dataStartIndex = index+2;
+      break;
+    }
+  }
+  if (headerIndex < 0 || !groupHeader || !columnHeader) {
+    throw new Error("NUPRC rig-disposition workbook is missing its recognised Month / grouped metric headers.");
+  }
+  if (!String(groupHeader[1] ?? "").toLowerCase().includes("rig count") ||
+      !String(groupHeader[6] ?? "").toLowerCase().includes("vessel") ||
       ["active","standby","stacked","rig move","total","active","non-active","total"]
-        .some((expected,index)=>String(columnHeader[index+1] ?? "").trim().toLowerCase() !== expected)) {
+        .some((expected,index)=>String(columnHeader![index+1] ?? "").trim().toLowerCase() !== expected)) {
     throw new Error("NUPRC rig-disposition workbook has an unrecognised grouped-column layout.");
   }
   const output:NuprcRigObservation[] = [];
@@ -686,7 +712,7 @@ export function parseNuprcRigDispositionXlsx(
     throw new Error("NUPRC report catalogue supplied an impossible document publication date.");
   }
   const seen = new Set<string>();
-  for (const row of matrix.slice(headerIndex+1)) {
+  for (const row of matrix.slice(dataStartIndex)) {
     const period = nuprcMonthKey(row?.[0]);
     if (!period) continue;
     const values = fields.map(([,column])=>nuprcNonNegativeInteger(row?.[column]));
