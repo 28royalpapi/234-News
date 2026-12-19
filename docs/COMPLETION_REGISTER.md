@@ -145,3 +145,42 @@ The six priorities named by the project owner remain **NOT COMPLETE** until all 
 6. Public, secure operator dashboard/API deployment with production database access, role controls and end-to-end tests.
 
 A database row, a running cron, a candidate, a draft or a successful unit test is not accepted as completion on its own.
+
+
+## Verified engineering update — 19 December 2026
+
+The following live counts were queried from the connected production Supabase project on 19 December 2026. They supersede the 18 December count snapshot above, but do not change the acceptance decision for the six priorities.
+
+| Area | Live count on 19 December 2026 | Acceptance status |
+|---|---:|---|
+| Articles | 1,269 | Retrieval/quality still requires full coverage checks. |
+| Stories | 830 | **NOT COMPLETE** — verification and editorial approval remain outstanding. |
+| Evidence | 880 | Evidence existence does not establish claim verification. |
+| Structured observations | 93 | **NOT COMPLETE** — 0 editor-verified observations. |
+| Story-link candidates | 53 | **NOT COMPLETE** — candidate links are not accepted corroboration. |
+| Rundowns | 111 | **NOT COMPLETE** — draft/narration/approval checks still required. |
+| Guests | 0 | **NOT COMPLETE** — no real guest workflow has been exercised. |
+
+### NUPRC official workbook ingestion correction
+
+The official live NUPRC report catalogue was retrieved on 19 December 2026. Its published 2026 Rig Disposition Report page exposes two XLSX documents with the same publication date:
+
+- A detailed monthly workbook titled “2026 Rig Disposition Report” (345,357 bytes), with three month-named sheets and a wide operational layout.
+- A compact workbook titled “2026 Rig Disposition Statistics” (11,383 bytes), with a reconciled 3-month summary table.
+
+The worker had been selecting the first workbook when publication dates tied, then applying a parser designed for the compact summary table. The live feed state confirmed the resulting failure: “NUPRC rig-disposition workbook is missing its Month / Active headers.” This was a real production feed failure, not merely a unit-test issue.
+
+Changes committed to `feat/guest-relations-foundation`:
+- Prefer the official “Statistics” workbook when report publication dates tie.
+- Recognise both the compact NUPRC grouped-header arrangement and the older two-row fixture arrangement.
+- Preserve strict expected-column validation and per-month reconciliation of rig and vessel totals.
+- Update the main regression fixture to match the actual official compact workbook layout; retain the separate text-month test for the alternate header arrangement.
+- Harden date parsing for Date-like objects, Excel serial dates and ISO dates/timestamps, while rejecting impossible calendar dates.
+
+The actual official compact XLSX was retrieved and inspected. Its first rows are the source layout represented in the revised regression fixture. The detailed workbook was also inspected and confirmed to have a different, wide, three-sheet layout; the worker now deliberately prefers the compact statistics file rather than silently mis-parsing that detailed workbook.
+
+**CI status:** the latest PR-head workflow run for commit `e49f572801155b0902c94d675417b5cc4887ca96` was in progress at the time of this register update. The preceding run exposed a failing NUPRC test (31 passed, 1 failed); the fix above has not yet been declared green. The NUPRC production feed has not yet been confirmed successful after the new code, because the change is on the PR branch and has not been deployed to the live Edge Function.
+
+### Acceptance decision remains unchanged
+
+Structured source observation remains **NOT COMPLETE** until the NUPRC feed succeeds in production, additional required primary feeds are operational, and observations receive editorial verification. The other five owner priorities remain **NOT COMPLETE** under the existing gates.
