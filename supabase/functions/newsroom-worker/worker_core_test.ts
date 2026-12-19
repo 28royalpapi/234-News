@@ -504,8 +504,8 @@ Deno.test("CBN structured feed parsers reject unexpected non-array and schema re
 Deno.test("NUPRC rig disposition workbook produces source-dated records only when totals reconcile", () => {
   const workbook = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet([
-    ["","Rig Count","","","","","Vessel/Barge Count","",""],
-    ["Month","Active","Standby","Stacked","Rig Move","Total","Active","Non-Active","Total"],
+    ["Month","Rig Count","","","","","Vessel/Barge Count","",""],
+    [null,"Active","Standby","Stacked","Rig Move","Total","Active","Non-Active","Total"],
     [new Date(Date.UTC(2026,0,1)),40,11,8,13,72,7,2,9],
     [new Date(Date.UTC(2026,1,1)),22,25,8,17,72,7,2,9],
     [new Date(Date.UTC(2026,2,1)),31,22,8,12,73,7,2,9],
