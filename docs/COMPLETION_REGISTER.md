@@ -446,3 +446,12 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 - Dashboard now exposes a readiness check, blocker list, and editor approval/hold controls. The API independently enforces all checks; UI confirmations alone cannot approve a rundown.
 - Successful approval is recorded as `editorially_approved`; the endpoint still reports `broadcast_ready: false` because studio/transmission readiness is separate. Editing an approved segment returns the rundown to draft while preserving the prior review.
 - This adds a gate, not finished scripts. Production still has 112 drafts/768 segments, no non-empty narration, no cleared event-specific visuals, and zero guests/interviews. No rundowns were approved automatically.
+
+
+## Guest Relations opt-out, bounce handling and send concurrency — 19 December 2026
+
+- Guest replies classified as unsubscribe or hard bounce are now recorded as automatically actioned and are not left in the human-response queue after suppression.
+- Unsubscribe creates a guest-level do-not-contact record and deactivates all saved contact methods. Hard bounce creates a contact-hash-only suppression record and deactivates only the failed address, leaving other independently sourced contact routes available.
+- Manual editorial reclassification supports unsubscribe and bounce too, applying the same suppression controls instead of allowing those replies to be mapped to an ordinary interested/awaiting-response state.
+- Invitation sending now locks the invitation, guest and contact rows in PostgreSQL before rechecking status, do-not-contact state and the 30-day contact-frequency limit. This serialises competing sends so repeat approval requests cannot send the same invitation twice and concurrent invitations for the same guest re-check the frequency cap.
+- Suppression remains immediate, and SMTP acceptance is still not reported as confirmed recipient delivery. These controls are branch-only; no invitations have been sent.

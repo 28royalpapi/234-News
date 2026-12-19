@@ -101,3 +101,9 @@ def send_smtp_message(*, recipient: str, subject: str, body: str) -> str:
         server.send_message(message)
     # SMTP acceptance is recorded as sent, never as recipient delivery.
     return message["Message-ID"]
+
+
+
+def guest_reply_requires_human_review(intent: str) -> bool:
+    """Opt-outs and delivery failures are actioned immediately, not queued for approval."""
+    return intent not in {"unsubscribe", "bounce"}

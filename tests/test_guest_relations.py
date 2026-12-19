@@ -44,3 +44,18 @@ def test_guest_discovery_rejects_local_private_and_non_https_targets():
     assert not _public_candidate_url("https://127.0.0.1/private")
     assert not _public_candidate_url("https://192.168.1.20/private")
     assert not _public_candidate_url("https://internal.local/staff")
+
+
+
+def test_guest_opt_out_and_hard_bounce_bypass_human_response_queue():
+    from app.services.guest_relations import guest_reply_requires_human_review
+
+    assert guest_reply_requires_human_review("acceptance")
+    assert guest_reply_requires_human_review("needs_human_review")
+    assert not guest_reply_requires_human_review("unsubscribe")
+    assert not guest_reply_requires_human_review("bounce")
+
+
+def test_hard_bounce_classifier_is_distinct_from_opt_out():
+    assert classify_guest_reply("", "Delivery Status Notification: mailbox unavailable")[0] == "bounce"
+    assert classify_guest_reply("", "Please stop emailing me")[0] == "unsubscribe"

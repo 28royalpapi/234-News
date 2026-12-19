@@ -27,7 +27,8 @@ from app.services.meeting_provider import get_meeting_provider
 from app.config import OLLAMA_TIMEOUT_SECONDS
 from app.services.guest_relations import (
     build_invitation_body, canonical_contact_hash, classify_guest_reply,
-    is_public_https_source, send_smtp_message, validate_public_professional_email,
+    guest_reply_requires_human_review, is_public_https_source, send_smtp_message,
+    validate_public_professional_email,
 )
 
 router = APIRouter(prefix="/api/guest-relations", tags=["guest-relations"])
@@ -112,7 +113,7 @@ class GuestResponseInput(BaseModel):
     proposed_times: list[str] = Field(default_factory=list, max_length=10)
 
 class GuestResponseReview(BaseModel):
-    intent: str = Field(pattern=r"^(acceptance|decline|reschedule|request_information|delegate|meeting_format_question|needs_human_review)$")
+    intent: str = Field(pattern=r"^(acceptance|decline|reschedule|request_information|delegate|meeting_format_question|unsubscribe|bounce|needs_human_review)$")
     reviewed_by: str = Field(min_length=2, max_length=180)
     review_note: str = Field(default="", max_length=1500)
 
@@ -494,6 +495,7 @@ def approve_and_send_invitation(invitation_id: str, payload: InvitationApproval,
         from public.guest_invitations i join public.guests g on g.id=i.guest_id
         join public.guest_contact_methods c on c.id=i.contact_method_id
         where i.id=:id
+        for update of i, g, c
     """), {"id": invitation_id}).mappings().first()
     if not row:
         raise HTTPException(404, "Invitation not found")
@@ -617,9 +619,50 @@ def review_guest_response(response_id: str, payload: GuestResponseReview, db: Se
         "request_information": ("requested_information", "requested_information"),
         "delegate": ("requested_information", "requested_information"),
         "meeting_format_question": ("requested_information", "requested_information"),
+        "unsubscribe": ("suppressed", "do_not_contact"),
+        "bounce": ("bounced", "awaiting_response"),
         "needs_human_review": ("awaiting_response", "awaiting_response"),
     }
     invitation_status, guest_status = status_map[payload.intent]
+    if payload.intent in {"unsubscribe", "bounce"}:
+        contact = db.execute(text("""
+            select c.id, c.contact_value
+            from public.guest_contact_methods c
+            join public.guest_invitations i on i.contact_method_id=c.id
+            where i.id=:invitation and c.guest_id=:guest
+        """), {"invitation": response["invitation_id"], "guest": response["guest_id"]}).mappings().first()
+        if contact:
+            contact_hash = canonical_contact_hash(contact["contact_value"])
+            if payload.intent == "unsubscribe":
+                db.execute(text("""
+                    insert into public.guest_do_not_contact
+                      (id,guest_id,contact_hash,reason,source,active)
+                    select :id,:guest,:hash,'Recipient requested no further invitations','editorial_review',true
+                    where not exists (
+                      select 1 from public.guest_do_not_contact
+                      where active and guest_id=:guest
+                        and (expires_at is null or expires_at>now())
+                    )
+                """), {"id": str(uuid4()), "guest": response["guest_id"], "hash": contact_hash})
+                db.execute(text("""
+                    update public.guest_contact_methods set active=false
+                    where guest_id=:guest
+                """), {"guest": response["guest_id"]})
+            else:
+                db.execute(text("""
+                    insert into public.guest_do_not_contact
+                      (id,guest_id,contact_hash,reason,source,active)
+                    select :id,null,:hash,'Professional email address returned a delivery failure','editorial_review',true
+                    where not exists (
+                      select 1 from public.guest_do_not_contact
+                      where active and contact_hash=:hash
+                        and (expires_at is null or expires_at>now())
+                    )
+                """), {"id": str(uuid4()), "hash": contact_hash})
+                db.execute(text("""
+                    update public.guest_contact_methods set active=false
+                    where id=:id
+                """), {"id": contact["id"]})
     db.execute(text("""
         update public.guest_responses set intent=:intent,reviewed_by=:editor,
         reviewed_at=now(),review_note=:note,requires_human_review=false
@@ -714,12 +757,12 @@ def ingest_guest_response(payload: GuestResponseInput, db: Session = Depends(get
     db.execute(text("""
         insert into public.guest_responses
           (id,invitation_id,provider_message_id,thread_id,subject,received_at,body_excerpt,intent,proposed_times,confidence,requires_human_review,processed_at)
-        values (:id,:invitation,:mid,:thread,:subject,:received,:body,:intent,cast(:times as jsonb),:confidence,true,now())
+        values (:id,:invitation,:mid,:thread,:subject,:received,:body,:intent,cast(:times as jsonb),:confidence,:requires_review,now())
     """), {
         "id": response_id, "invitation": payload.invitation_id, "mid": payload.provider_message_id,
         "thread": payload.thread_id, "subject": payload.subject, "received": received,
         "body": payload.body[:4000], "intent": intent, "times": json.dumps(payload.proposed_times),
-        "confidence": confidence,
+        "confidence": confidence, "requires_review": guest_reply_requires_human_review(intent),
     })
     status_map = {
         "acceptance": ("interested", "interested"),
@@ -728,7 +771,7 @@ def ingest_guest_response(payload: GuestResponseInput, db: Session = Depends(get
         "request_information": ("requested_information", "requested_information"),
         "delegate": ("requested_information", "requested_information"),
         "meeting_format_question": ("requested_information", "requested_information"),
-        "unsubscribe": ("cancelled", "do_not_contact"),
+        "unsubscribe": ("suppressed", "do_not_contact"),
         "needs_human_review": ("awaiting_response", "awaiting_response"),
         "bounce": ("bounced", "awaiting_response"),
     }
@@ -737,19 +780,48 @@ def ingest_guest_response(payload: GuestResponseInput, db: Session = Depends(get
                {"status": invite_status, "id": payload.invitation_id})
     db.execute(text("update public.guests set relationship_status=:status,updated_at=now() where id=:id"),
                {"status": guest_status, "id": invitation["guest_id"]})
-    if intent == "unsubscribe":
-        contact = db.execute(text("select contact_value from public.guest_contact_methods where id=:id"),
-                              {"id": invitation["contact_method_id"]}).scalar()
-        db.execute(text("""
-            insert into public.guest_do_not_contact(id,guest_id,contact_hash,reason,source,active)
-            values (:id,:guest,:hash,'Recipient requested no further invitations','email_reply',true)
-        """), {"id": str(uuid4()), "guest": invitation["guest_id"],
-               "hash": canonical_contact_hash(contact or "")})
+    if intent in {"unsubscribe", "bounce"}:
+        contact = db.execute(text("""
+            select id,contact_value from public.guest_contact_methods where id=:id
+        """), {"id": invitation["contact_method_id"]}).mappings().first()
+        if contact:
+            contact_hash = canonical_contact_hash(contact["contact_value"])
+            if intent == "unsubscribe":
+                db.execute(text("""
+                    insert into public.guest_do_not_contact
+                      (id,guest_id,contact_hash,reason,source,active)
+                    select :id,:guest,:hash,'Recipient requested no further invitations','email_reply',true
+                    where not exists (
+                      select 1 from public.guest_do_not_contact
+                      where active and guest_id=:guest
+                        and (expires_at is null or expires_at>now())
+                    )
+                """), {"id": str(uuid4()), "guest": invitation["guest_id"], "hash": contact_hash})
+                db.execute(text("""
+                    update public.guest_contact_methods set active=false where guest_id=:guest
+                """), {"guest": invitation["guest_id"]})
+            else:
+                db.execute(text("""
+                    insert into public.guest_do_not_contact
+                      (id,guest_id,contact_hash,reason,source,active)
+                    select :id,null,:hash,'Professional email address returned a delivery failure','email_reply',true
+                    where not exists (
+                      select 1 from public.guest_do_not_contact
+                      where active and contact_hash=:hash
+                        and (expires_at is null or expires_at>now())
+                    )
+                """), {"id": str(uuid4()), "hash": contact_hash})
+                db.execute(text("update public.guest_contact_methods set active=false where id=:id"),
+                           {"id": contact["id"]})
     db.execute(text("""
         insert into public.guest_relationship_events(id,guest_id,event_type,previous_status,new_status,actor_type,details)
-        values (:id,:guest,'guest_response_received',:old,:new,'email_gateway',cast(:details as jsonb))
+        values (:id,:guest,:event_type,:old,:new,'email_gateway',cast(:details as jsonb))
     """), {"id": str(uuid4()), "guest": invitation["guest_id"], "old": None,
-           "new": guest_status, "details": json.dumps({"response_id": response_id, "intent": intent, "confidence": confidence})})
+           "new": guest_status,
+           "event_type": "guest_opt_out_received" if intent == "unsubscribe" else
+                         "guest_email_bounced" if intent == "bounce" else "guest_response_received",
+           "details": json.dumps({"response_id": response_id, "intent": intent, "confidence": confidence,
+                                  "contact_suppressed": intent in {"unsubscribe", "bounce"}})})
     db.commit()
     return {"id": response_id, "intent": intent, "confidence": confidence,
             "requires_human_review": True, "booking_confirmed": False}
