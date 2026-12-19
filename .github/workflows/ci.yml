@@ -71,6 +71,7 @@ jobs:
           assert "/api/articles/{article_id}/dossier" in paths
           assert "/api/briefs" in paths
           assert "/api/research-pipeline" in paths
+          assert "/api/research-readiness" in paths
           assert "/api/occurrences/{occurrence_id}/research-status" in paths
           assert "/api/visual-assets/{asset_id}" in paths
           assert "/api/visual-assets/{asset_id}/review" in paths
@@ -157,6 +158,10 @@ jobs:
               assert health.json()["worker"]["enabled"] is False
               assert health.json()["worker"]["state"] == "disabled"
               assert health.json()["autonomous_worker"]["state"] == "not_configured"
+              ai_readiness = client.get("/api/research-readiness")
+              assert ai_readiness.status_code == 200, ai_readiness.text
+              assert ai_readiness.json()["llm"]["status"] == "not_configured"
+              assert ai_readiness.json()["llm"]["ready"] is False
               assert client.get("/").status_code == 200
               programmes = client.get("/api/programmes").json()
               assert len(programmes) == 91
