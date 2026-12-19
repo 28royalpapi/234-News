@@ -704,15 +704,19 @@ jobs:
               )
               assert blocked_approval.status_code == 409
               accepted = client.post(
-                  f"/api/evidence/{accepted_candidate_id}/review",
-                  json={"decision":"accept","evidence_role":"supporting",
-                        "editor_name":"CI Editor",
-                        "reason":"The full text independently reports the same commission action."},
-                        "publisher_independence_confirmed": True,
+                  f"/api/story-link-candidates/{accepted_link_id}/review",
+                  json={
+                      "decision":"accept",
+                      "reviewed_by":"CI Editor",
+                      "review_note":"The full text independently reports the same commission action and its original reporting was checked.",
+                      "evidence_role":"supporting",
+                      "publisher_independence_confirmed": True,
+                  },
               )
               assert accepted.status_code == 200, accepted.text
-              assert accepted.json()["evidence_role"] == "supporting"
-              assert accepted.json()["story_verification_status"] in ("developing", "corroborated")
+              assert accepted.json()["decision"] == "accepted"
+              assert accepted.json()["evidence_linked"] is True
+              assert accepted.json()["verification_status"] in ("developing", "corroborated")
               accepted_dossier = client.get(f"/api/dossiers/{dossier_id}")
               assert accepted_dossier.status_code == 200
               assert any(row["id"] == accepted_candidate_id and row["evidence_role"] == "supporting"
