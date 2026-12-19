@@ -420,3 +420,12 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 - Both workflows now collapse identical full-text copies even when URL-derived syndication fingerprints differ, and retain aliases from skipped duplicates to prevent transitive copies from reappearing.
 - The shared selector preserves the ordering already chosen by each workflow: source-authority ranking for research briefs and relevance ranking for rundown leads.
 - Regression coverage added for both fingerprints and transitive duplicate aliases. Existing editorial verification remains separately protected by publisher/source grouping and the editor acknowledgement rule.
+
+
+## Structured observation review queue improvements — 19 December 2026
+
+- The observation review API now returns the registered-source URL match, normalized publisher host, latest review decision and note, reviewer and timestamp, and the total audit-history count using one additional batched audit query.
+- Secondary-source corroboration choices now exclude matching observations from the same publisher hostname and any observation whose URL does not match its registered source; this avoids offering selections the backend would reject.
+- The dashboard disables verification when the value is non-numeric, the unit or reference period is missing, the source URL fails its registry-domain check, or an independent corroborator is required but none is available.
+- Corrected the period-check wording: a populated reference period is required; editors cannot tick a box to bypass a missing period.
+- Added on-demand display of the existing source/metric/unit/period review audit history. No observations are auto-verified.

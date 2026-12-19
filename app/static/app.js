@@ -516,11 +516,33 @@ function renderObservations(rows) {
     const corroborators = rows.filter(other =>
       other.id !== row.id &&
       other.source_id !== row.source_id &&
+      Boolean(row.publisher_host) &&
+      Boolean(other.publisher_host) &&
+      other.publisher_host !== row.publisher_host &&
+      other.source_url_matches_registered_source &&
       other.metric_name === row.metric_name &&
       valueKey(other.value) === valueKey(row.value) &&
       String(other.unit || "").trim().toLowerCase() === String(row.unit || "").trim().toLowerCase() &&
       String(other.reference_period || "").trim().toLowerCase() === String(row.reference_period || "").trim().toLowerCase()
     );
+    const numericValue = /^-?\\d+(?:\\.\\d+)?$/.test(valueKey(row.value));
+    const baseVerificationReady = numericValue && Boolean(row.unit && row.unit.trim()) &&
+      Boolean(row.reference_period && row.reference_period.trim()) &&
+      Boolean(row.source_url_matches_registered_source);
+    const sourceBlock = row.source_url_matches_registered_source
+      ? ""
+      : '<div class="article-meta status-warn">Source URL does not match the registered publisher domain. Verification is blocked.</div>';
+    const dataBlock = numericValue && row.unit && row.reference_period
+      ? ""
+      : '<div class="article-meta status-warn">A numeric value, unit and populated reference period are required before verification.</div>';
+    const latestReview = row.latest_review_decision
+      ? '<div class="article-meta">Latest review: '+esc(row.latest_review_decision.replaceAll("_"," "))+
+        ' · '+esc(row.latest_reviewer || "editor not supplied")+
+        (row.latest_review_note ? ' · '+esc(row.latest_review_note) : '')+'</div>'
+      : "";
+    const auditHistory = Number(row.review_history_count || 0)
+      ? '<button class="button button-secondary observation-history-button" data-observation-id="'+esc(row.id)+'" type="button">View review history ('+Number(row.review_history_count)+')</button><div class="observation-history-output" data-observation-history="'+esc(row.id)+'"></div>'
+      : "";
     const corroborationControl = row.is_primary_source
       ? '<div class="article-meta">Registered primary/regulator source: a second publisher is not required, but all four editorial checks are.</div>'
       : (corroborators.length
@@ -537,13 +559,17 @@ function renderObservations(rows) {
         '<label><input type="checkbox" class="observation-check-source" data-observation-id="'+esc(row.id)+'"> I opened and checked the original source page.</label>'+
         '<label><input type="checkbox" class="observation-check-metric" data-observation-id="'+esc(row.id)+'"> I checked that the metric label describes the reported value.</label>'+
         '<label><input type="checkbox" class="observation-check-unit" data-observation-id="'+esc(row.id)+'"> I checked the unit and scale.</label>'+
-        '<label><input type="checkbox" class="observation-check-period" data-observation-id="'+esc(row.id)+'"> I checked the reference period, or confirmed it is unavailable.</label>'+
+        '<label><input type="checkbox" class="observation-check-period" data-observation-id="'+esc(row.id)+'"> I checked the populated reference period and reporting basis.</label>'+
         corroborationControl+corroboratingCheck+
         '<label>Review note<textarea class="observation-review-note" data-observation-id="'+esc(row.id)+'" rows="2" maxlength="3000" placeholder="Explain what you checked and any limitations."></textarea></label>'+
-        '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="verify" type="button">Verify observation</button>'+
+        '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="verify" type="button" '+(baseVerificationReady && (row.is_primary_source || corroborators.length) ? "" : "disabled") +'>Verify observation</button>'+
         '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="reject" type="button">Reject observation</button></details>';
     return '<article class="article-item">'+
-      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+' · '+esc(row.review_status || "awaiting editorial verification")+'</div>'+
+      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+' · '+esc(
+        row.review_status === "verified" ? "verified by editor" :
+        row.review_status === "review_recorded_not_verified" ? "reviewed · not verified" :
+        "awaiting editorial verification"
+      )+'</div>'+
       '<strong>'+esc(row.metric_name)+': '+esc(row.value)+' '+esc(row.unit || "")+'</strong>'+
       (row.reference_period ? '<div class="article-meta">Reference period: '+esc(row.reference_period)+'</div>' : '')+
       '<div class="article-meta">'+
@@ -560,7 +586,8 @@ function renderObservations(rows) {
       ' · freshness window '+Number(row.freshness_window_minutes)+' minutes · reported delay '+Number(row.reported_delay_minutes)+' minutes</div>'+
       '<div class="article-meta">Ingestion method: '+esc(String(row.ingestion_method || "unknown").replaceAll("_"," "))+'</div>'+
       '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a>'+
-      '<div class="article-meta">'+review+'</div></article>';
+      sourceBlock+dataBlock+latestReview+
+      '<div class="article-meta">'+review+'</div>'+auditHistory+'</article>';
   }).join("");
 }
 
@@ -604,6 +631,35 @@ document.addEventListener("click", async (event) => {
     await refresh();
   } catch(error) {
     showToast("Observation review was not saved: "+error.message);
+    button.disabled = false;
+  }
+});
+
+
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".observation-history-button");
+  if (!button) return;
+  const id = button.dataset.observationId;
+  const output = button.parentElement.querySelector('[data-observation-history="'+CSS.escape(id)+'"]');
+  if (!output) return;
+  button.disabled = true;
+  try {
+    const history = await api("/api/observations/"+encodeURIComponent(id)+"/review-history");
+    output.innerHTML = history.length ? history.map(item =>
+      '<div class="article-meta"><strong>'+esc(item.decision.replaceAll("_"," "))+'</strong>'+
+      ' · '+esc(item.reviewer_name)+' · '+esc(item.created_at ? dateLabel(item.created_at)+" "+timeLabel(item.created_at)+" WAT" : "time unavailable")+
+      '<div>'+esc(item.review_note || "")+'</div>'+
+      '<div>Source page '+(item.source_page_checked ? "checked" : "not checked")+
+      ' · Metric '+(item.metric_label_checked ? "checked" : "not checked")+
+      ' · Unit '+(item.unit_checked ? "checked" : "not checked")+
+      ' · Period '+(item.reference_period_checked ? "checked" : "not checked")+
+      ' · Independent source '+(item.corroborating_source_checked ? "checked" : "not required/not checked")+
+      '</div></div>'
+    ).join("") : '<div class="article-meta">No review history is recorded.</div>';
+    button.remove();
+  } catch (error) {
+    output.textContent = "Could not load review history: "+error.message;
     button.disabled = false;
   }
 });

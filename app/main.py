@@ -31,6 +31,7 @@ from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
 from app.services.evidence import article_evidence_matches
 from app.services.freshness import classify_freshness, classify_source_freshness
+from app.services.observation_review import latest_observation_review_summary
 from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
@@ -2614,6 +2615,17 @@ def list_observations(limit: int = Query(default=250, ge=1, le=500), db: Session
         .limit(limit)
         .all()
     )
+    observation_ids = [row.id for row, _ in rows]
+    review_summary = {}
+    if observation_ids:
+        review_rows = (
+            db.query(SourceObservationReview)
+            .filter(SourceObservationReview.observation_id.in_(observation_ids))
+            .order_by(SourceObservationReview.created_at.desc(), SourceObservationReview.id.desc())
+            .all()
+        )
+        review_summary = latest_observation_review_summary(review_rows)
+
     output = []
     for row, source in rows:
         freshness = classify_freshness(
@@ -2621,6 +2633,8 @@ def list_observations(limit: int = Query(default=250, ge=1, le=500), db: Session
         )
         if row.freshness_classification != freshness["classification"]:
             row.freshness_classification = freshness["classification"]
+        audit = review_summary.get(row.id, {})
+        latest = audit.get("latest_review")
         output.append({
             "id": row.id,
             "source_id": row.source_id,
@@ -2630,6 +2644,10 @@ def list_observations(limit: int = Query(default=250, ge=1, le=500), db: Session
                 source.authority_level in {"primary","regulator"}
                 or source.source_type in {"primary_institution","regulator"}
             )),
+            "source_url_matches_registered_source": bool(
+                source and _observation_url_matches_source(row, source)
+            ),
+            "publisher_host": _normalized_host(row.source_url),
             "metric_name": row.metric_name,
             "value": row.value_text,
             "unit": row.unit,
@@ -2641,7 +2659,16 @@ def list_observations(limit: int = Query(default=250, ge=1, le=500), db: Session
             "ingestion_method": row.ingestion_method or "unknown",
             "retrieval_timestamp": row.retrieved_at.isoformat(),
             "verification_timestamp": row.verified_at.isoformat() if row.verified_at else None,
-            "review_status": "verified" if row.verified_at else "awaiting_editorial_verification",
+            "review_status": (
+                "verified" if row.verified_at else
+                "review_recorded_not_verified" if latest else
+                "awaiting_editorial_verification"
+            ),
+            "latest_review_decision": latest.decision if latest else None,
+            "latest_reviewer": latest.reviewer_name if latest else None,
+            "latest_review_note": latest.review_note if latest else None,
+            "latest_review_timestamp": latest.created_at.isoformat() if latest and latest.created_at else None,
+            "review_history_count": int(audit.get("review_count", 0)),
             "freshness_window_minutes": row.freshness_window_minutes,
             "reported_delay_minutes": row.reported_delay_minutes,
             "freshness_classification": row.freshness_classification,
@@ -2649,7 +2676,6 @@ def list_observations(limit: int = Query(default=250, ge=1, le=500), db: Session
         })
     db.commit()
     return output
-
 
 @app.post("/api/observations", dependencies=[Depends(require_operator)])
 def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)):
