@@ -570,9 +570,17 @@ function nuprcMonthKey(value: unknown): string | null {
     }
   }
   const text = String(value ?? "").trim();
-  const match = text.match(/^(20\\d{2})[-/](0?[1-9]|1[0-2])(?:[-/]0?[1-9]|[-/]\\d{2})?$/);
-  if (match) return `${match[1]}-${String(Number(match[2])).padStart(2,"0")}`;
-  return null;
+  const iso = text.match(/^(20\d{2})[-/](0?[1-9]|1[0-2])(?:[-/]\d{1,2})?$/);
+  if (iso) return `${iso[1]}-${String(Number(iso[2])).padStart(2,"0")}`;
+
+  const named = text.match(/^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[\s/-]+(\d{2}|20\d{2})$/i);
+  if (!named) return null;
+  const monthKeys = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+  const monthIndex = monthKeys.indexOf(named[1].slice(0,3).toLowerCase());
+  const yearToken = named[2];
+  const year = yearToken.length === 2 ? Number("20"+yearToken) : Number(yearToken);
+  if (monthIndex < 0 || year < 2000 || year > 2099) return null;
+  return `${year}-${String(monthIndex+1).padStart(2,"0")}`;
 }
 
 function nuprcNonNegativeInteger(value: unknown): number | null {
@@ -631,7 +639,7 @@ export function parseNuprcRigDispositionXlsx(
     throw new Error("NUPRC report catalogue supplied an impossible document publication date.");
   }
   const seen = new Set<string>();
-  for (const row of matrix.slice(headerIndex+2)) {
+  for (const row of matrix.slice(headerIndex+1)) {
     const period = nuprcMonthKey(row?.[0]);
     if (!period) continue;
     const values = fields.map(([,column])=>nuprcNonNegativeInteger(row?.[column]));
