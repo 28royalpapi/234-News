@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 import re
+import httpx
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -3177,20 +3178,63 @@ def source_health(db: Session = Depends(get_db)):
 
 
 @app.get("/api/research-readiness", dependencies=[Depends(require_operator)])
-def research_readiness(db: Session = Depends(get_db)):
+async def research_readiness(db: Session = Depends(get_db)):
+    llm = {
+        "status": "not_configured" if not OLLAMA_MODEL else "checking",
+        "provider": "self-hosted Ollama",
+        "configured": bool(OLLAMA_MODEL),
+        "model": OLLAMA_MODEL or None,
+        "base_url": OLLAMA_BASE_URL if OLLAMA_MODEL else None,
+        "reachable": False,
+        "model_available": False,
+        "ready": False,
+        "detail": (
+            "Research ingestion and evidence storage work without a model. Set OLLAMA_MODEL and connect a self-hosted Ollama endpoint to enable evidence-cited draft briefs."
+            if not OLLAMA_MODEL else
+            "Checking the configured self-hosted Ollama endpoint."
+        ),
+    }
+    if OLLAMA_MODEL:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                response = await client.get(f"{OLLAMA_BASE_URL}/api/tags")
+                response.raise_for_status()
+                payload = response.json()
+            models = payload.get("models") if isinstance(payload, dict) else None
+            if not isinstance(models, list):
+                raise ValueError("Ollama /api/tags returned an unexpected response.")
+            llm["reachable"] = True
+            available_names = {
+                str(item.get("name") or item.get("model") or "").strip()
+                for item in models if isinstance(item, dict)
+            }
+            llm["model_available"] = OLLAMA_MODEL in available_names
+            llm["ready"] = llm["model_available"]
+            if llm["ready"]:
+                llm["status"] = "ready"
+                llm["detail"] = (
+                    f"Self-hosted Ollama is reachable and model '{OLLAMA_MODEL}' is installed. "
+                    "Generated briefs remain source-cited drafts and require editorial review."
+                )
+            else:
+                llm["status"] = "model_missing"
+                llm["detail"] = (
+                    f"Ollama is reachable, but model '{OLLAMA_MODEL}' is not installed. "
+                    "Pull the configured model on the Ollama host, then refresh this status."
+                )
+        except httpx.HTTPError:
+            llm["status"] = "endpoint_unreachable"
+            llm["detail"] = (
+                f"Ollama is configured for model '{OLLAMA_MODEL}', but the local inference endpoint "
+                "is not reachable. Check the host, network and Ollama service."
+            )
+        except (ValueError, TypeError):
+            llm["status"] = "invalid_endpoint_response"
+            llm["detail"] = "The Ollama endpoint responded, but its model-list response was invalid."
+
     return {
         "scheduler_enabled": ENABLE_SCHEDULER,
-        "llm": {
-            "status": "configured" if OLLAMA_MODEL else "not_configured",
-            "provider": "self-hosted Ollama",
-            "model": OLLAMA_MODEL or None,
-            "base_url": OLLAMA_BASE_URL if OLLAMA_MODEL else None,
-            "detail": (
-                f"Local Ollama model '{OLLAMA_MODEL}' is configured. Research briefs remain drafts and require editorial approval."
-                if OLLAMA_MODEL else
-                "Research ingestion and evidence storage work without a model. Set OLLAMA_MODEL and connect a self-hosted Ollama endpoint to enable evidence-cited draft briefs."
-            ),
-        },
+        "llm": llm,
         "crawler": {
             "primary": "RSS/Atom + HTTP/Trafilatura",
             "browser_fallback": "Crawl4AI, then Playwright",
