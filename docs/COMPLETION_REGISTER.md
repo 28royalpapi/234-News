@@ -412,3 +412,11 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 - Editorial acceptance of supporting/primary story-link evidence now records the explicit original-reporting acknowledgement in the editorial decision audit reason, not only in the request payload.
 - Regression test added for different URL fingerprints with identical content and transitive syndicated aliases.
 - Refreshed production queue snapshot: 54 story-link candidates, 50 pending review and 4 rejected. No candidates were automatically approved.
+
+
+## Shared source deduplication for research and rundowns — 19 December 2026
+
+- Moved the dual-fingerprint deduplication into a shared service helper used by both AI research evidence selection and programme rundown candidate selection.
+- Both workflows now collapse identical full-text copies even when URL-derived syndication fingerprints differ, and retain aliases from skipped duplicates to prevent transitive copies from reappearing.
+- The shared selector preserves the ordering already chosen by each workflow: source-authority ranking for research briefs and relevance ranking for rundown leads.
+- Regression coverage added for both fingerprints and transitive duplicate aliases. Existing editorial verification remains separately protected by publisher/source grouping and the editor acknowledgement rule.

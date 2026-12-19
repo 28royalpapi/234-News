@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import OLLAMA_MODEL, OLLAMA_TIMEOUT_SECONDS
 from app.services.llm_provider import get_structured_provider
+from app.services.dedup import deduplicate_reporting_items
 from app.models import (
     Article, Programme, ProgrammeOccurrence, ProgrammeSlot, ResearchAssignment,
     ResearchBrief, ResearchDesk, ResearchFinding, Rundown, RundownSegment, Source,
@@ -150,36 +151,6 @@ def validate_brief_payload(payload: Any, allowed_article_ids: set[str]) -> dict:
 
 
 
-def _research_reporting_keys(article) -> set[str]:
-    """Return aliases for repeated article text and known syndication families."""
-    keys = set()
-    syndication_group = getattr(article, "syndication_group", None)
-    content_hash = getattr(article, "content_hash", None)
-    if syndication_group:
-        keys.add("syndication:" + str(syndication_group))
-    if content_hash:
-        keys.add("content-hash:" + str(content_hash))
-    if not keys:
-        keys.add("article:" + str(getattr(article, "id", "unknown")))
-    return keys
-
-
-def _deduplicate_research_rows(rows: list[tuple]) -> list[tuple]:
-    """Keep the best-ranked copy while merging all syndication and text aliases."""
-    selected = []
-    seen_keys = set()
-    for row in rows:
-        article = row[1]
-        keys = _research_reporting_keys(article)
-        duplicate = bool(seen_keys.intersection(keys))
-        # Add aliases even for a skipped duplicate so transitive copies are
-        # grouped with the original report rather than re-entering the brief.
-        seen_keys.update(keys)
-        if not duplicate:
-            selected.append(row)
-    return selected
-
-
 def _evidence_for_assignment(db: Session, assignment_id: str, limit: int = 6) -> list[dict]:
     rows = (
         db.query(ResearchFinding, Article, Source)
@@ -199,7 +170,7 @@ def _evidence_for_assignment(db: Session, assignment_id: str, limit: int = 6) ->
         .all()
     )
     selected = []
-    rows = _deduplicate_research_rows(rows)
+    rows = deduplicate_reporting_items(rows, lambda row: row[1])
     for finding, article, source in rows:
         group = article.syndication_group or article.content_hash
         article_text = (article.text or "").strip()

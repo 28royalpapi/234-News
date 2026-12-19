@@ -126,7 +126,7 @@ def test_each_specialist_desk_has_distinct_domain_reporting_guidance():
 
 def test_ai_research_evidence_deduplicates_by_both_syndication_and_full_text():
     from types import SimpleNamespace
-    from app.services.ollama import _deduplicate_research_rows
+    from app.services.dedup import deduplicate_reporting_items
 
     rows = [
         ("finding-a", SimpleNamespace(
@@ -150,5 +150,5 @@ def test_ai_research_evidence_deduplicates_by_both_syndication_and_full_text():
         ), "source-d"),
     ]
 
-    selected = _deduplicate_research_rows(rows)
+    selected = deduplicate_reporting_items(rows, lambda row: row[1])
     assert [row[1].id for row in selected] == ["article-a", "article-d"]
