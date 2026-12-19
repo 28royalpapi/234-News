@@ -18,6 +18,8 @@ import {
   parseCbnNfemFeed,
   parseCbnExchangeRateFeed,
   parseNuprcRigDispositionXlsx,
+  parseNbsCpiReleasePeriod,
+  parseNbsCpiZip,
   routeResearchDesks,
   scoreForDesk,
   scoreRelatedStoryTitles,
@@ -1131,6 +1133,186 @@ async function ingestNuprcRigDispositionObservations(): Promise<{
   return stats;
 }
 
+
+const NBS_CPI_METADATA_URL = "https://microdata.nigerianstat.gov.ng/index.php/metadata/export/154/json";
+const NBS_CPI_ORIGIN = "https://microdata.nigerianstat.gov.ng";
+
+async function ingestNbsCpiObservations(): Promise<{
+  feeds_checked:number;
+  observations_created:number;
+  feed_errors:number;
+}> {
+  const stats = {feeds_checked:0,observations_created:0,feed_errors:0};
+  const {data:source,error:sourceError} = await supabase.from("sources")
+    .select("id,name,authority_level,source_type,active")
+    .eq("name","National Bureau of Statistics").maybeSingle();
+  if (sourceError || !source || !source.active ||
+      source.authority_level !== "primary" || source.source_type !== "primary_institution") {
+    stats.feed_errors++;
+    console.error("nbs_cpi_source_unavailable",
+      sourceError?.message || "National Bureau of Statistics must be an active primary institution.");
+    return stats;
+  }
+
+  const feedKey = "nbs_cpi_monthly";
+  const {data:state,error:stateError} = await supabase.from("source_observation_feed_state")
+    .select("*").eq("source_id",source.id).eq("feed_key",feedKey).maybeSingle();
+  if (stateError) {
+    stats.feed_errors++;
+    console.error("nbs_cpi_feed_state_read_failed",stateError.message);
+    return stats;
+  }
+  const pollIntervalMinutes = observationFeedPollIntervalMinutes(
+    state?.poll_interval_minutes,Boolean(state?.last_error),
+  );
+  const lastAttemptMs = state?.last_attempted_at ? Date.parse(state.last_attempted_at) : 0;
+  if (lastAttemptMs && Date.now()-lastAttemptMs < pollIntervalMinutes*60_000) return stats;
+
+  const attemptAt = new Date().toISOString();
+  const stateId = state?.id || crypto.randomUUID();
+  const beginState = await supabase.from("source_observation_feed_state").upsert({
+    id:stateId,source_id:source.id,feed_key:feedKey,
+    source_url:NBS_CPI_METADATA_URL,poll_interval_minutes:pollIntervalMinutes,
+    last_attempted_at:attemptAt,last_error:null,updated_at:attemptAt,
+  },{onConflict:"source_id,feed_key"});
+  if (beginState.error) {
+    stats.feed_errors++;
+    console.error("nbs_cpi_feed_state_write_failed",beginState.error.message);
+    return stats;
+  }
+
+  stats.feeds_checked++;
+  let selectedFileUrl = NBS_CPI_METADATA_URL;
+  try {
+    const metadataResponse = await fetch(NBS_CPI_METADATA_URL,{
+      method:"GET",
+      headers:{"Accept":"application/json","User-Agent":USER_AGENT},
+      signal:AbortSignal.timeout(20_000),
+    });
+    if (!metadataResponse.ok) throw new Error("NBS CPI metadata HTTP "+metadataResponse.status);
+    if (new URL(metadataResponse.url).hostname !== "microdata.nigerianstat.gov.ng") {
+      throw new Error("NBS CPI metadata redirected outside the official microdata host.");
+    }
+    const metadata:unknown = await metadataResponse.json();
+    if (!metadata || typeof metadata !== "object") {
+      throw new Error("NBS CPI metadata returned an unexpected JSON document.");
+    }
+    const documentDescription = (metadata as Record<string,unknown>).document_description;
+    if (!documentDescription || typeof documentDescription !== "object") {
+      throw new Error("NBS CPI metadata is missing its document description.");
+    }
+    const titleStatement = (documentDescription as Record<string,unknown>).title_statement;
+    if (!titleStatement || typeof titleStatement !== "object" ||
+        (titleStatement as Record<string,unknown>).idno !== "NGA-NBS-CPI") {
+      throw new Error("NBS metadata identifier did not match NGA-NBS-CPI.");
+    }
+    const resources = (metadata as Record<string,unknown>).resources;
+    if (!Array.isArray(resources)) throw new Error("NBS CPI metadata resources are missing.");
+    const documents = (resources as Array<Record<string,unknown>>)
+      .filter(resource=>{
+        const title = String(resource.title || "");
+        const format = String(resource.dcformat || "").toLowerCase();
+        const filename = String(resource.filename || "");
+        const publicationDate = String(resource.dcdate || "").slice(0,10);
+        return /cpi report/i.test(title) &&
+          format.includes("application/zip") &&
+          /^20\d{2}-\d{2}-\d{2}$/.test(publicationDate) &&
+          Boolean(parseNbsCpiReleasePeriod(title)) &&
+          filename.length > 0;
+      })
+      .sort((first,second)=>
+        Date.parse(String(second.dcdate || ""))-Date.parse(String(first.dcdate || ""))
+      );
+    const document = documents[0];
+    if (!document) throw new Error("No dated official NBS CPI ZIP release was found.");
+    const documentId = String(document.resource_id || "");
+    const title = String(document.title || "");
+    const publicationDate = String(document.dcdate || "").slice(0,10);
+    const expectedPeriod = parseNbsCpiReleasePeriod(title);
+    if (!documentId || !expectedPeriod) {
+      throw new Error("NBS CPI report identity or reporting month could not be parsed.");
+    }
+    const fileUrl = new URL(String(document.filename));
+    if (fileUrl.protocol !== "https:" ||
+        fileUrl.hostname !== "microdata.nigerianstat.gov.ng" ||
+        !fileUrl.pathname.startsWith("/index.php/catalog/154/download/") ||
+        !/\.zip$/i.test(fileUrl.pathname)) {
+      throw new Error("NBS CPI catalogue supplied an unsafe or non-official release URL.");
+    }
+    selectedFileUrl = fileUrl.href;
+    const zipResponse = await fetch(fileUrl.href,{
+      method:"GET",
+      headers:{
+        "Accept":"application/zip, application/octet-stream",
+        "User-Agent":USER_AGENT,
+      },
+      signal:AbortSignal.timeout(40_000),
+    });
+    if (!zipResponse.ok) throw new Error("NBS CPI ZIP download HTTP "+zipResponse.status);
+    if (new URL(zipResponse.url).hostname !== "microdata.nigerianstat.gov.ng") {
+      throw new Error("NBS CPI ZIP redirected outside the official microdata host.");
+    }
+    const archiveBytes = new Uint8Array(await zipResponse.arrayBuffer());
+    const candidates = parseNbsCpiZip(archiveBytes,documentId,publicationDate);
+    const actualPeriod = candidates[0]?.reference_period;
+    if (!actualPeriod || actualPeriod !== expectedPeriod) {
+      throw new Error("NBS CPI workbook reporting month did not match its catalogue title.");
+    }
+    const retrievedAt = new Date().toISOString();
+    const nowMs = Date.now();
+    const rows = [];
+    for (const candidate of candidates) {
+      const id = await stableObservationId([
+        "nbs_cpi",source.id,documentId,candidate.source_record_id,
+      ].join("|"));
+      const freshnessWindow = observationFreshnessWindowMinutes(candidate.metric_name);
+      rows.push({
+        id,
+        source_id:source.id,
+        metric_name:candidate.metric_name,
+        value_text:candidate.value_text,
+        unit:candidate.unit,
+        reference_period:candidate.reference_period,
+        source_url:fileUrl.href,
+        published_at:candidate.published_at,
+        publication_timestamp_precision:candidate.publication_timestamp_precision,
+        ingestion_method:"official_api_feed",
+        retrieved_at:retrievedAt,
+        verified_at:null,
+        freshness_window_minutes:freshnessWindow,
+        reported_delay_minutes:0,
+        freshness_classification:observationFreshnessLabel(
+          candidate.published_at,nowMs,freshnessWindow
+        ),
+      });
+    }
+    const inserted = await supabase.from("source_observations")
+      .upsert(rows,{onConflict:"id",ignoreDuplicates:true}).select("id");
+    if (inserted.error) throw inserted.error;
+    const finishState = await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feedKey,
+      source_url:fileUrl.href,poll_interval_minutes:1440,
+      last_attempted_at:attemptAt,last_success_at:retrievedAt,
+      last_source_date:actualPeriod+"-01",
+      last_records_received:candidates.length,
+      last_observations_inserted:inserted.data?.length || 0,
+      last_error:null,updated_at:retrievedAt,
+    },{onConflict:"source_id,feed_key"});
+    if (finishState.error) throw finishState.error;
+    stats.observations_created = inserted.data?.length || 0;
+  } catch (error) {
+    stats.feed_errors++;
+    const message = String(error).slice(0,1200);
+    await supabase.from("source_observation_feed_state").upsert({
+      id:stateId,source_id:source.id,feed_key:feedKey,
+      source_url:selectedFileUrl,poll_interval_minutes:60,
+      last_attempted_at:attemptAt,last_error:message,updated_at:new Date().toISOString(),
+    },{onConflict:"source_id,feed_key"});
+    console.error("nbs_cpi_feed_failed",message);
+  }
+  return stats;
+}
+
 async function runArticleEditorialBackfill(limit = 20): Promise<{
   articles_checked:number;
   story_links_processed:number;
@@ -2083,9 +2265,10 @@ Deno.serve(async (request: Request) => {
   };
   const cbnStructured = await ingestCbnStructuredObservations();
   const nuprcStructured = await ingestNuprcRigDispositionObservations();
-  totals.structured_feeds_checked = cbnStructured.feeds_checked + nuprcStructured.feeds_checked;
-  totals.structured_observations_created = cbnStructured.observations_created + nuprcStructured.observations_created;
-  totals.structured_feed_errors = cbnStructured.feed_errors + nuprcStructured.feed_errors;
+  const nbsStructured = await ingestNbsCpiObservations();
+  totals.structured_feeds_checked = cbnStructured.feeds_checked + nuprcStructured.feeds_checked + nbsStructured.feeds_checked;
+  totals.structured_observations_created = cbnStructured.observations_created + nuprcStructured.observations_created + nbsStructured.observations_created;
+  totals.structured_feed_errors = cbnStructured.feed_errors + nuprcStructured.feed_errors + nbsStructured.feed_errors;
   try {
     const backfill = await runArticleEditorialBackfill(25);
     totals.backfill_articles_checked = backfill.articles_checked;
