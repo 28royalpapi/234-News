@@ -117,6 +117,36 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("click", async (event) => {
+  const resolveButton = event.target.closest(".resolve-contradiction");
+  if (!resolveButton) return;
+  const container = resolveButton.closest(".evidence-item");
+  const editorName = container?.querySelector(".contradiction-editor")?.value.trim();
+  const reason = container?.querySelector(".contradiction-reason")?.value.trim();
+  if (!editorName || editorName.length < 2 || !reason || reason.length < 10) {
+    showToast("Enter the editor name and a reason of at least 10 characters.");
+    return;
+  }
+  resolveButton.disabled = true;
+  try {
+    const result = await api("/api/evidence/"+encodeURIComponent(resolveButton.dataset.evidenceId)+"/resolve-contradiction", {
+      method: "POST",
+      body: JSON.stringify({
+        resolution: resolveButton.dataset.resolution,
+        editor_name: editorName,
+        reason
+      })
+    });
+    showToast("Contradiction resolved. Story status is now "+result.verification_status.replaceAll("_"," ")+". Editorial approval is still required.");
+    const storyId = resolveButton.closest(".selected-dossier-card")?.dataset.storyId;
+    renderSelectedDossier(await api("/api/dossiers/"+encodeURIComponent(storyId)));
+    await refresh();
+  } catch(error) {
+    showToast("Contradiction could not be resolved: "+error.message);
+    resolveButton.disabled = false;
+  }
+});
+
+document.addEventListener("click", async (event) => {
   const button = event.target.closest(".save-source");
   if (!button) return;
   const row = button.closest(".source-registry-item");
@@ -449,6 +479,12 @@ function renderSelectedDossier(dossier) {
         '<label class="candidate-independence-check"><input type="checkbox" class="candidate-review-independence"> I opened the original article and checked that this report is not copied or syndicated from another report.</label>'+
         '<button class="button button-secondary review-candidate-evidence" data-decision="accept" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Accept as supporting evidence</button>'+
         '<button class="button button-secondary review-candidate-evidence" data-decision="reject" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Reject this link</button></div>'
+        : item.evidence_role === "contradictory" ?
+        '<div class="candidate-review"><div class="article-meta">This evidence is keeping the story disputed. Resolve it only after reviewing the source and recording the reason.</div>'+
+        '<label>Resolving editor<input class="contradiction-editor" type="text" maxlength="180" placeholder="Editor name"></label>'+
+        '<label>Resolution reason<textarea class="contradiction-reason" rows="2" maxlength="2000" placeholder="Explain why this is retained as context or rejected."></textarea></label>'+
+        '<button class="button button-secondary resolve-contradiction" data-resolution="retain_as_context" data-evidence-id="'+esc(item.id)+'" type="button">Retain as context</button>'+
+        '<button class="button button-secondary resolve-contradiction" data-resolution="reject_evidence" data-evidence-id="'+esc(item.id)+'" type="button">Reject conflicting evidence</button></div>'+
         : '')+'</article>';
   }).join("");
   const corrections = (dossier.correction_history || []).map(item =>
