@@ -501,6 +501,26 @@ Deno.test("NUPRC rig disposition workbook produces source-dated records only whe
   }
 });
 
+Deno.test("NUPRC rig disposition parser accepts source month labels without dropping the first row", () => {
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ["","Rig Count","","","","","Vessel/Barge Count","",""],
+    ["Month","Active","Standby","Stacked","Rig Move","Total","Active","Non-Active","Total"],
+    ["Jan-26",40,11,8,13,72,7,2,9],
+    ["Feb-26",22,25,8,17,72,7,2,9],
+  ]);
+  XLSX.utils.book_append_sheet(workbook,sheet,"Rig Statistics");
+  const bytes = new Uint8Array(XLSX.write(workbook,{type:"array",bookType:"xlsx"}));
+  const rows = parseNuprcRigDispositionXlsx(bytes,"NUPRC-RIG-TEXT-MONTHS","2026-04-10T00:00:00.000Z");
+  if (rows.length !== 16) throw new Error("Expected both months to be parsed: "+rows.length);
+  if (!rows.some(row=>row.metric_name==="nuprc_rig_count_active" && row.value_text==="40" && row.reference_period==="2026-01")) {
+    throw new Error("The first month was skipped or mislabelled.");
+  }
+  if (!rows.some(row=>row.metric_name==="nuprc_vessel_count_total" && row.value_text==="9" && row.reference_period==="2026-02")) {
+    throw new Error("The second month was not parsed.");
+  }
+});
+
 Deno.test("NUPRC rig disposition parser rejects bad totals and unknown layouts", () => {
   const workbook = XLSX.utils.book_new();
   const validHeader = [
