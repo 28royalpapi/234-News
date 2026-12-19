@@ -611,9 +611,16 @@ function nuprcMonthKey(value: unknown): string | null {
     }
   }
   if (typeof value === "number" && Number.isFinite(value)) {
-    const date = XLSX.SSF.parse_date_code(value);
-    if (date && date.y >= 2000 && date.y <= 2099 && date.m >= 1 && date.m <= 12) {
-      return String(date.y) + "-" + String(date.m).padStart(2,"0");
+    // Excel's default 1900 date system counts days from 1899-12-30.
+    // Use the serial directly instead of XLSX.SSF, which is not exported
+    // by the runtime bundle used by the Edge Function.
+    const excelEpochUtc = Date.UTC(1899,11,30);
+    const date = new Date(excelEpochUtc + Math.floor(value) * 86_400_000);
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth() + 1;
+    if (!Number.isNaN(date.getTime()) && year >= 2000 && year <= 2099 &&
+        month >= 1 && month <= 12) {
+      return String(year) + "-" + String(month).padStart(2,"0");
     }
   }
   const text = String(value ?? "").trim();
