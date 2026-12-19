@@ -405,7 +405,7 @@ export function extractObservationCandidates(
     {
       metric: "nuprc_rig_count_active",
       categories: ["energy"],
-      pattern: /\brig(?:s)?\b[^.!?]{0,120}?\b(\d{1,3})\s+(?:(?:of which|were|are)\s+)?active\b/i,
+      pattern: /\brig(?:s)?\b[^.!?]{0,120}?\b(\d{1,3})\s+(?:(?:(?:out )?of which|were|are)(?:\s+currently)?\s+)?(?:currently\s+)?active\b/i,
       unit: () => "rigs",
     },
     {
