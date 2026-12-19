@@ -16,7 +16,6 @@ import {
   parseFeedItems,
   parseCbnNfemFeed,
   parseCbnExchangeRateFeed,
-  parseNuprcRigDispositionXlsx,
   routeResearchDesks,
   scoreForDesk,
   scoreRelatedStoryTitles,
