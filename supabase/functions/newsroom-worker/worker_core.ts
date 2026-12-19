@@ -1,5 +1,5 @@
 // @deno-types="./xlsx.d.ts"
-import * as XLSX from "npm:xlsx@0.18.5";
+import * as XLSX from "https://esm.sh/xlsx@0.18.5?target=deno&no-dts";
 
 export function truncateCodePoints(value: string, maxCodePoints: number): string {
   const limit = Math.max(0, Math.floor(maxCodePoints));
