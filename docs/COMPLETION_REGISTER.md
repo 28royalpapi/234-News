@@ -10,36 +10,39 @@ A requirement is marked **COMPLETE** only when its required capability is operat
 
 ## Latest live completion snapshot — 19 December 2026
 
-This is the current production-state snapshot, superseding older point-in-time counts in the reconstructed register below. The checks queried the connected 234 News Supabase production project. Recent GitHub branch changes remain in the open PR and are not treated as production deployment.
+This is the current production-state snapshot, superseding older point-in-time counts in the reconstructed register below. Counts were refreshed from the connected 234 News Supabase production project. CI and worker deployment evidence are recorded separately from the live editorial state.
 
-| Priority | Live result | Status |
+| Priority | Verified live result | Status |
 |---|---:|---|
-| Independent story collaboration | 60 candidates: 56 pending, 0 accepted, 4 rejected; all 888 stories remain unverified. Branch-only review hardening is under test; no production deployment or editor review is claimed. | **NOT COMPLETE** |
-| Structured source observations | 137 observations; 0 editor-verified. NUPRC latest successful poll inserted 24 observations from 3 monthly records; NBS inserted 20 from 20 records. CBN feeds last polled successfully but inserted 0 new observations in their latest polls. | **NOT COMPLETE** |
-| AI-generated research | 607 briefs: 591 extractive-review-required, 16 awaiting AI model, 0 AI-generated | **NOT COMPLETE** |
-| Broadcast-cleared visuals | 11 assets; 0 reuse-approved; 0 rights-review records; all 11 illustrative-only | **NOT COMPLETE** |
-| Complete programme rundown | 116 rundowns, all drafts; 794 segments, 0 with narration and 0 approved | **NOT COMPLETE** |
-| Public operator dashboard | Application and operator API exist in the repository; no public hosted dashboard deployment has been verified | **NOT COMPLETE** |
-| Guest Relations | 0 guest profiles and 0 interviews; no live mail or meeting service has been verified | **NOT COMPLETE** |
+| Independent story collaboration | 60 candidates: 56 pending, 0 accepted, 4 rejected; all 888 stories remain `unverified`. Candidate-filtering safeguards are deployed in `newsroom-worker` v19 and the post-deployment minute-cron run succeeded. The editor review application is not yet publicly deployed and no candidate has been editor-reviewed. | **NOT COMPLETE** |
+| AI-generated research | 607 briefs: 591 extractive-review-required, 16 awaiting AI model, 0 AI-generated. No persistent, configured Ollama inference runtime has been verified. | **NOT COMPLETE** |
+| Broadcast-cleared visuals | 11 assets; 0 reuse-approved; 0 rights-review records; all 11 illustrative-only. | **NOT COMPLETE** |
+| Complete programme rundown | 116 rundowns; 794 segments; 0 segments with narration and 0 approved rundowns. | **NOT COMPLETE** |
+| Public operator dashboard | Application and operator API exist in the repository; no public hosted 234 News dashboard/API deployment has been verified. | **NOT COMPLETE** |
+| Structured source observations | 137 observations; 0 editor-verified. NUPRC inserted 24 observations from 3 monthly records; NBS inserted 20 from 20 records. CBN feeds remain configured and last polled without errors, but inserted 0 new observations on their latest polls. | **NOT COMPLETE** |
+| Guest Relations | 0 guest profiles, 0 invitations, 0 responses and 0 interviews; no live mail or meeting service has been verified. | **NOT COMPLETE** |
 
-### Latest story-collaboration engineering — branch only, 19 December 2026
+Additional live counts: 1,353 articles and 945 evidence rows. No story has been automatically verified, no visual has been automatically cleared, and no rundown has been automatically approved.
 
-The open branch now applies the same independence controls to both story-link review paths. Independence grouping includes registered source ID, normalized publisher label, publisher/original-publisher host, syndication fingerprint and full-text hash. Supporting and primary acceptance requires an explicit editor confirmation that the original reporting was checked for copying or syndication; feed summaries and incomplete articles are rejected as corroborating evidence. Only registered primary institutions and regulators can be assigned the primary role.
+### Latest story-collaboration engineering — worker deployed, editor workflow awaiting public deployment, 19 December 2026
 
-Unresolved contradictory evidence now blocks corroboration, primary confirmation and editorial approval. Editors can resolve a contradiction as context or reject it, with the editor name and reason written to the editorial decision history; the story status is recalculated and remains in editorial review. Regression tests cover publisher-name variants, approval blocking, remaining unresolved conflicts and SQLite route behaviour.
+The worker now applies a shared reporting-identity rule when considering candidate links. It groups reports by registered source ID, normalized publisher label, visible/original publisher host, syndication fingerprint and full-text hash. It rejects feed summaries, short pages and navigation/homepage URLs from the candidate queue. These controls are deployed in the production `newsroom-worker` Edge Function, **version 19 (ACTIVE)**. The minute cron remains active and a scheduled run after the deployment succeeded at 21:27 UTC on 19 December 2026.
 
-**Latest code commit at this register update:** `0b67fd8ccb447dbf099948a2c45b7cea6435c874`. Python unit tests and dashboard JavaScript validation have passed in GitHub Actions run 659, as has Docker Compose validation. The production container build and application-startup checks are still running. This code remains on the unmerged PR branch and has not changed production data.
+The repository's editor-review API and dashboard changes enforce explicit acknowledgement that supporting/primary reporting has been checked for copying or syndication; incomplete articles cannot be corroboration; only registered primary institutions/regulators can be assigned the primary role; and unresolved contradictions block corroboration and editorial approval. The complete branch CI passed for commit `e620671ac9d910a9c07ecea4da696f0b2ef780d9` in [GitHub Actions run 50541301939](https://github.com/28royalpapi/234-News/actions/runs/50541301939), including Deno worker checks/tests, Python tests, dashboard JavaScript checks, Docker Compose, production image build, and application startup/OpenAPI checks.
+
+**What remains:** the FastAPI editor workflow is not yet deployed to a secure public host, so the 56 pending production candidates have not been processed through the editor interface. All 888 stories remain unverified. Production worker deployment is not the same as a complete, end-to-end newsroom editorial workflow.
 
 ### Work order and closure tests
 
-1. **Independent story collaboration:** finish the source-independence checks, verify the review queue works end-to-end, and demonstrate that editor-reviewed evidence changes story status correctly without auto-approving any story. Close only after the workflow is tested and the production state is honestly reconciled.
+1. **Independent story collaboration:** deploy the secure editor workflow, review genuine candidate pairs, and demonstrate that accepted independent evidence changes story status correctly without automatic editorial approval. Close only when the production queue, audit history and editor interface are verified together.
 2. **AI-generated research:** provide a reachable, persistent self-hosted inference runtime; generate real cited desk briefs from retrieved full-text evidence; validate source IDs and editorial review; demonstrate successful generation in the live system.
-3. **Broadcast-cleared visuals:** source event-specific images, retain creator/licence/attribution provenance, complete the rights review and verify the API/dashboard blocks use until approved. Illustrative art must never be represented as event evidence.
-4. **Complete programme rundown:** produce a timed rundown with narration for every required segment, source-linked factual claims, appropriate visuals and transitions; pass the editorial preflight; demonstrate an approved production-ready rundown. Studio/transmission readiness remains a separate final check.
-5. **Public operator dashboard:** deploy the FastAPI application behind HTTPS and operator authentication, connect it securely to the production database, and verify operator workflows against the live backend. A CI build or local dashboard is not a public deployment.
-6. **Guest Relations and remaining newsroom scope:** configure real mail and meeting infrastructure, then exercise discovery, invitation, consent, scheduling, attendance and interview workflows with test accounts before declaring them operational. Continue closing the outstanding source coverage, crawler, verification, archive and broadcast-production requirements in this register.
+3. **Broadcast-cleared visuals:** source event-specific images, retain creator/licence/attribution provenance, complete rights review, and verify that the API/dashboard blocks use until approved. Illustrative art must never be represented as event evidence.
+4. **Complete programme rundown:** produce a timed rundown with narration for every required segment, source-linked factual claims, appropriate cleared visuals and transitions; pass editorial preflight; demonstrate an approved production-ready rundown. Studio/transmission readiness remains a separate final check.
+5. **Public operator dashboard:** deploy the FastAPI application behind HTTPS and operator authentication, connect it securely to the production database, and verify operator workflows against the live backend. This hosting work is also a dependency for closing the editor-review stages above.
+6. **Structured source observations:** expand the official Nigerian primary-source feeds and complete human source/metric/unit/period review; demonstrate the audit history and verified status on actual records.
+7. **Guest Relations and remaining newsroom scope:** configure real mail and meeting infrastructure, then exercise discovery, invitation, consent, scheduling, attendance and interview workflows with test accounts. Continue closing the outstanding source coverage, crawler, verification, archive and broadcast-production requirements in this register.
 
-**Branch status:** latest reviewed code is in the open PR at `feat/guest-relations-foundation`. New source-independence changes are being tested by GitHub Actions. They have not been merged or deployed to production. No candidate, observation, visual or rundown has been automatically editorially approved.
+**Branch status:** latest reviewed code is in the open PR at `feat/guest-relations-foundation`, head `e620671ac9d910a9c07ecea4da696f0b2ef780d9`. The PR remains open and unmerged. The worker-side candidate-filtering changes are deployed; the FastAPI dashboard/editor workflow has not been deployed. No candidate, observation, visual or rundown has been automatically editorially approved.
 
 ## Original newsroom prompt register: items 1–17
 
