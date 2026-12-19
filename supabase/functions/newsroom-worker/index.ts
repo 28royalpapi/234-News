@@ -1028,10 +1028,16 @@ async function ingestNuprcRigDispositionObservations(): Promise<{
         document.excelUrl.trim().length > 0 &&
         /2026/i.test(String(document.title || ""))
       )
-      .sort((first,second)=>
-        Date.parse(String(second.documentUpdatedAt || ""))-
-        Date.parse(String(first.documentUpdatedAt || ""))
-      );
+      .sort((first,second)=>{
+        const publicationOrder = Date.parse(String(second.documentUpdatedAt || ""))-
+          Date.parse(String(first.documentUpdatedAt || ""));
+        if (publicationOrder) return publicationOrder;
+        // The official catalogue lists both a detailed monthly workbook and
+        // a compact, reconciled statistics workbook. Prefer the latter.
+        const firstStatistics = /statistics/i.test(String(first.title || "")) ? 1 : 0;
+        const secondStatistics = /statistics/i.test(String(second.title || "")) ? 1 : 0;
+        return secondStatistics-firstStatistics;
+      });
     const document = documents[0];
     if (!document) throw new Error("No 2026 NUPRC rig-disposition XLSX document is published.");
     const documentId = String(document._id || "");
