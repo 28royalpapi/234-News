@@ -1,3 +1,4 @@
+// @deno-types="./xlsx.d.ts"
 import * as XLSX from "npm:xlsx@0.18.5";
 
 export function truncateCodePoints(value: string, maxCodePoints: number): string {
