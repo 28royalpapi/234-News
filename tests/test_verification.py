@@ -244,3 +244,35 @@ def test_same_publisher_label_with_case_and_punctuation_variants_is_not_independ
         SimpleNamespace(article_id="b", evidence_role="supporting"),
     ]
     assert len(independent_article_groups(evidence, {"a": first, "b": second})) == 1
+
+
+def test_unresolved_contradictory_evidence_blocks_story_approval():
+    from app.services.verification import approval_allowed, has_contradictory_evidence
+
+    evidence = [
+        SimpleNamespace(article_id="primary-report", evidence_role="primary"),
+        SimpleNamespace(article_id="conflicting-report", evidence_role="contradictory"),
+    ]
+    articles = {
+        "primary-report": SimpleNamespace(source_id="regulator", feed_summary=False),
+        "conflicting-report": SimpleNamespace(source_id="publisher", feed_summary=False),
+    }
+    sources = {
+        "regulator": SimpleNamespace(authority_level="primary", source_type="regulator"),
+        "publisher": SimpleNamespace(authority_level="secondary", source_type="news_publisher"),
+    }
+    assert has_contradictory_evidence(evidence)
+    assert not approval_allowed("confirmed_by_primary_evidence", evidence, articles, sources)
+
+
+def test_story_without_unresolved_contradiction_can_pass_primary_evidence_gate():
+    from app.services.verification import approval_allowed
+
+    evidence = [SimpleNamespace(article_id="primary-report", evidence_role="primary")]
+    articles = {
+        "primary-report": SimpleNamespace(source_id="regulator", feed_summary=False),
+    }
+    sources = {
+        "regulator": SimpleNamespace(authority_level="primary", source_type="regulator"),
+    }
+    assert approval_allowed("confirmed_by_primary_evidence", evidence, articles, sources)
