@@ -578,18 +578,46 @@ export type NuprcRigObservation = {
 };
 
 function nuprcMonthKey(value: unknown): string | null {
-  if (value instanceof Date && Number.isFinite(value.getTime())) {
-    return `${value.getUTCFullYear()}-${String(value.getUTCMonth()+1).padStart(2,"0")}`;
+  // Spreadsheet libraries can return Date-like values across module realms,
+  // where instanceof Date is not reliable.
+  if (value && typeof value === "object") {
+    const candidate = value as {
+      getTime?: () => number;
+      getUTCFullYear?: () => number;
+      getUTCMonth?: () => number;
+    };
+    if (typeof candidate.getTime === "function" &&
+        typeof candidate.getUTCFullYear === "function" &&
+        typeof candidate.getUTCMonth === "function") {
+      const timestamp = candidate.getTime.call(value);
+      const year = candidate.getUTCFullYear.call(value);
+      const month = candidate.getUTCMonth.call(value) + 1;
+      if (Number.isFinite(timestamp) && year >= 2000 && year <= 2099 &&
+          month >= 1 && month <= 12) {
+        return \`\${year}-\${String(month).padStart(2,"0")}\`;
+      }
+    }
   }
   if (typeof value === "number" && Number.isFinite(value)) {
     const date = XLSX.SSF.parse_date_code(value);
-    if (date && date.y && date.m >= 1 && date.m <= 12) {
-      return `${date.y}-${String(date.m).padStart(2,"0")}`;
+    if (date && date.y >= 2000 && date.y <= 2099 && date.m >= 1 && date.m <= 12) {
+      return \`\${date.y}-\${String(date.m).padStart(2,"0")}\`;
     }
   }
   const text = String(value ?? "").trim();
-  const iso = text.match(/^(20\d{2})[-/](0?[1-9]|1[0-2])(?:[-/]\d{1,2})?$/);
-  if (iso) return `${iso[1]}-${String(Number(iso[2])).padStart(2,"0")}`;
+  // Support month labels, Excel-exported ISO dates, and ISO timestamps.
+  const iso = text.match(/^(20\d{2})[-/](0?[1-9]|1[0-2])(?:[-/](0?[1-9]|[12]\d|3[01]))?(?:[T\s].*)?$/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    const day = Number(iso[3] || "1");
+    const dateText = \`\${iso[1]}-\${String(month).padStart(2,"0")}-\${String(day).padStart(2,"0")}T00:00:00.000Z\`;
+    const parsed = new Date(dateText);
+    if (!Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === dateText.slice(0,10)) {
+      return \`\${year}-\${String(month).padStart(2,"0")}\`;
+    }
+    return null;
+  }
 
   const named = text.match(/^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[\s/-]+(\d{2}|20\d{2})$/i);
   if (!named) return null;
@@ -598,7 +626,7 @@ function nuprcMonthKey(value: unknown): string | null {
   const yearToken = named[2];
   const year = yearToken.length === 2 ? Number("20"+yearToken) : Number(yearToken);
   if (monthIndex < 0 || year < 2000 || year > 2099) return null;
-  return `${year}-${String(monthIndex+1).padStart(2,"0")}`;
+  return \`\${year}-\${String(monthIndex+1).padStart(2,"0")}\`;
 }
 
 function nuprcNonNegativeInteger(value: unknown): number | null {
