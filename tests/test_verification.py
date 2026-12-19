@@ -276,3 +276,45 @@ def test_story_without_unresolved_contradiction_can_pass_primary_evidence_gate()
         "regulator": SimpleNamespace(authority_level="primary", source_type="regulator"),
     }
     assert approval_allowed("confirmed_by_primary_evidence", evidence, articles, sources)
+
+
+def test_derive_story_status_keeps_disputed_until_all_conflicts_are_resolved():
+    from app.services.verification import derive_story_verification_status
+
+    evidence = [
+        SimpleNamespace(article_id="a", evidence_role="primary"),
+        SimpleNamespace(article_id="b", evidence_role="contradictory"),
+    ]
+    articles = {
+        "a": SimpleNamespace(source_id="regulator", feed_summary=False),
+        "b": SimpleNamespace(source_id="publisher", feed_summary=False),
+    }
+    sources = {
+        "regulator": SimpleNamespace(authority_level="primary", source_type="regulator"),
+        "publisher": SimpleNamespace(authority_level="secondary", source_type="news_publisher"),
+    }
+    assert derive_story_verification_status(evidence, articles, sources) == "disputed"
+    evidence[1].evidence_role = "context"
+    assert derive_story_verification_status(evidence, articles, sources) == "confirmed_by_primary_evidence"
+
+
+def test_derive_story_status_requires_two_independent_groups_for_corroboration():
+    from app.services.verification import derive_story_verification_status
+
+    evidence = [
+        SimpleNamespace(article_id="a", evidence_role="supporting"),
+        SimpleNamespace(article_id="b", evidence_role="supporting"),
+    ]
+    articles = {
+        "a": SimpleNamespace(
+            source_id="source-a", publisher="Publisher A", syndication_group="a",
+            content_hash="a", feed_summary=False, original_url="https://a.example/story",
+        ),
+        "b": SimpleNamespace(
+            source_id="source-b", publisher="Publisher B", syndication_group="b",
+            content_hash="b", feed_summary=False, original_url="https://b.example/story",
+        ),
+    }
+    assert derive_story_verification_status(evidence, articles, {}) == "corroborated"
+    evidence.pop()
+    assert derive_story_verification_status(evidence, articles, {}) == "developing"
