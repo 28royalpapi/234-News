@@ -75,6 +75,7 @@ jobs:
           assert "/api/visual-assets/{asset_id}" in paths
           assert "/api/visual-assets/{asset_id}/review" in paths
           assert "/api/evidence/{evidence_id}/review" in paths
+          assert "/api/evidence/{evidence_id}/resolve-contradiction" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
           assert "/api/stories/{story_id}/editorial-decision" in paths
           assert "/api/stories/{story_id}/verify" in paths
@@ -127,6 +128,7 @@ jobs:
               assert f'id="{panel_id}"' in dashboard_html
           assert "refreshGuestRelations" in guest_dashboard_js
           assert "refreshStoryLinkCandidates" in story_link_review_js
+          assert "resolve-contradiction" in dashboard_js
           assert "review-observation" in dashboard_js
           assert "review-guest-response" in guest_dashboard_js
           assert "record-guest-time" in guest_dashboard_js
