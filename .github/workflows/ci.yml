@@ -316,7 +316,9 @@ jobs:
               assert rejected_corroborator.json()["verified"] is False
               after_rejection = client.get("/api/observations?limit=100").json()
               revoked_primary = next(row for row in after_rejection if row["id"] == secondary_a_observation.json()["id"])
-              assert revoked_primary["review_status"] == "awaiting_editorial_verification"
+              # A previously verified record whose supporting observation was
+              # rejected retains its audit trail, but is no longer verified.
+              assert revoked_primary["review_status"] == "review_recorded_not_verified"
               revoked_history = client.get(
                   f"/api/observations/{secondary_a_observation.json()['id']}/review-history"
               )
