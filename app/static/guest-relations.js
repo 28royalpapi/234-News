@@ -41,8 +41,14 @@ function renderGuestResponseList(rows) {
         '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="acceptance">Review as acceptance</button>'+
         '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="decline">Review as declined</button>'+
         '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="reschedule">Review as reschedule</button>'+
-        '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="request_information">Review as information request</button></div>'
-      : '<small>Reviewed by '+esc(row.reviewed_by || "editor")+' · '+esc(row.reviewed_at || "")+'</small>';
+        '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="request_information">Review as information request</button>'+
+        '<button class="button button-danger review-guest-response" data-id="'+esc(row.id)+'" data-intent="unsubscribe">Mark do not contact</button>'+
+        '<button class="button button-secondary review-guest-response" data-id="'+esc(row.id)+'" data-intent="bounce">Mark address bounced</button></div>'
+      : row.intent === "unsubscribe"
+        ? '<small>Automatically suppressed after the recipient requested no further contact.</small>'
+        : row.intent === "bounce"
+          ? '<small>Automatically suppressed after a delivery failure. Only this address was disabled.</small>'
+          : '<small>Reviewed by '+esc(row.reviewed_by || "system")+' · '+esc(row.reviewed_at || "automatically actioned")+'</small>';
     const availabilityControl = !row.requires_human_review && row.intent === "acceptance" && row.interview_id
       ? '<div class="guest-availability-controls"><label>Guest-proposed available time (WAT)<input type="datetime-local" class="guest-available-time" data-id="'+esc(row.id)+'"></label>'+
         '<button class="button button-secondary record-guest-time" data-id="'+esc(row.id)+'" data-interview="'+esc(row.interview_id)+'">Record exact availability</button>'+
@@ -55,7 +61,9 @@ function renderGuestResponseList(rows) {
         : '';
     return '<article class="article-row"><div class="article-main"><strong>'+esc(row.full_name)+' · '+esc(row.programme || "Programme")+'</strong>'+
       '<div class="article-meta">'+esc(row.intent.replaceAll("_"," "))+' · '+esc(row.received_at || "")+
-      ' · '+(row.requires_human_review ? "editor review required" : "reviewed")+'</div>'+
+      ' · '+(row.requires_human_review ? "editor review required" :
+        row.intent === "unsubscribe" ? "do-not-contact applied" :
+        row.intent === "bounce" ? "email address suppressed" : "reviewed")+'</div>'+
       '<p>'+esc(row.subject || "Guest response")+'</p>'+
       '<p class="muted small">'+esc(row.body_excerpt || "")+'</p>'+
       '<small>Topic: '+esc(row.topic)+' · invitation: '+esc(row.invitation_status)+'</small>'+

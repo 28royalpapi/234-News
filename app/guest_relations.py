@@ -824,7 +824,9 @@ def ingest_guest_response(payload: GuestResponseInput, db: Session = Depends(get
                                   "contact_suppressed": intent in {"unsubscribe", "bounce"}})})
     db.commit()
     return {"id": response_id, "intent": intent, "confidence": confidence,
-            "requires_human_review": True, "booking_confirmed": False}
+            "requires_human_review": guest_reply_requires_human_review(intent),
+            "automatically_suppressed": intent in {"unsubscribe", "bounce"},
+            "booking_confirmed": False}
 
 @router.post("/interviews", status_code=201, dependencies=[Depends(require_guest_operator)])
 def create_interview(payload: InterviewCreate, db: Session = Depends(get_db)):

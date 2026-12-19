@@ -54,6 +54,7 @@ def test_guest_opt_out_and_hard_bounce_bypass_human_response_queue():
     assert guest_reply_requires_human_review("needs_human_review")
     assert not guest_reply_requires_human_review("unsubscribe")
     assert not guest_reply_requires_human_review("bounce")
+    assert classify_guest_reply("", "Please remove my email address from your list")[0] == "unsubscribe"
 
 
 def test_hard_bounce_classifier_is_distinct_from_opt_out():

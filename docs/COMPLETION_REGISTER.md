@@ -455,3 +455,6 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 - Manual editorial reclassification supports unsubscribe and bounce too, applying the same suppression controls instead of allowing those replies to be mapped to an ordinary interested/awaiting-response state.
 - Invitation sending now locks the invitation, guest and contact rows in PostgreSQL before rechecking status, do-not-contact state and the 30-day contact-frequency limit. This serialises competing sends so repeat approval requests cannot send the same invitation twice and concurrent invitations for the same guest re-check the frequency cap.
 - Suppression remains immediate, and SMTP acceptance is still not reported as confirmed recipient delivery. These controls are branch-only; no invitations have been sent.
+
+
+- Follow-up polish: the mailbox ingestion response now accurately reports the automatic suppression result (rather than saying every reply still needs human review). The operator dashboard clearly distinguishes automatic opt-outs and hard bounces, and editors can manually reclassify an ambiguous reply as do-not-contact or bounced address.
