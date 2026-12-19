@@ -37,7 +37,7 @@ def validate_public_professional_email(value: str, classification: str) -> bool:
 def classify_guest_reply(subject: str, body: str) -> tuple[str, float]:
     text = f"{subject or ''} {body or ''}".casefold()
     patterns = [
-        ("unsubscribe", r"\b(unsubscribe|remove me|do not contact|don't contact|stop emailing)\b", 0.99),
+        ("unsubscribe", r"\b(unsubscribe|remove me|remove (?:my )?(?:email|e-mail|address|contact details)|take me off (?:your )?(?:mailing|email|contact) list|opt[ -]?out|do not contact|don't contact|do not email|don't email|stop emailing|stop contacting)\b", 0.99),
         ("bounce", r"\b(undeliverable|delivery status notification|mailbox unavailable|address not found)\b", 0.98),
         ("decline", r"\b(unable to participate|cannot participate|can't participate|not available|decline|regret to inform|won't be able)\b", 0.94),
         ("reschedule", r"\b(reschedule|move (?:this|it|the interview|our conversation)|change the date|another day|different time|postpone)\b", 0.92),

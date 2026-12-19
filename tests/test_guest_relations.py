@@ -60,3 +60,17 @@ def test_guest_opt_out_and_hard_bounce_bypass_human_response_queue():
 def test_hard_bounce_classifier_is_distinct_from_opt_out():
     assert classify_guest_reply("", "Delivery Status Notification: mailbox unavailable")[0] == "bounce"
     assert classify_guest_reply("", "Please stop emailing me")[0] == "unsubscribe"
+
+
+
+def test_guest_reply_classifier_recognises_common_opt_out_wordings():
+    cases = [
+        "Please unsubscribe me.",
+        "Please remove my email address from your list.",
+        "Take me off your mailing list.",
+        "Do not email me again.",
+        "Please opt out my contact details.",
+        "Stop contacting me.",
+    ]
+    for body in cases:
+        assert classify_guest_reply("", body)[0] == "unsubscribe", body
