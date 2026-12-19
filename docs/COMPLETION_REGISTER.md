@@ -184,3 +184,90 @@ The actual official compact XLSX was retrieved and inspected. Its first rows are
 ### Acceptance decision remains unchanged
 
 Structured source observation remains **NOT COMPLETE** until the NUPRC feed succeeds in production, additional required primary feeds are operational, and observations receive editorial verification. The other five owner priorities remain **NOT COMPLETE** under the existing gates.
+
+
+## Verified production milestone — 19 December 2026 (14:27 UTC)
+
+This update supersedes the earlier 19 December NUPRC status above.
+
+### Full repository CI
+
+The complete GitHub Actions workflow passed for commit `9583cc47219054ffd13a6f688b410eceafbd7359` (run 630):
+
+- Deno type-check and all newsroom-worker core tests: **PASS**.
+- Python unit tests: **PASS**.
+- Dashboard JavaScript checks: **PASS**.
+- Docker Compose validation: **PASS**.
+- Production Docker container build: **PASS**.
+- Application startup, database seeding and OpenAPI smoke checks: **PASS**.
+
+The test exposed and corrected two additional defects before it passed: the operator observation-feed endpoint used PostgreSQL-only raw SQL against the SQLite test database, and the XLSX runtime did not export `XLSX.SSF` despite the previous local type declaration. The endpoint now uses SQLAlchemy models, and Excel serial month dates are converted explicitly.
+
+CI run: https://github.com/28royalpapi/234-News/actions/runs/50498409039
+
+### Production worker deployment
+
+After the full CI pass, the corrected `newsroom-worker` was deployed to the connected production Supabase project `wracxqavqktpqwidwuih`.
+
+- Deployed Edge Function: `newsroom-worker`
+- Production version: **17**
+- Runtime status: **ACTIVE**
+- Existing JWT verification setting preserved.
+- The deployed source includes the NUPRC workbook selection correction, grouped-header parser, Excel serial-date conversion and failed-feed retry policy.
+
+### NUPRC structured observation feed: first successful production ingest
+
+The scheduled worker run at **19 December 2026 14:27:02 UTC** completed at 14:27:04 UTC with:
+
+| Worker metric | Result |
+|---|---:|
+| Status | **healthy** |
+| Structured feeds checked | 1 |
+| Structured observations created | **24** |
+| Structured feed errors | 0 |
+| Article backfill failures | 0 |
+
+The NUPRC feed-state row now records:
+- Feed key: `nuprc_rig_disposition_monthly`
+- Last successful retrieval: 19 December 2026 14:27:04 UTC
+- Published source document date: 10 April 2026
+- Reporting periods received: January, February and March 2026
+- Source months received: 3
+- Observation rows inserted: 24
+- Last error: none
+- Normal poll interval after success: 1,440 minutes (24 hours); a failed run is now retried hourly.
+
+The 24 observations contain eight metrics for each of the three months: active, standby, stacked, moving and total rigs, plus active, non-active and total vessels. Each month’s rig and vessel totals reconcile. The observations link to the official NUPRC statistics workbook:
+`https://www.nuprc.gov.ng/api/files/nuprc_reports/RIG_DISPOSITION_STATISTICS_JAN_TO_MAR_2026_3c90bc87b7e1a1160075f0d9.xlsx`
+
+**Important data-quality boundary:** this is a successful historical-data ingest, not a fresh December 2026 operational statistic. The workbook’s reporting periods end in March 2026 and its publication date is 10 April 2026; the observations are consequently classified **stale**. All 24 rows remain `verified_at = null` pending editorial review. The worker is not allowed to turn retrieved data into verified newsroom facts automatically.
+
+### Updated production counts — 19 December 2026
+
+Queried after the successful NUPRC ingestion:
+
+| Area | Live records |
+|---|---:|
+| Articles | 1,271 |
+| Stories | 832 |
+| Evidence | 882 |
+| Structured source observations | **117** |
+| Editor-verified observations | **0** |
+| Story-link candidates | 53 |
+| Guest profiles | 0 |
+| Rundowns | 111 |
+
+The NUPRC feed is now an operational primary-source ingestion path. Structured source observation as a whole remains **NOT COMPLETE**: required primary-source coverage beyond the currently configured CBN and NUPRC feeds is still missing, the latest NUPRC reporting period is stale, and no observations have passed the editorial verification workflow.
+
+### Six-priority acceptance status
+
+The 19 December NUPRC success does **not** change the overall completion decision:
+
+1. **Structured source observation — NOT COMPLETE.** CBN and NUPRC ingestion paths are operational, but more required Nigerian primary data feeds, fresh reporting periods and editor-verified records are needed.
+2. **Independent story collaboration — NOT COMPLETE.** The 53 candidate links still need review; candidate matching alone is not independent corroboration.
+3. **AI-generated research — NOT COMPLETE.** Extractive briefs remain distinct from source-grounded generative research using a configured private model.
+4. **Broadcast-cleared visuals — NOT COMPLETE.** No asset is yet confirmed rights-cleared and editorially approved for broadcast.
+5. **Complete programme rundown — NOT COMPLETE.** Drafts without presenter narration and approved timed segments do not satisfy the broadcast-ready acceptance gate.
+6. **Public operator dashboard — NOT COMPLETE.** The endpoint and dashboard code are tested, but a secure public production deployment is not yet verified.
+
+The Guest Relations Phase A/B/C real-world acceptance programme also remains incomplete. Passing CI validates the repository checks; it does not demonstrate actual guest outreach, mail delivery, two-person LiveKit meetings, consented recording or a working AI interviewer.
