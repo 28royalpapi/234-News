@@ -79,8 +79,15 @@ document.addEventListener("click", async (event) => {
   const evidenceId = candidateButton.dataset.evidenceId;
   const editorName = container?.querySelector(".candidate-review-editor")?.value.trim();
   const reason = container?.querySelector(".candidate-review-reason")?.value.trim();
+  const independenceConfirmed = container?.querySelector(".candidate-review-independence")?.checked === true;
   if (!editorName || editorName.length < 2 || !reason || reason.length < 8) {
     showToast("Enter the reviewing editor and explain the evidence decision.");
+    return;
+  }
+  if (candidateButton.dataset.decision === "accept" &&
+      ["supporting", "primary"].includes(candidateButton.dataset.role || "supporting") &&
+      !independenceConfirmed) {
+    showToast("Check the original article for copied or syndicated reporting before accepting it as supporting evidence.");
     return;
   }
   candidateButton.disabled = true;
@@ -91,7 +98,8 @@ document.addEventListener("click", async (event) => {
         decision:candidateButton.dataset.decision,
         evidence_role:candidateButton.dataset.role || "supporting",
         editor_name:editorName,
-        reason
+        reason,
+        publisher_independence_confirmed:independenceConfirmed
       })
     });
     const storyId = candidateButton.closest(".selected-dossier-card")?.dataset.storyId;
@@ -438,6 +446,7 @@ function renderSelectedDossier(dossier) {
         '<div class="candidate-review"><div class="article-meta">Potential related report only. It is not counted as corroboration until an editor reviews it.</div>'+
         '<label>Reviewing editor<input class="candidate-review-editor" type="text" maxlength="180" placeholder="Editor name"></label>'+
         '<label>Review reason<textarea class="candidate-review-reason" rows="2" maxlength="2000" placeholder="Compare the reported event, claims, dates and source independence."></textarea></label>'+
+        '<label class="candidate-independence-check"><input type="checkbox" class="candidate-review-independence"> I opened the original article and checked that this report is not copied or syndicated from another report.</label>'+
         '<button class="button button-secondary review-candidate-evidence" data-decision="accept" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Accept as supporting evidence</button>'+
         '<button class="button button-secondary review-candidate-evidence" data-decision="reject" data-role="supporting" data-evidence-id="'+esc(item.id)+'" type="button">Reject this link</button></div>'
         : '')+'</article>';
