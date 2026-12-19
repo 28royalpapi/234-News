@@ -37,7 +37,7 @@ from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
 from app.services.verification import (
     approval_allowed, shares_reporting_group, canonical_publisher_host,
-    independent_article_groups, has_primary_source_evidence,
+    independent_article_groups, has_primary_source_evidence, derive_story_verification_status,
     has_contradictory_evidence, require_editorial_independence_confirmation,
 )
 from app.services.rundown import generate_draft_rundown
@@ -862,6 +862,12 @@ class EvidenceCandidateReview(BaseModel):
     publisher_independence_confirmed: bool = False
 
 
+class EvidenceContradictionResolution(BaseModel):
+    resolution: str = Field(pattern=r"^(retain_as_context|reject_evidence)$")
+    editor_name: str = Field(min_length=2, max_length=180)
+    reason: str = Field(min_length=10, max_length=2000)
+
+
 class StoryLinkCandidateReview(BaseModel):
     decision: str = Field(pattern=r"^(accept|reject)$")
     reviewed_by: str = Field(min_length=2, max_length=180)
@@ -1469,6 +1475,62 @@ def review_candidate_evidence(
         "independent_source_groups": len(independent_groups),
         "primary_evidence_present": primary_evidence_present,
         "separate_dossier_story_id": separate_dossier_story_id,
+    }
+
+
+@app.post("/api/evidence/{evidence_id}/resolve-contradiction", dependencies=[Depends(require_operator)])
+def resolve_contradictory_evidence(
+    evidence_id: str,
+    payload: EvidenceContradictionResolution,
+    db: Session = Depends(get_db),
+):
+    evidence = db.query(Evidence).filter(Evidence.id == evidence_id).first()
+    if not evidence:
+        raise HTTPException(404, "Evidence record not found")
+    if evidence.evidence_role != "contradictory":
+        raise HTTPException(409, "Only evidence currently marked contradictory can be resolved.")
+
+    previous_claim = evidence.claim_text
+    evidence.evidence_role = (
+        "context" if payload.resolution == "retain_as_context" else "rejected_candidate"
+    )
+    evidence.claim_text = (
+        "EDITOR RESOLVED CONTRADICTION (" + payload.resolution + "): " + previous_claim
+    )
+
+    story = db.query(Story).filter(Story.id == evidence.story_id).first()
+    if story is None:
+        raise HTTPException(404, "Story dossier not found")
+    evidence_rows = db.query(Evidence).filter(Evidence.story_id == story.id).all()
+    article_ids = {row.article_id for row in evidence_rows if row.article_id}
+    articles = db.query(Article).filter(Article.id.in_(article_ids)).all() if article_ids else []
+    articles_by_id = {row.id: row for row in articles}
+    source_ids = {row.source_id for row in articles if row.source_id}
+    sources = db.query(Source).filter(Source.id.in_(source_ids)).all() if source_ids else []
+    sources_by_id = {row.id: row for row in sources}
+    story.verification_status = derive_story_verification_status(
+        evidence_rows, articles_by_id, sources_by_id
+    )
+    story.editorial_status = "needs_review"
+    story.requires_editorial_review = True
+    story.updated_at = datetime.now(timezone.utc)
+    db.add(EditorialDecision(
+        story_id=story.id,
+        decision="contradiction_resolved",
+        editor_name=payload.editor_name.strip(),
+        reason=(
+            "Evidence " + evidence.id + " reclassified as " + evidence.evidence_role +
+            ". Editorial resolution: " + payload.reason.strip()
+        ),
+    ))
+    db.commit()
+    return {
+        "resolved": True,
+        "evidence_id": evidence.id,
+        "evidence_role": evidence.evidence_role,
+        "verification_status": story.verification_status,
+        "other_contradictions_remain": has_contradictory_evidence(evidence_rows),
+        "editorial_approval_required": True,
     }
 
 
