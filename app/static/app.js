@@ -249,6 +249,19 @@ function renderRundowns(rows) {
         '<button class="button button-secondary regenerate-rundown" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Refresh timed rundown</button>'+
         '<button class="button button-secondary generate-rundown-scripts" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Generate narration with local AI</button>'+
       '</div>'+
+      '<details class="rundown-review-panel">'+
+      '<summary>Editorial readiness and approval</summary>'+
+      '<button class="button button-secondary check-rundown-readiness" type="button" data-rundown-id="'+esc(row.id)+'">Check rundown readiness</button>'+
+      '<div class="rundown-readiness-results" data-rundown-results="'+esc(row.id)+'"></div>'+
+      '<label>Reviewing editor<input class="rundown-reviewer" type="text" minlength="2" maxlength="180" placeholder="Editor name"></label>'+
+      '<label><input type="checkbox" class="rundown-check-timing"> I checked that segment timings add up to the full programme duration.</label>'+
+      '<label><input type="checkbox" class="rundown-check-script"> I read every script and checked narration length and transitions.</label>'+
+      '<label><input type="checkbox" class="rundown-check-evidence"> I checked that every segment uses full-text evidence from verified stories.</label>'+
+      '<label><input type="checkbox" class="rundown-check-visuals"> I checked every event-specific visual rights record, credit, relevance and date.</label>'+
+      '<label><input type="checkbox" class="rundown-check-guests"> I checked that each interview has a confirmed, consented and technically ready guest (or no interview is scheduled).</label>'+
+      '<label>Editorial review note<textarea class="rundown-review-note" rows="2" minlength="10" maxlength="2000" placeholder="Record the editorial decision and remaining notes"></textarea></label>'+
+      '<div class="button-row"><button class="button button-primary record-rundown-review" data-decision="approve" data-rundown-id="'+esc(row.id)+'" type="button">Approve complete rundown</button>'+
+      '<button class="button button-secondary record-rundown-review" data-decision="hold" data-rundown-id="'+esc(row.id)+'" type="button">Place on hold</button></div></details>'+
       '<div class="rundown-segments">'+segments+'</div></article>';
   }).join("");
 }
@@ -1110,6 +1123,50 @@ document.addEventListener("click", async (event) => {
     return;
   }
 
+  const readinessButton = event.target.closest(".check-rundown-readiness");
+  const rundownReviewButton = event.target.closest(".record-rundown-review");
+  if (readinessButton) {
+    const card = readinessButton.closest(".rundown-card");
+    const output = card?.querySelector(".rundown-readiness-results");
+    readinessButton.disabled = true;
+    try {
+      const result = await api("/api/rundowns/"+encodeURIComponent(readinessButton.dataset.rundownId)+"/readiness");
+      const r = result.readiness || {};
+      output.innerHTML = '<div class="article-meta">'+(r.ready ? "Automated readiness checks passed; editor sign-off still required." : esc((r.blockers||[]).length+" blocker(s) remain."))+
+        ' · '+Number(r.segment_total_minutes)+' / '+Number(r.target_duration_minutes)+' minutes · content gap '+Number(r.shortage_minutes)+' minutes</div>'+
+        ((r.blockers||[]).length ? '<ul>'+r.blockers.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>' : '<p>Every segment passed source, script, timing, visual and guest checks.</p>')+
+        (result.latest_review ? '<div class="article-meta">Latest review: '+esc(result.latest_review.decision)+' · '+esc(result.latest_review.reviewer_name)+' · '+esc(result.latest_review.review_note)+'</div>' : '');
+    } catch(error) { output.textContent = "Readiness check failed: "+error.message; }
+    finally { readinessButton.disabled = false; }
+    return;
+  }
+  if (rundownReviewButton) {
+    const card = rundownReviewButton.closest(".rundown-card");
+    const reviewer = card?.querySelector(".rundown-reviewer")?.value.trim();
+    const note = card?.querySelector(".rundown-review-note")?.value.trim();
+    if (!reviewer || reviewer.length<2 || !note || note.length<10) {
+      showToast("Enter the editor name and a review note of at least 10 characters."); return;
+    }
+    const payload = {
+      decision:rundownReviewButton.dataset.decision, reviewer_name:reviewer,
+      timing_checked:card.querySelector(".rundown-check-timing").checked,
+      script_checked:card.querySelector(".rundown-check-script").checked,
+      source_evidence_checked:card.querySelector(".rundown-check-evidence").checked,
+      visual_rights_checked:card.querySelector(".rundown-check-visuals").checked,
+      guest_booking_checked:card.querySelector(".rundown-check-guests").checked,
+      review_note:note
+    };
+    rundownReviewButton.disabled = true;
+    try {
+      const result = await api("/api/rundowns/"+encodeURIComponent(rundownReviewButton.dataset.rundownId)+"/review",{method:"POST",body:JSON.stringify(payload)});
+      showToast(result.decision==="approved" ? "Rundown editorially approved. Studio/transmission readiness is separate." : "Rundown placed on editorial hold.");
+      await refresh();
+    } catch(error) {
+      showToast("Rundown approval not recorded: "+error.message);
+      const output=card.querySelector(".rundown-readiness-results"); if(output) output.textContent=error.message;
+    } finally { rundownReviewButton.disabled=false; }
+    return;
+  }
   if (refreshRundownButton) {
     refreshRundownButton.disabled = true;
     try {

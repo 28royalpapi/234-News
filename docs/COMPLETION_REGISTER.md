@@ -437,3 +437,12 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 - A public-domain Commons result without a separate licence URL can now proceed to the human review form only when the saved source page is an HTTPS Wikimedia Commons File page. The reviewer must still check the file page and complete all five rights/relevance checks. A generic source page without a licence URL remains blocked.
 - The visual review card now displays attribution guidance and links to the Commons rights page when a standalone licence URL is unavailable.
 - The change does not approve any asset or change its illustrative-only status. Production still has 11 illustrative candidates, zero cleared for reuse, and zero recorded rights reviews.
+
+
+## Rundown editorial approval and content-readiness gate — 19 December 2026
+
+- Added the `rundown_editorial_reviews` audit table and SQL migration `20261219160000_rundown_editorial_reviews.sql`. The review records the editor, decision, five confirmations, notes, and a snapshot of readiness blockers.
+- New preflight checks the exact programme duration, full narration at each segment's target word count, transition instructions, full-text article evidence from corroborated/primary-confirmed stories, visuals with completed five-point rights approval that are event-specific (not illustrative-only), and confirmed guest booking, consent and technical readiness for interview segments.
+- Dashboard now exposes a readiness check, blocker list, and editor approval/hold controls. The API independently enforces all checks; UI confirmations alone cannot approve a rundown.
+- Successful approval is recorded as `editorially_approved`; the endpoint still reports `broadcast_ready: false` because studio/transmission readiness is separate. Editing an approved segment returns the rundown to draft while preserving the prior review.
+- This adds a gate, not finished scripts. Production still has 112 drafts/768 segments, no non-empty narration, no cleared event-specific visuals, and zero guests/interviews. No rundowns were approved automatically.

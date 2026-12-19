@@ -25,7 +25,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationFeedState, SourceObservationReview, StoryLinkCandidate,
+    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationFeedState, SourceObservationReview, StoryLinkCandidate, RundownEditorialReview,
 )
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
@@ -41,6 +41,7 @@ from app.services.verification import (
     require_editorial_independence_confirmation,
 )
 from app.services.rundown import generate_draft_rundown
+from app.services.rundown_review import assess_rundown_readiness
 from app.services.visual_rights import validate_visual_clearance
 from app.guest_relations import router as guest_relations_router
 from app.services.scheduler import (
@@ -1529,6 +1530,121 @@ def list_rundowns(
     return output
 
 
+class RundownEditorialReviewRequest(BaseModel):
+    decision: str = Field(pattern=r"^(approve|hold|reject)$")
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    timing_checked: bool = False
+    script_checked: bool = False
+    source_evidence_checked: bool = False
+    visual_rights_checked: bool = False
+    guest_booking_checked: bool = False
+    review_note: str = Field(min_length=10, max_length=2000)
+
+
+def _assess_rundown_in_database(db: Session, rundown: Rundown, segments: list[RundownSegment]) -> dict:
+    article_ids = {str(v) for s in segments for v in (s.evidence_refs or []) if v}
+    verified_article_ids: set[str] = set()
+    full_text_article_ids: set[str] = set()
+    if article_ids:
+        verified_rows = (
+            db.query(Evidence.article_id).join(Story, Story.id == Evidence.story_id)
+            .filter(Evidence.article_id.in_(article_ids),
+                    Evidence.evidence_role.in_(["supporting","primary"]),
+                    Story.verification_status.in_(["corroborated","confirmed_by_primary_evidence"]))
+            .distinct().all()
+        )
+        verified_article_ids = {str(r[0]) for r in verified_rows if r[0]}
+        articles = db.query(Article).filter(Article.id.in_(article_ids)).all()
+        full_text_article_ids = {str(a.id) for a in articles if not a.feed_summary and len((a.text or "").split()) >= 60}
+
+    visual_ids = {str(c.get("asset_id")) for s in segments for c in (s.visual_cues or [])
+                  if isinstance(c,dict) and c.get("asset_id")}
+    cleared_visual_ids: set[str] = set()
+    if visual_ids:
+        cleared = (
+            db.query(VisualAssetRightsReview.visual_asset_id)
+            .join(VisualAsset, VisualAsset.id == VisualAssetRightsReview.visual_asset_id)
+            .filter(VisualAsset.id.in_(visual_ids), VisualAsset.reuse_approved.is_(True),
+                    VisualAsset.illustrative_only.is_(False),
+                    VisualAssetRightsReview.decision == "cleared",
+                    VisualAssetRightsReview.illustrative_only.is_(False),
+                    VisualAssetRightsReview.source_page_checked.is_(True),
+                    VisualAssetRightsReview.licence_checked.is_(True),
+                    VisualAssetRightsReview.attribution_checked.is_(True),
+                    VisualAssetRightsReview.event_relevance_checked.is_(True),
+                    VisualAssetRightsReview.event_date_checked_or_unavailable.is_(True))
+            .distinct().all()
+        )
+        cleared_visual_ids = {str(r[0]) for r in cleared if r[0]}
+
+    needs_guest = any("interview" in (s.title or "").casefold() or "discussion" in (s.title or "").casefold()
+                      for s in segments)
+    interview_ready = False
+    if needs_guest:
+        interview_ready = bool(db.execute(text("""
+            select exists (
+              select 1 from interviews i
+              where i.occurrence_id=:occurrence_id and i.status='confirmed'
+                and i.editorial_approved is true and i.technical_ready is true
+                and exists (
+                  select 1 from interview_guests ig
+                  join recording_consents rc on rc.interview_id=ig.interview_id
+                    and rc.guest_id=ig.guest_id and rc.consent_status='granted'
+                  where ig.interview_id=i.id and ig.confirmation_status='confirmed'
+                )
+            )
+        """), {"occurrence_id":rundown.occurrence_id}).scalar())
+    return assess_rundown_readiness(rundown,segments,verified_article_ids=verified_article_ids,
+        full_text_article_ids=full_text_article_ids,cleared_visual_ids=cleared_visual_ids,interview_ready=interview_ready)
+
+
+@app.get("/api/rundowns/{rundown_id}/readiness", dependencies=[Depends(require_operator)])
+def rundown_readiness(rundown_id: str, db: Session = Depends(get_db)):
+    rundown = db.query(Rundown).filter(Rundown.id==rundown_id).first()
+    if not rundown: raise HTTPException(404,"Rundown not found")
+    segments = db.query(RundownSegment).filter(RundownSegment.rundown_id==rundown.id).order_by(RundownSegment.position).all()
+    readiness = _assess_rundown_in_database(db,rundown,segments)
+    latest = db.query(RundownEditorialReview).filter(RundownEditorialReview.rundown_id==rundown.id).order_by(RundownEditorialReview.created_at.desc()).first()
+    return {"rundown_id":rundown.id,"status":rundown.status,"readiness":readiness,
+        "latest_review":({"decision":latest.decision,"reviewer_name":latest.reviewer_name,
+          "review_note":latest.review_note,"created_at":latest.created_at.isoformat() if latest.created_at else None,
+          "blockers":latest.blockers or []} if latest else None)}
+
+
+@app.post("/api/rundowns/{rundown_id}/review", dependencies=[Depends(require_operator)])
+def review_rundown(rundown_id: str, payload: RundownEditorialReviewRequest, db: Session = Depends(get_db)):
+    rundown = db.query(Rundown).filter(Rundown.id==rundown_id).first()
+    if not rundown: raise HTTPException(404,"Rundown not found")
+    blockers: list[str] = []
+    if payload.decision=="approve":
+        segments = db.query(RundownSegment).filter(RundownSegment.rundown_id==rundown.id).order_by(RundownSegment.position).all()
+        readiness = _assess_rundown_in_database(db,rundown,segments)
+        blockers.extend(readiness["blockers"])
+        required = {"timing_checked":payload.timing_checked,"script_checked":payload.script_checked,
+            "source_evidence_checked":payload.source_evidence_checked,"visual_rights_checked":payload.visual_rights_checked,
+            "guest_booking_checked":payload.guest_booking_checked}
+        blockers.extend("Editor checklist not completed: "+name.replace("_"," ")+"."
+                        for name,checked in required.items() if not checked)
+        rundown.shortage_minutes = readiness["shortage_minutes"]
+    audit_decision = "approval_blocked" if payload.decision=="approve" and blockers else {
+        "approve":"approved","hold":"hold","reject":"rejected"}[payload.decision]
+    audit = RundownEditorialReview(rundown_id=rundown.id,reviewer_name=payload.reviewer_name.strip(),
+        decision=audit_decision,timing_checked=payload.timing_checked,script_checked=payload.script_checked,
+        source_evidence_checked=payload.source_evidence_checked,visual_rights_checked=payload.visual_rights_checked,
+        guest_booking_checked=payload.guest_booking_checked,review_note=payload.review_note.strip(),blockers=blockers)
+    db.add(audit)
+    if audit_decision=="approved":
+        rundown.status="editorially_approved"; rundown.shortage_minutes=0
+    elif audit_decision=="hold": rundown.status="editorial_hold"
+    elif audit_decision=="rejected": rundown.status="editorial_rejected"
+    db.commit(); db.refresh(audit)
+    if blockers:
+        raise HTTPException(409,detail={"message":"Rundown approval is blocked until every editorial and production requirement is satisfied.",
+            "blockers":blockers,"shortage_minutes":rundown.shortage_minutes,"review_id":audit.id})
+    return {"review_id":audit.id,"decision":audit_decision,"rundown_status":rundown.status,
+        "editorially_approved":rundown.status=="editorially_approved","broadcast_ready":False,"blockers":[]}
+
+
 class RundownSegmentUpdate(BaseModel):
     narration: str = Field(max_length=16000)
     transition_instructions: str = Field(default="", max_length=4000)
@@ -1548,6 +1664,10 @@ def update_rundown_segment(
     segment.narration = payload.narration.strip()
     segment.transition_instructions = payload.transition_instructions.strip()
     segment.editorial_status = "script_needs_editorial_review"
+    rundown = db.query(Rundown).filter(Rundown.id == segment.rundown_id).first()
+    if rundown:
+        rundown.status = "draft_needs_editorial_content"
+        rundown.shortage_minutes = rundown.target_duration_minutes
     db.commit()
     return {
         "updated": True,
