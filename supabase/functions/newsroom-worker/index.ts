@@ -12,6 +12,8 @@ import {
   commonsCandidateRelevanceScore,
   isHeadlineBodyConsistent,
   isLikelyArticleCandidate,
+  isEligibleStoryLinkArticle,
+  sharesPublisherReportingGroup,
   mapCommonsLicence,
   minimumStoryCandidateScore,
   parseFeedItems,
@@ -273,6 +275,10 @@ async function linkArticleToRelatedStory(
   setPhase: (phase:string) => void = () => {},
 ): Promise<boolean> {
   if (!source.category) return false;
+  const candidateUrl = article.original_url || article.canonical_url;
+  if (!isEligibleStoryLinkArticle(article.title, candidateUrl, article.text, article.feed_summary)) {
+    return false;
+  }
   // General-news candidates use a stricter title threshold. All suggestions
   // remain candidate_link records and cannot count as corroboration until an
   // editor accepts them after comparing the underlying event and claims.
@@ -297,23 +303,20 @@ async function linkArticleToRelatedStory(
     if (priorEvidenceError) throw priorEvidenceError;
     const priorIds = (priorEvidence||[]).map(row=>row.article_id).filter(Boolean);
     type PriorArticle = Pick<ArticleItem,
-      "id" | "source_id" | "syndication_group" | "content_hash" | "original_url" | "feed_summary">;
+      "id" | "source_id" | "publisher" | "syndication_group" | "content_hash" |
+      "original_url" | "canonical_url" | "original_publisher_url" | "feed_summary">;
     let priorArticles: PriorArticle[] = [];
     if (priorIds.length) {
       setPhase("story_link_read_prior_articles");
       const priorArticlesResult = await supabase.from("articles")
-        .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
+        .select("id,source_id,publisher,syndication_group,content_hash,original_url,canonical_url,original_publisher_url,feed_summary")
         .in("id",priorIds);
       if (priorArticlesResult.error) throw priorArticlesResult.error;
       priorArticles = (priorArticlesResult.data || []) as PriorArticle[];
     }
-    const currentHost = canonicalPublisherHost(article.original_url || article.canonical_url);
-    const currentGroup = article.syndication_group || article.content_hash;
-    const samePublisherGroup = (priorArticles||[]).some(row => !row.feed_summary && (
-      row.source_id === article.source_id ||
-      (currentGroup && (row.syndication_group || row.content_hash) === currentGroup) ||
-      (currentHost && currentHost === canonicalPublisherHost(row.original_url || ""))
-    ));
+    const samePublisherGroup = (priorArticles||[]).some(row =>
+      sharesPublisherReportingGroup(article, row)
+    );
     if (samePublisherGroup) {
       const note = "Automated source-independence exclusion: this article shares a publisher host, source ID or syndication/content fingerprint with the existing dossier evidence. It cannot count as independent corroboration.";
       setPhase("story_link_reject_same_publisher_evidence");
@@ -396,18 +399,14 @@ async function linkArticleToRelatedStory(
   if (linkedArticleIds.length) {
     setPhase("story_link_read_linked_articles");
     const {data:linkedArticles,error:linkedError} = await supabase.from("articles")
-      .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
+      .select("id,source_id,publisher,syndication_group,content_hash,original_url,canonical_url,original_publisher_url,feed_summary")
       .in("id",linkedArticleIds);
     if (linkedError) throw linkedError;
-    const currentGroup = article.syndication_group || article.content_hash;
-    const currentHost = canonicalPublisherHost(article.original_url || article.canonical_url);
-    // Same publisher host or same syndication family is one reporting source,
-    // even when the source registry contains multiple labels/IDs for that site.
-    if ((linkedArticles||[]).some(row => !row.feed_summary && (
-      row.source_id === article.source_id ||
-      (currentGroup && (row.syndication_group || row.content_hash) === currentGroup) ||
-      (currentHost && currentHost === canonicalPublisherHost(row.original_url || ""))
-    ))) return false;
+    // Source ID, publisher identity, original/visible hostname, syndication
+    // fingerprint and full-text hash all contribute to one reporting group.
+    if ((linkedArticles||[]).some(row => sharesPublisherReportingGroup(article, row))) {
+      return false;
+    }
   }
 
   setPhase("story_link_insert_candidate_evidence");
