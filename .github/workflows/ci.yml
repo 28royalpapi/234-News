@@ -21,9 +21,9 @@ jobs:
           deno-version: v2.x
       - name: Validate autonomous worker source and core tests
         run: |
-          deno check supabase/functions/newsroom-worker/worker_core.ts
-          deno test supabase/functions/newsroom-worker/worker_core_test.ts
-          deno check --allow-import=esm.sh supabase/functions/newsroom-worker/index.ts
+          deno check --allow-import=cdn.sheetjs.com supabase/functions/newsroom-worker/worker_core.ts
+          deno test --allow-import=cdn.sheetjs.com supabase/functions/newsroom-worker/worker_core_test.ts
+          deno check --allow-import=cdn.sheetjs.com --allow-import=esm.sh supabase/functions/newsroom-worker/index.ts
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
