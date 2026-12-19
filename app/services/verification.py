@@ -20,23 +20,35 @@ def canonical_publisher_host(url: str | None) -> str | None:
 
 
 def _reporting_keys(article, article_id: str | None = None) -> list[str]:
-    """Build aliases that identify reports from the same publisher/syndication family."""
+    """Build aliases for registered sources, identical text, syndication and publishers."""
     keys: list[str] = []
     source_id = getattr(article, "source_id", None)
     if source_id:
         keys.append("source:" + str(source_id))
-    syndication = (
-        getattr(article, "syndication_group", None)
-        or getattr(article, "content_hash", None)
-    )
-    if syndication:
-        keys.append(str(syndication))
-    host = canonical_publisher_host(
-        getattr(article, "original_url", None)
-        or getattr(article, "canonical_url", None)
-    )
-    if host:
-        keys.append("publisher-host:" + host)
+
+    # Keep both values: syndication_group often fingerprints a URL, while
+    # content_hash fingerprints the actual article text. Either can expose a
+    # copied report even when the other value differs.
+    syndication_group = getattr(article, "syndication_group", None)
+    if syndication_group:
+        keys.append("syndication:" + str(syndication_group))
+    content_hash = getattr(article, "content_hash", None)
+    if content_hash:
+        keys.append("content-hash:" + str(content_hash))
+
+    # A syndication record can preserve the original publisher URL even when
+    # the visible article is hosted by a different outlet.
+    for url in (
+        getattr(article, "original_publisher_url", None),
+        getattr(article, "original_url", None),
+        getattr(article, "canonical_url", None),
+    ):
+        host = canonical_publisher_host(url)
+        if host:
+            key = "publisher-host:" + host
+            if key not in keys:
+                keys.append(key)
+
     if not keys:
         keys.append("article:" + str(article_id or getattr(article, "id", "unknown")))
     return keys
@@ -110,3 +122,14 @@ def approval_allowed(verification_status: str, evidence_rows, articles_by_id: di
     if verification_status == "confirmed_by_primary_evidence":
         return has_primary_source_evidence(evidence_rows, articles_by_id, sources_by_id)
     return False
+
+
+
+def require_editorial_independence_confirmation(
+    decision: str, evidence_role: str, confirmed: bool
+) -> None:
+    """Require an explicit editor check before a report can support verification."""
+    if decision == "accept" and evidence_role in {"supporting", "primary"} and not confirmed:
+        raise ValueError(
+            "Confirm that you checked the original article and it is not copied or syndicated from another report."
+        )

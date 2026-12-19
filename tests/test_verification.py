@@ -21,7 +21,7 @@ def test_corroboration_counts_two_full_independent_groups_only():
         "a3": SimpleNamespace(syndication_group="publisher-2", content_hash="h3", feed_summary=False),
         "feed": SimpleNamespace(syndication_group="feed-3", content_hash="h4", feed_summary=True),
     }
-    assert independent_article_groups(evidence, articles) == {"wire-1", "publisher-2"}
+    assert independent_article_groups(evidence, articles) == {"syndication:wire-1", "syndication:publisher-2"}
 
 
 def test_primary_confirmation_rejects_feed_summary_only():
@@ -74,7 +74,7 @@ def test_candidate_links_context_and_contradictions_do_not_count_as_corroboratio
         "a3": SimpleNamespace(syndication_group="publisher-3", content_hash="h3", feed_summary=False),
         "a4": SimpleNamespace(syndication_group="publisher-4", content_hash="h4", feed_summary=False),
     }
-    assert independent_article_groups(evidence, articles) == {"publisher-1"}
+    assert independent_article_groups(evidence, articles) == {"syndication:publisher-1"}
 
 
 def test_accepted_candidate_can_count_only_after_editor_changes_its_role_to_supporting():
@@ -86,9 +86,9 @@ def test_accepted_candidate_can_count_only_after_editor_changes_its_role_to_supp
         "a1": SimpleNamespace(syndication_group="publisher-1", content_hash="h1", feed_summary=False),
         "a2": SimpleNamespace(syndication_group="publisher-2", content_hash="h2", feed_summary=False),
     }
-    assert independent_article_groups(evidence, articles) == {"publisher-1"}
+    assert independent_article_groups(evidence, articles) == {"syndication:publisher-1"}
     evidence[1].evidence_role = "supporting"
-    assert independent_article_groups(evidence, articles) == {"publisher-1", "publisher-2"}
+    assert independent_article_groups(evidence, articles) == {"syndication:publisher-1", "syndication:publisher-2"}
 
 
 
@@ -171,3 +171,55 @@ def test_same_registered_source_id_is_not_independent_even_when_urls_differ():
         SimpleNamespace(article_id="b", evidence_role="supporting"),
     ]
     assert len(independent_article_groups(evidence, {"a": first, "b": second})) == 1
+
+
+
+def test_identical_full_text_across_different_hosts_is_not_independent():
+    first = SimpleNamespace(
+        id="first", source_id="publisher-a",
+        syndication_group="url-fingerprint-a",
+        content_hash="identical-full-text-fingerprint",
+        feed_summary=False, original_url="https://publisher-a.example/story",
+    )
+    second = SimpleNamespace(
+        id="second", source_id="publisher-b",
+        syndication_group="url-fingerprint-b",
+        content_hash="identical-full-text-fingerprint",
+        feed_summary=False, original_url="https://publisher-b.example/story",
+    )
+    assert shares_reporting_group(first, second)
+    evidence = [
+        SimpleNamespace(article_id="first", evidence_role="supporting"),
+        SimpleNamespace(article_id="second", evidence_role="supporting"),
+    ]
+    assert len(independent_article_groups(evidence, {"first": first, "second": second})) == 1
+
+
+def test_original_publisher_host_links_a_syndicated_copy_to_its_origin():
+    original = SimpleNamespace(
+        id="original", source_id="publisher-a",
+        syndication_group="url-a", content_hash="text-a",
+        feed_summary=False, original_url="https://publisher-a.example/story",
+    )
+    republished = SimpleNamespace(
+        id="republished", source_id="publisher-b",
+        syndication_group="url-b", content_hash="text-b",
+        feed_summary=False, original_url="https://publisher-b.example/rewrite",
+        original_publisher_url="https://www.publisher-a.example/story",
+    )
+    assert shares_reporting_group(original, republished)
+
+
+def test_supporting_and_primary_links_require_explicit_editor_independence_check():
+    from app.services.verification import require_editorial_independence_confirmation
+    import pytest
+
+    with pytest.raises(ValueError, match="copied or syndicated"):
+        require_editorial_independence_confirmation("accept", "supporting", False)
+    with pytest.raises(ValueError, match="copied or syndicated"):
+        require_editorial_independence_confirmation("accept", "primary", False)
+
+    require_editorial_independence_confirmation("accept", "supporting", True)
+    require_editorial_independence_confirmation("accept", "context", False)
+    require_editorial_independence_confirmation("accept", "contradictory", False)
+    require_editorial_independence_confirmation("reject", "supporting", False)

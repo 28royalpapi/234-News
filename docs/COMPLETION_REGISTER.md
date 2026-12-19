@@ -393,3 +393,13 @@ Changes committed to the feature branch:
 ### Acceptance decision
 
 Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are now live, but primary-source coverage is still limited and all 137 observations remain unverified. The dashboard queue optimization improves access to the review workload; it does not substitute for editors checking source pages, metrics, units and periods.
+
+
+## Story-link independence and editorial review hardening — 19 December 2026
+
+- The reporting-group comparison now keeps both the URL-derived syndication fingerprint and the full-text content hash. Identical full-text reports cannot become independent merely because they appear under different article URLs or publisher domains.
+- The grouping check now also recognises the preserved original-publisher hostname, alongside the registered source and visible publisher hosts.
+- The story-link review API returns the supporting/primary reports already attached to each dossier, including publisher host, article title, evidence role, and whether the proposed report shares a known reporting group.
+- The review card now presents those existing reports beside the proposed article. Supporting and primary links require an explicit editor acknowledgement that the original article was checked for copied/syndicated reporting; the API enforces the acknowledgement too.
+- This change does not approve any production candidates. Live review queue at the time of the change: 49 pending candidates and 4 rejected candidates. Editorial review remains outstanding.
+- Regression coverage added for same-text copies across different domains, original-publisher provenance, and the editor acknowledgement rule. CI for this new commit remains to be observed before describing it as passed.

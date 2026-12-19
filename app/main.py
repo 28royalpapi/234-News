@@ -35,8 +35,9 @@ from app.services.media_research import search_commons
 from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
 from app.services.verification import (
-    approval_allowed, shares_reporting_group,
+    approval_allowed, shares_reporting_group, canonical_publisher_host,
     independent_article_groups, has_primary_source_evidence,
+    require_editorial_independence_confirmation,
 )
 from app.services.rundown import generate_draft_rundown
 from app.services.visual_rights import validate_visual_clearance
@@ -863,6 +864,7 @@ class StoryLinkCandidateReview(BaseModel):
     reviewed_by: str = Field(min_length=2, max_length=180)
     review_note: str = Field(min_length=10, max_length=1500)
     evidence_role: str = Field(default="supporting", pattern=r"^(primary|supporting|context|contradictory)$")
+    publisher_independence_confirmed: bool = False
 
 
 @app.get("/api/story-link-candidates", dependencies=[Depends(require_operator)])
@@ -880,29 +882,83 @@ def list_story_link_candidates(
     if status != "all":
         query = query.filter(StoryLinkCandidate.status == status)
     rows = query.order_by(StoryLinkCandidate.created_at.desc()).limit(limit).all()
-    return [{
-        "id": candidate.id,
-        "candidate_story_id": candidate.candidate_story_id,
-        "candidate_article_id": candidate.candidate_article_id,
-        "match_score": float(candidate.match_score or 0),
-        "match_reason": candidate.match_reason,
-        "status": candidate.status,
-        "reviewed_by": candidate.reviewed_by,
-        "reviewed_at": candidate.reviewed_at.isoformat() if candidate.reviewed_at else None,
-        "review_note": candidate.review_note,
-        "created_at": candidate.created_at.isoformat() if candidate.created_at else None,
-        "candidate_story_headline": story.headline,
-        "candidate_article_title": article.title,
-        "publisher": article.publisher,
-        "original_url": article.original_url,
-        "published_at": article.published_at.isoformat() if article.published_at else None,
-        "retrieved_at": article.retrieved_at.isoformat() if article.retrieved_at else None,
-        "feed_summary": article.feed_summary,
-        "syndication_group": article.syndication_group,
-        "source_name": source.name,
-        "authority_level": source.authority_level,
-    } for candidate, story, article, source in rows]
 
+    # Load the reports already attached to all visible dossiers in two queries,
+    # so editors can compare the proposed article with its existing evidence
+    # without creating an N+1 query for every candidate card.
+    story_ids = {story.id for _, story, _, _ in rows}
+    reports_by_story: dict[str, list] = {}
+    if story_ids:
+        existing_rows = (
+            db.query(Evidence, Article, Source)
+            .join(Article, Article.id == Evidence.article_id)
+            .join(Source, Source.id == Article.source_id)
+            .filter(
+                Evidence.story_id.in_(story_ids),
+                Evidence.evidence_role.in_(["supporting", "primary"]),
+            )
+            .order_by(Evidence.created_at.asc())
+            .all()
+        )
+        for evidence, existing_article, existing_source in existing_rows:
+            reports_by_story.setdefault(evidence.story_id, []).append(
+                (evidence, existing_article, existing_source)
+            )
+
+    output = []
+    for candidate, story, article, source in rows:
+        existing_reporting = []
+        for evidence, existing_article, existing_source in reports_by_story.get(story.id, []):
+            existing_reporting.append({
+                "title": existing_article.title,
+                "source_name": existing_source.name,
+                "publisher": existing_article.publisher,
+                "publisher_host": canonical_publisher_host(
+                    existing_article.original_url or existing_article.canonical_url
+                ),
+                "original_publisher_host": canonical_publisher_host(
+                    existing_article.original_publisher_url
+                ),
+                "original_url": existing_article.original_url,
+                "published_at": (
+                    existing_article.published_at.isoformat()
+                    if existing_article.published_at else None
+                ),
+                "evidence_role": evidence.evidence_role,
+                "feed_summary": existing_article.feed_summary,
+                "same_reporting_group": shares_reporting_group(article, existing_article),
+            })
+        output.append({
+            "id": candidate.id,
+            "candidate_story_id": candidate.candidate_story_id,
+            "candidate_article_id": candidate.candidate_article_id,
+            "match_score": float(candidate.match_score or 0),
+            "match_reason": candidate.match_reason,
+            "status": candidate.status,
+            "reviewed_by": candidate.reviewed_by,
+            "reviewed_at": candidate.reviewed_at.isoformat() if candidate.reviewed_at else None,
+            "review_note": candidate.review_note,
+            "created_at": candidate.created_at.isoformat() if candidate.created_at else None,
+            "candidate_story_headline": story.headline,
+            "candidate_article_title": article.title,
+            "publisher": article.publisher,
+            "original_url": article.original_url,
+            "published_at": article.published_at.isoformat() if article.published_at else None,
+            "retrieved_at": article.retrieved_at.isoformat() if article.retrieved_at else None,
+            "feed_summary": article.feed_summary,
+            "candidate_is_full_text": not article.feed_summary and len((article.text or "").split()) >= 60,
+            "syndication_group": article.syndication_group,
+            "candidate_publisher_host": canonical_publisher_host(
+                article.original_url or article.canonical_url
+            ),
+            "candidate_original_publisher_host": canonical_publisher_host(
+                article.original_publisher_url
+            ),
+            "source_name": source.name,
+            "authority_level": source.authority_level,
+            "existing_reporting": existing_reporting,
+        })
+    return output
 
 @app.post("/api/story-link-candidates/{candidate_id}/review", dependencies=[Depends(require_operator)])
 def review_story_link_candidate(
@@ -910,6 +966,15 @@ def review_story_link_candidate(
     payload: StoryLinkCandidateReview,
     db: Session = Depends(get_db),
 ):
+    try:
+        require_editorial_independence_confirmation(
+            payload.decision,
+            payload.evidence_role,
+            payload.publisher_independence_confirmed,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
     candidate = (
         db.query(StoryLinkCandidate)
         .filter(StoryLinkCandidate.id == candidate_id)
