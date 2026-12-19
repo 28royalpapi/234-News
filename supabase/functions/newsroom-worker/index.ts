@@ -3,6 +3,7 @@ import {
   boundedRetryDelayMs,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
+  observationFeedPollIntervalMinutes,
   observationRecordIdFromHash,
   buildResearchTimeline,
   buildVisualCue,
@@ -984,7 +985,9 @@ async function ingestNuprcRigDispositionObservations(): Promise<{
     console.error("nuprc_feed_state_read_failed",stateError.message);
     return stats;
   }
-  const pollIntervalMinutes = Math.max(60,Number(state?.poll_interval_minutes || 1440));
+  const pollIntervalMinutes = observationFeedPollIntervalMinutes(
+    state?.poll_interval_minutes,Boolean(state?.last_error),
+  );
   const lastAttemptMs = state?.last_attempted_at ? Date.parse(state.last_attempted_at) : 0;
   if (lastAttemptMs && Date.now()-lastAttemptMs < pollIntervalMinutes*60_000) return stats;
 
