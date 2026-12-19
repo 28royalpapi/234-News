@@ -55,37 +55,46 @@ The scheduler uses Redis as a distributed lock. When Redis is unavailable, it sk
 
 ## Local AI provider
 
-Evidence-cited research briefs use an optional self-hosted Ollama service. No paid LLM API is required.
+Evidence-cited research briefs use a self-hosted Ollama service. No paid LLM inference API is required. The Ollama container is optional and stores downloaded model files in the persistent `ollama-data` Docker volume.
 
-1. Start the optional Ollama container:
+1. Start the Ollama service:
 
    ~~~bash
    docker compose --profile local-ai up -d ollama
    ~~~
 
-2. Pull a model appropriate for the host's memory and compute. Replace the placeholder with a model available in the Ollama library:
+   Wait until it is healthy:
 
    ~~~bash
-   docker compose exec ollama ollama pull <model-name>
+   docker compose ps ollama
    ~~~
 
-3. Set these values in the server-side .env file:
+2. Pull a model appropriate for the host's available memory and CPU/GPU. A practical first evaluation target is `qwen3.5:4b`; Ollama lists its model files at approximately 3.3–4.0 GB. Model-file size is not the full runtime memory requirement. Check host resources before pulling it. Smaller Qwen3.5 variants are available when the host cannot support the 4B model. See the [official Ollama Qwen3.5 model tags](https://ollama.com/library/qwen3.5/tags).
+
+   ~~~bash
+   docker compose exec ollama ollama pull qwen3.5:4b
+   docker compose exec ollama ollama list
+   ~~~
+
+3. Configure the same model name in the server-side `.env` file:
 
    ~~~dotenv
    OLLAMA_BASE_URL=http://ollama:11434
-   OLLAMA_MODEL=<model-name>
+   OLLAMA_MODEL=qwen3.5:4b
    OLLAMA_TIMEOUT_SECONDS=120
    ~~~
 
-4. Restart the newsroom service:
+4. Restart the newsroom application:
 
    ~~~bash
    docker compose up -d --build newsroom
    ~~~
 
-Leave OLLAMA_MODEL blank to disable AI synthesis. Crawling, candidate triage, evidence storage, scheduling and editorial controls continue to work without a model.
+5. Open the operator dashboard's research readiness section. `GET /api/research-readiness` checks whether Ollama is reachable and whether the configured model is actually installed. The dashboard should report **ready**, not merely configured, before AI research is treated as available.
 
-The brief generator supplies only retrieved article text and source metadata to the model. It removes syndicated duplicates from the input set and rejects summaries or key points that cite article IDs not supplied to the model. Output is stored as a draft requiring human editorial review. Citation validation is not independent fact verification: editors must inspect original sources before broadcast and must not treat model confidence labels as verification statuses.
+Leave `OLLAMA_MODEL` blank to intentionally disable AI synthesis. Crawling, candidate triage, evidence storage, scheduling and editorial controls continue to work without a model. The Ollama container's health check confirms that the local service responds; the separate research-readiness check confirms that the requested model is present.
+
+The brief generator supplies only retrieved article text and source metadata to the model. It removes syndicated duplicates from the input set and rejects summaries or key points that cite article IDs not supplied to the model. Output is stored as a draft requiring human editorial review. Citation validation is not independent fact verification: editors must inspect original sources before broadcast and must not treat model confidence labels as verification statuses. Before production use, editors should compare generated drafts with the original source articles and reject unsupported claims.
 
 ## Security boundary
 
