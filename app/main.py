@@ -25,7 +25,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationReview, StoryLinkCandidate,
+    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationFeedState, SourceObservationReview, StoryLinkCandidate,
 )
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
@@ -2483,40 +2483,49 @@ def _observation_url_matches_source(observation: SourceObservation, source: Sour
 
 @app.get("/api/observation-feeds", dependencies=[Depends(require_operator)])
 def list_observation_feeds(db: Session = Depends(get_db)):
-    rows = db.execute(text("""
-        select f.id,f.source_id,s.name as source_name,s.authority_level,s.source_type,
-               f.feed_key,f.source_url,f.poll_interval_minutes,
-               f.last_attempted_at,f.last_success_at,f.last_source_date,
-               f.last_records_received,f.last_observations_inserted,
-               f.last_error,f.updated_at
-        from public.source_observation_feed_state f
-        join public.sources s on s.id=f.source_id
-        order by f.last_attempted_at desc nulls last,f.feed_key
-    """)).mappings().all()
+    rows = (
+        db.query(SourceObservationFeedState, Source)
+        .join(Source, Source.id == SourceObservationFeedState.source_id)
+        .order_by(
+            case((SourceObservationFeedState.last_attempted_at.is_(None), 1), else_=0),
+            SourceObservationFeedState.last_attempted_at.desc(),
+            SourceObservationFeedState.feed_key,
+        )
+        .all()
+    )
     now = datetime.now(timezone.utc)
     output = []
-    for row in rows:
-        last_attempt = row["last_attempted_at"]
-        interval_minutes = max(15, int(row["poll_interval_minutes"] or 60))
+
+    def as_utc(value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+    for feed, source in rows:
+        last_attempt = as_utc(feed.last_attempted_at)
+        last_success = as_utc(feed.last_success_at)
+        interval_minutes = max(15, int(feed.poll_interval_minutes or 60))
         next_poll = last_attempt + timedelta(minutes=interval_minutes) if last_attempt else None
         output.append({
-            "id": row["id"],
-            "source_id": row["source_id"],
-            "source": row["source_name"],
-            "source_authority": row["authority_level"],
-            "source_type": row["source_type"],
-            "feed_key": row["feed_key"],
-            "source_url": row["source_url"],
+            "id": feed.id,
+            "source_id": feed.source_id,
+            "source": source.name,
+            "source_authority": source.authority_level,
+            "source_type": source.source_type,
+            "feed_key": feed.feed_key,
+            "source_url": feed.source_url,
             "poll_interval_minutes": interval_minutes,
             "last_attempted_at": last_attempt.isoformat() if last_attempt else None,
-            "last_success_at": row["last_success_at"].isoformat() if row["last_success_at"] else None,
-            "last_source_date": row["last_source_date"].isoformat() if row["last_source_date"] else None,
-            "records_received": int(row["last_records_received"] or 0),
-            "observations_inserted": int(row["last_observations_inserted"] or 0),
-            "last_error": row["last_error"],
+            "last_success_at": last_success.isoformat() if last_success else None,
+            "last_source_date": feed.last_source_date.isoformat() if feed.last_source_date else None,
+            "records_received": int(feed.last_records_received or 0),
+            "observations_inserted": int(feed.last_observations_inserted or 0),
+            "last_error": feed.last_error,
             "next_poll_at": next_poll.isoformat() if next_poll else None,
             "poll_due": bool(next_poll is None or next_poll <= now),
-            "status": "failed" if row["last_error"] else ("success" if row["last_success_at"] else "not_yet_succeeded"),
+            "status": "failed" if feed.last_error else (
+                "success" if last_success else "not_yet_succeeded"
+            ),
         })
     return output
 
