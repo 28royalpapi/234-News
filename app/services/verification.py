@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+import unicodedata
 from urllib.parse import urlsplit
 
 
@@ -25,6 +27,15 @@ def _reporting_keys(article, article_id: str | None = None) -> list[str]:
     source_id = getattr(article, "source_id", None)
     if source_id:
         keys.append("source:" + str(source_id))
+
+    # Publisher labels catch duplicate registry entries whose URLs or
+    # syndication fingerprints differ but which identify the same outlet.
+    publisher = getattr(article, "publisher", None)
+    if publisher:
+        publisher_name = unicodedata.normalize("NFKC", str(publisher)).casefold()
+        publisher_name = re.sub(r"[^\w]+", " ", publisher_name, flags=re.UNICODE).strip()
+        if publisher_name and publisher_name not in {"unknown", "unknown publisher", "n a", "na"}:
+            keys.append("publisher-name:" + publisher_name)
 
     # Keep both values: syndication_group often fingerprints a URL, while
     # content_hash fingerprints the actual article text. Either can expose a
