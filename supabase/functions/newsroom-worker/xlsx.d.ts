@@ -28,7 +28,4 @@ declare module "npm:xlsx@0.18.5" {
     book_append_sheet(workbook: WorkBook, sheet: WorkSheet, name: string): void;
   };
 
-  export const SSF: {
-    parse_date_code(value: number): { y: number; m: number } | null;
-  };
 }
