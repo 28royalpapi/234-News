@@ -38,7 +38,7 @@ from app.services.ollama import generate_occurrence_briefs, generate_rundown_nar
 from app.services.verification import (
     approval_allowed, shares_reporting_group, canonical_publisher_host,
     independent_article_groups, has_primary_source_evidence,
-    require_editorial_independence_confirmation,
+    has_contradictory_evidence, require_editorial_independence_confirmation,
 )
 from app.services.rundown import generate_draft_rundown
 from app.services.rundown_review import assess_rundown_readiness
@@ -859,6 +859,7 @@ class EvidenceCandidateReview(BaseModel):
     evidence_role: str = Field(default="supporting", pattern=r"^(primary|supporting|context|contradictory)$")
     editor_name: str = Field(min_length=2, max_length=180)
     reason: str = Field(min_length=8, max_length=2000)
+    publisher_independence_confirmed: bool = False
 
 
 class StoryLinkCandidateReview(BaseModel):
@@ -1335,30 +1336,41 @@ def review_candidate_evidence(
     independent_groups = set()
     primary_evidence_present = False
     if payload.decision == "accept":
+        article = db.query(Article).filter(Article.id == evidence.article_id).first() if evidence.article_id else None
+        if article is None or article.feed_summary or len((article.text or "").split()) < 60:
+            raise HTTPException(409, "A feed summary or incomplete article cannot be accepted as story evidence.")
+
+        if payload.evidence_role in {"supporting", "primary"}:
+            try:
+                require_editorial_independence_confirmation(
+                    "accept", payload.evidence_role,
+                    payload.publisher_independence_confirmed,
+                )
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+            existing_support = db.query(Evidence).filter(
+                Evidence.story_id == evidence.story_id,
+                Evidence.evidence_role.in_(["supporting", "primary"]),
+            ).all()
+            existing_ids = [row.article_id for row in existing_support if row.article_id]
+            existing_articles = db.query(Article).filter(
+                Article.id.in_(existing_ids)
+            ).all() if existing_ids else []
+            if any(shares_reporting_group(article, existing_article) for existing_article in existing_articles):
+                raise HTTPException(
+                    409,
+                    "This report shares a registered source, publisher identity, publisher host or syndication/content fingerprint with existing evidence and cannot count as independent corroboration.",
+                )
+
         if payload.evidence_role == "primary":
-            article = db.query(Article).filter(Article.id == evidence.article_id).first() if evidence.article_id else None
-            source = db.query(Source).filter(Source.id == article.source_id).first() if article else None
+            source = db.query(Source).filter(Source.id == article.source_id).first()
             if source is None or not (
                 source.authority_level in {"primary", "regulator"}
                 or source.source_type in {"primary_institution", "regulator"}
             ):
                 raise HTTPException(422, "Primary evidence requires a registered primary institution or regulator")
-        article = db.query(Article).filter(Article.id == evidence.article_id).first() if evidence.article_id else None
-        existing_support = db.query(Evidence).filter(
-            Evidence.story_id == evidence.story_id,
-            Evidence.evidence_role.in_(["supporting","primary"]),
-        ).all()
-        existing_ids = [row.article_id for row in existing_support if row.article_id]
-        existing_articles = db.query(Article).filter(Article.id.in_(existing_ids)).all() if existing_ids else []
-        existing_groups = independent_article_groups(
-            existing_support, {row.id: row for row in existing_articles}
-        )
-        new_group = (article.syndication_group or article.content_hash or ("article:" + article.id)) if article else ""
-        if payload.evidence_role in {"supporting","primary"}:
-            if article and any(row.source_id == article.source_id for row in existing_articles):
-                raise HTTPException(409, "A second report from the same registered publisher cannot count as independent corroboration.")
-            if new_group and new_group in existing_groups:
-                raise HTTPException(409, "This article belongs to an already represented syndication group and cannot count as independent corroboration.")
+
         evidence.evidence_role = payload.evidence_role
         evidence.claim_text = "EDITOR ACCEPTED CANDIDATE LINK as " + payload.evidence_role + ": " + evidence.claim_text
         db.flush()
@@ -1375,9 +1387,11 @@ def review_candidate_evidence(
             all_evidence, articles_by_id, sources_by_id
         )
         story = db.query(Story).filter(Story.id == evidence.story_id).first()
-        if payload.evidence_role == "contradictory":
+        if has_contradictory_evidence(all_evidence):
             story.verification_status = "disputed"
-        elif payload.evidence_role in {"supporting","primary"}:
+        elif payload.evidence_role == "contradictory":
+            story.verification_status = "disputed"
+        elif payload.evidence_role in {"supporting", "primary"}:
             if primary_evidence_present:
                 story.verification_status = "confirmed_by_primary_evidence"
             elif len(independent_groups) >= 2:
@@ -1424,11 +1438,14 @@ def review_candidate_evidence(
                 ))
                 separate_dossier_story_id = new_story.id
 
+    audit_reason = "Evidence " + evidence.id + ": " + payload.reason.strip()
+    if payload.decision == "accept" and payload.evidence_role in {"supporting", "primary"}:
+        audit_reason += "; editor confirmed original reporting was checked for copied or syndicated material."
     audit = EditorialDecision(
         story_id=evidence.story_id,
         decision="evidence_accept" if payload.decision == "accept" else "evidence_reject",
         editor_name=payload.editor_name.strip(),
-        reason="Evidence " + evidence.id + ": " + payload.reason.strip(),
+        reason=audit_reason,
     )
     queued_candidate = db.query(StoryLinkCandidate).filter(
         StoryLinkCandidate.candidate_story_id == evidence.story_id,
@@ -1986,6 +2003,12 @@ def verify_story(story_id: str, payload: StoryVerify, db: Session = Depends(get_
     source_ids = {article.source_id for article in articles if article.source_id}
     sources = db.query(Source).filter(Source.id.in_(source_ids)).all() if source_ids else []
     sources_by_id = {source.id: source for source in sources}
+
+    if payload.status in {"corroborated", "confirmed_by_primary_evidence"} and has_contradictory_evidence(evidence_rows):
+        raise HTTPException(
+            409,
+            "Verification is blocked while contradictory evidence remains unresolved.",
+        )
 
     if payload.status == "corroborated":
         independent_groups = independent_article_groups(evidence_rows, articles_by_id)
