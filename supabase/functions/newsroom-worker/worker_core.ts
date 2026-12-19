@@ -123,6 +123,64 @@ export function canonicalPublisherHost(raw: string): string {
   }
 }
 
+type PublisherReportingIdentity = {
+  source_id?: string | null;
+  publisher?: string | null;
+  syndication_group?: string | null;
+  content_hash?: string | null;
+  original_url?: string | null;
+  canonical_url?: string | null;
+  original_publisher_url?: string | null;
+  feed_summary?: boolean;
+};
+
+function reportingIdentityKeys(article: PublisherReportingIdentity): Set<string> {
+  const keys = new Set<string>();
+  if (article.feed_summary) return keys;
+  if (article.source_id) keys.add("source:" + article.source_id.trim());
+  const publisher = String(article.publisher || "").normalize("NFKC")
+    .toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  if (publisher && !["unknown", "unknown publisher", "n a", "na"].includes(publisher)) {
+    keys.add("publisher:" + publisher);
+  }
+  if (article.syndication_group) keys.add("syndication:" + article.syndication_group);
+  if (article.content_hash) keys.add("content:" + article.content_hash);
+  for (const raw of [
+    article.original_publisher_url,
+    article.original_url,
+    article.canonical_url,
+  ]) {
+    const host = canonicalPublisherHost(String(raw || ""));
+    if (host) keys.add("host:" + host);
+  }
+  return keys;
+}
+
+/** Treat a publisher, its syndication copies and identical full text as one reporting origin. */
+export function sharesPublisherReportingGroup(
+  first: PublisherReportingIdentity,
+  second: PublisherReportingIdentity,
+): boolean {
+  if (first.feed_summary || second.feed_summary) return false;
+  const firstKeys = reportingIdentityKeys(first);
+  const secondKeys = reportingIdentityKeys(second);
+  for (const key of firstKeys) if (secondKeys.has(key)) return true;
+  return false;
+}
+
+/** Only complete article pages can enter the independent story-link candidate queue. */
+export function isEligibleStoryLinkArticle(
+  title: string,
+  url: string,
+  body: string,
+  feedSummary: boolean,
+): boolean {
+  if (feedSummary) return false;
+  const wordCount = String(body || "").trim().split(/\s+/).filter(Boolean).length;
+  if (wordCount < 60) return false;
+  return isLikelyArticleCandidate(title, url, url);
+}
+
 export function scoreForDesk(title: string, body: string, keywords: unknown): {
   score: number;
   matched: string[];
