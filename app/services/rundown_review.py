@@ -30,7 +30,7 @@ def assess_rundown_readiness(rundown, segments: list, *, verified_article_ids: s
         else:
             missing = refs - verified_article_ids
             if missing:
-                issues.append(f"{len(missing)} article reference(s) do not belong to a corroborated or primary-evidence-confirmed story.")
+                issues.append(f"{len(missing)} article reference(s) are not part of a verified story (corroborated or confirmed by primary evidence).")
             missing = refs - full_text_article_ids
             if missing:
                 issues.append(f"{len(missing)} article reference(s) are feed summaries, too short, or unavailable as full text.")
