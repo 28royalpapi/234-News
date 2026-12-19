@@ -310,6 +310,34 @@ Deno.test("structured observations reject snippets and unrelated numbers", () =>
 });
 
 
+Deno.test("NUPRC official rig-count statements become dated source observations", () => {
+  const first = extractObservationCandidates(
+    "energy",
+    "NUPRC reports October 2026 rig activity",
+    "As at October 2026, 101 rigs were in country and 47 were active.",
+  );
+  const total = first.find(row=>row.metric_name==="nuprc_rig_count_total");
+  const active = first.find(row=>row.metric_name==="nuprc_rig_count_active");
+  if (total?.value_text!=="101" || total.unit!=="rigs" || total.reference_period!=="October 2026") {
+    throw new Error("NUPRC total rig count was not extracted with its month and unit: "+JSON.stringify(first));
+  }
+  if (active?.value_text!=="47" || active.unit!=="rigs" || active.reference_period!=="October 2026") {
+    throw new Error("NUPRC active rig count was not extracted with its month and unit: "+JSON.stringify(first));
+  }
+
+  const second = extractObservationCandidates(
+    "energy",
+    "NUPRC rig activity update",
+    "The total rig count now stands at 100, out of which 46 are currently active as at October 2026.",
+  );
+  if (!second.some(row=>row.metric_name==="nuprc_rig_count_total" && row.value_text==="100")) {
+    throw new Error("Alternative total rig-count phrasing was not recognised.");
+  }
+  if (!second.some(row=>row.metric_name==="nuprc_rig_count_active" && row.value_text==="46")) {
+    throw new Error("Alternative active rig-count phrasing was not recognised.");
+  }
+});
+
 Deno.test("NGX market-capitalisation observations preserve currency and scale", () => {
   const rows = extractObservationCandidates(
     "markets",
