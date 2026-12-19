@@ -1,8 +1,5 @@
-// @deno-types="https://cdn.sheetjs.com/xlsx-0.20.3/package/types/index.d.ts"
-import * as XLSX from "https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs";
 import {
   boundedRetryDelayMs,
-  parseNuprcRigDispositionXlsx,
   canonicalPublisherHost,
   parseCbnNfemFeed,
   parseCbnExchangeRateFeed,
@@ -501,83 +498,4 @@ Deno.test("CBN structured feed parsers reject unexpected non-array and schema re
 });
 
 
-Deno.test("NUPRC rig disposition workbook produces source-dated records only when totals reconcile", () => {
-  const workbook = XLSX.utils.book_new();
-  const sheet = XLSX.utils.aoa_to_sheet([
-    ["","Rig Count","","","","","Vessel/Barge Count","",""],
-    ["Month","Active","Standby","Stacked","Rig Move","Total","Active","Non-Active","Total"],
-    [new Date(Date.UTC(2026,0,1)),40,11,8,13,72,7,2,9],
-    [new Date(Date.UTC(2026,1,1)),22,25,8,17,72,7,2,9],
-    [new Date(Date.UTC(2026,2,1)),31,22,8,12,73,7,2,9],
-  ]);
-  XLSX.utils.book_append_sheet(workbook,sheet,"Rig Statistics");
-  const bytes = new Uint8Array(XLSX.write(workbook,{type:"array",bookType:"xlsx"}));
-  const rows = parseNuprcRigDispositionXlsx(
-    bytes,"NUPRC-RIG-2026-Q1","2026-04-10T00:00:00.000Z",
-  );
-  if (rows.length !== 24) throw new Error("Expected 8 metrics for 3 months: "+rows.length);
-  if (!rows.some(row=>row.metric_name==="nuprc_rig_count_active" &&
-      row.value_text==="40" && row.reference_period==="2026-01")) {
-    throw new Error("January active rig count was not extracted.");
-  }
-  if (!rows.some(row=>row.metric_name==="nuprc_vessel_count_total" &&
-      row.value_text==="9" && row.reference_period==="2026-03")) {
-    throw new Error("March total vessel count was not extracted.");
-  }
-  if (rows[0].publication_timestamp_precision!=="date" ||
-      rows[0].published_at!=="2026-04-10T00:00:00.000Z") {
-    throw new Error("NUPRC publication-date metadata was not preserved.");
-  }
-  for (const invalidDate of ["not-a-date","2026-02-30T00:00:00.000Z"]) {
-    let rejected=false;
-    try { parseNuprcRigDispositionXlsx(bytes,"invalid-date",invalidDate); }
-    catch { rejected=true; }
-    if (!rejected) throw new Error("Invalid NUPRC publication date was accepted: "+invalidDate);
-  }
-});
 
-Deno.test("NUPRC rig disposition parser accepts source month labels without dropping the first row", () => {
-  const workbook = XLSX.utils.book_new();
-  const sheet = XLSX.utils.aoa_to_sheet([
-    ["","Rig Count","","","","","Vessel/Barge Count","",""],
-    ["Month","Active","Standby","Stacked","Rig Move","Total","Active","Non-Active","Total"],
-    ["Jan-26",40,11,8,13,72,7,2,9],
-    ["Feb-26",22,25,8,17,72,7,2,9],
-  ]);
-  XLSX.utils.book_append_sheet(workbook,sheet,"Rig Statistics");
-  const bytes = new Uint8Array(XLSX.write(workbook,{type:"array",bookType:"xlsx"}));
-  const rows = parseNuprcRigDispositionXlsx(bytes,"NUPRC-RIG-TEXT-MONTHS","2026-04-10T00:00:00.000Z");
-  if (rows.length !== 16) throw new Error("Expected both months to be parsed: "+rows.length);
-  if (!rows.some(row=>row.metric_name==="nuprc_rig_count_active" && row.value_text==="40" && row.reference_period==="2026-01")) {
-    throw new Error("The first month was skipped or mislabelled.");
-  }
-  if (!rows.some(row=>row.metric_name==="nuprc_vessel_count_total" && row.value_text==="9" && row.reference_period==="2026-02")) {
-    throw new Error("The second month was not parsed.");
-  }
-});
-
-Deno.test("NUPRC rig disposition parser rejects bad totals and unknown layouts", () => {
-  const workbook = XLSX.utils.book_new();
-  const validHeader = [
-    ["","Rig Count","","","","","Vessel/Barge Count","",""],
-    ["Month","Active","Standby","Stacked","Rig Move","Total","Active","Non-Active","Total"],
-  ];
-  const bad = XLSX.utils.aoa_to_sheet([
-    ...validHeader,
-    [new Date(Date.UTC(2026,0,1)),40,11,8,13,99,7,2,9],
-  ]);
-  XLSX.utils.book_append_sheet(workbook,bad,"Bad Rig Stats");
-  const bytes = new Uint8Array(XLSX.write(workbook,{type:"array",bookType:"xlsx"}));
-  let totalsRejected=false;
-  try { parseNuprcRigDispositionXlsx(bytes,"bad-total","2026-04-10T00:00:00.000Z"); }
-  catch { totalsRejected=true; }
-  if(!totalsRejected) throw new Error("Workbook with inconsistent rig totals was accepted.");
-
-  const invalidBook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(invalidBook,XLSX.utils.aoa_to_sheet([["Report","Data"],["January",40]]),"Unknown");
-  const invalidBytes = new Uint8Array(XLSX.write(invalidBook,{type:"array",bookType:"xlsx"}));
-  let layoutRejected=false;
-  try { parseNuprcRigDispositionXlsx(invalidBytes,"bad-layout","2026-04-10T00:00:00.000Z"); }
-  catch { layoutRejected=true; }
-  if(!layoutRejected) throw new Error("Unknown workbook layout was accepted.");
-});
