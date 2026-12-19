@@ -293,12 +293,17 @@ async function linkArticleToRelatedStory(
       .in("evidence_role",["supporting","primary"]);
     if (priorEvidenceError) throw priorEvidenceError;
     const priorIds = (priorEvidence||[]).map(row=>row.article_id).filter(Boolean);
-    const {data:priorArticles,error:priorArticlesError} = priorIds.length
-      ? (setPhase("story_link_read_prior_articles"), await supabase.from("articles"))
+    type PriorArticle = Pick<ArticleItem,
+      "id" | "source_id" | "syndication_group" | "content_hash" | "original_url" | "feed_summary">;
+    let priorArticles: PriorArticle[] = [];
+    if (priorIds.length) {
+      setPhase("story_link_read_prior_articles");
+      const priorArticlesResult = await supabase.from("articles")
         .select("id,source_id,syndication_group,content_hash,original_url,feed_summary")
-        .in("id",priorIds)
-      : {data:[],error:null};
-    if (priorArticlesError) throw priorArticlesError;
+        .in("id",priorIds);
+      if (priorArticlesResult.error) throw priorArticlesResult.error;
+      priorArticles = (priorArticlesResult.data || []) as PriorArticle[];
+    }
     const currentHost = canonicalPublisherHost(article.original_url || article.canonical_url);
     const currentGroup = article.syndication_group || article.content_hash;
     const samePublisherGroup = (priorArticles||[]).some(row => !row.feed_summary && (
