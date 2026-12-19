@@ -1,8 +1,11 @@
 // @deno-types="./xlsx.d.ts"
 import * as XLSX from "npm:xlsx@0.18.5";
+import { zipSync } from "npm:fflate@0.8.2";
 import {
   boundedRetryDelayMs,
   parseNuprcRigDispositionXlsx,
+  parseNbsCpiReleasePeriod,
+  parseNbsCpiZip,
   canonicalPublisherHost,
   parseCbnNfemFeed,
   parseCbnExchangeRateFeed,
@@ -501,6 +504,76 @@ Deno.test("CBN structured feed parsers reject unexpected non-array and schema re
   if(!schemaRejected) throw new Error("Malformed NFEM response was accepted");
 });
 
+
+
+Deno.test("NBS CPI metadata release titles preserve their source month", () => {
+  if (parseNbsCpiReleasePeriod("November 2026 CPI Report") !== "2026-11") {
+    throw new Error("November NBS CPI release period was not parsed.");
+  }
+  for (const invalid of ["2026 November CPI", "October 2026 inflation release", "December 1999 CPI Report"]) {
+    if (parseNbsCpiReleasePeriod(invalid) !== null) {
+      throw new Error("Invalid NBS CPI report title was accepted: " + invalid);
+    }
+  }
+});
+
+Deno.test("NBS CPI ZIP parser extracts 20 latest national metrics with correct units and source dates", () => {
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ["Table 1 Composite Consumer Price Index (Base: 2024 = 100)"],
+    [null,null,"All Items Index",null,null,null,null,"All Items less Farm Produce",null,null,null,null,"Food",null,null,null,null,"All Items less Farm Produce and Energy (CORE)"],
+    [null,null,"Monthly","12-Month Average","Month-on change (%)","Year-on change (%)","12-Month average change (%)",
+      "Monthly","12-Month Average","Month-on change (%)","Year-on change (%)","12-Month average change (%)",
+      "Monthly","12-Month Average","Month-on change (%)","Year-on change (%)","12-Month average change (%)",
+      "Monthly","12-Month Average","Month-on change (%)","Year-on change (%)","12-Month average change (%)"],
+    [null,"Weights",100,null,null,null,null,73.41,null,null,null,null,27.98,null,null,null,null,66.99],
+    ["2026","October",147.015205,138.441402,0.432555,14.062537,15.403619,143.601291,137.809337,-0.349920,10.90615,15.111,151.130711,138.74067,-0.7539,19.131886,15.9756,144.410663,138.661236,-0.53315,10.778354,15.670708,46296],
+    [null,"November",148.628321,139.954916,1.097244,13.920978,15.124374,146.607505,139.099933,2.093445,11.811392,14.459582,151.311125,140.659097,0.119376,17.944598,16.286583,147.191257,139.924869,1.925477,11.485169,14.923982,46327],
+  ]);
+  XLSX.utils.book_append_sheet(workbook,sheet,"Table1");
+  const workbookBytes = new Uint8Array(XLSX.write(workbook,{type:"array",bookType:"xlsx"}));
+  const archiveBytes = zipSync({
+    "CPI_NOVEMBER 2026.pdf":new Uint8Array([37,80,68,70]),
+    "cpi_1New_November2026.xlsx":workbookBytes,
+  });
+  const rows = parseNbsCpiZip(archiveBytes,"1446","2026-12-15T00:00:00.000Z");
+  if (rows.length !== 20) throw new Error("Expected 20 NBS national metrics: " + rows.length);
+  if (rows.some(row=>row.reference_period!=="2026-11" || row.published_at!=="2026-12-15T00:00:00.000Z")) {
+    throw new Error("NBS CPI source reporting or publication date was not retained.");
+  }
+  const headline = rows.find(row=>row.metric_name==="headline_inflation");
+  if (!headline || headline.value_text!=="13.920978" || headline.unit!=="%") {
+    throw new Error("NBS headline inflation value/unit was not parsed correctly: "+JSON.stringify(headline));
+  }
+  const allItems = rows.find(row=>row.metric_name==="cpi_all_items_index");
+  if (!allItems || allItems.value_text!=="148.628321" || allItems.unit!=="index points (2024=100)") {
+    throw new Error("NBS all-items CPI index unit was not parsed correctly: "+JSON.stringify(allItems));
+  }
+  const food = rows.find(row=>row.metric_name==="food_inflation");
+  if (!food || food.value_text!=="17.944598" || food.unit!=="%") {
+    throw new Error("NBS food inflation value was not parsed correctly.");
+  }
+  const core = rows.find(row=>row.metric_name==="core_inflation");
+  if (!core || core.value_text!=="11.485169" || core.unit!=="%") {
+    throw new Error("NBS core inflation value was not parsed correctly.");
+  }
+  if (new Set(rows.map(row=>row.source_record_id)).size!==20) {
+    throw new Error("NBS CPI source record identifiers are not unique.");
+  }
+});
+
+Deno.test("NBS CPI ZIP parser rejects invalid dates and unrecognised workbook layouts", () => {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet([["wrong sheet"]]),"Unknown");
+  const workbookBytes = new Uint8Array(XLSX.write(workbook,{type:"array",bookType:"xlsx"}));
+  const archiveBytes = zipSync({"cpi_1New_bad.xlsx":workbookBytes});
+  let invalidDateRejected=false;
+  try { parseNbsCpiZip(archiveBytes,"bad","2026-02-30"); } catch { invalidDateRejected=true; }
+  if (!invalidDateRejected) throw new Error("Impossible NBS publication date was accepted.");
+  let invalidLayoutRejected=false;
+  try { parseNbsCpiZip(archiveBytes,"bad","2026-12-15"); } catch { invalidLayoutRejected=true; }
+  if (!invalidLayoutRejected) throw new Error("NBS workbook without Table1 was accepted.");
+});
 
 Deno.test("NUPRC rig disposition workbook produces source-dated records only when totals reconcile", () => {
   const workbook = XLSX.utils.book_new();
