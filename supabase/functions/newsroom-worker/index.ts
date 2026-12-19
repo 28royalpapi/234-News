@@ -995,7 +995,7 @@ async function ingestNuprcRigDispositionObservations(): Promise<{
   const stateId = state?.id || crypto.randomUUID();
   const beginState = await supabase.from("source_observation_feed_state").upsert({
     id:stateId,source_id:source.id,feed_key:feedKey,
-    source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:1440,
+    source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:pollIntervalMinutes,
     last_attempted_at:attemptAt,last_error:null,updated_at:attemptAt,
   },{onConflict:"source_id,feed_key"});
   if (beginState.error) {
@@ -1123,7 +1123,7 @@ async function ingestNuprcRigDispositionObservations(): Promise<{
     const message = String(error).slice(0,1200);
     await supabase.from("source_observation_feed_state").upsert({
       id:stateId,source_id:source.id,feed_key:feedKey,
-      source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:1440,
+      source_url:NUPRC_REPORT_CATALOGUE_URL,poll_interval_minutes:60,
       last_attempted_at:attemptAt,last_error:message,updated_at:new Date().toISOString(),
     },{onConflict:"source_id,feed_key"});
     console.error("nuprc_rig_disposition_feed_failed",message);
