@@ -1044,7 +1044,7 @@ export function parseNbsCpiZip(
       if (!Number.isFinite(value)) {
         throw new Error("NBS CPI latest month is missing a numeric value for " + metric_name + ".");
       }
-      const indexMetric = metric_name.includes("_cpi_") && !metric_name.includes("inflation");
+      const indexMetric = metric_name.endsWith("_index");
       output.push({
         metric_name,
         value_text:String(Number(value.toFixed(6))),
