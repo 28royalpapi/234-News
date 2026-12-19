@@ -30,7 +30,8 @@ function renderInvitationList(rows) {
     '<small>'+esc(row.proposed_start_at || "Time not proposed")+' · '+Number(row.duration_minutes)+' min · '+esc(row.format)+'</small>'+
     '<details><summary>Invitation details</summary><p>'+esc(row.subject)+'</p></details>'+
     (["awaiting_editorial_approval","approved_for_sending"].includes(row.status) ? '<button class="button button-primary approve-send-invitation" data-id="'+esc(row.id)+'" data-guest="'+esc(row.full_name)+'" type="button">Approve &amp; send this invitation</button>' : '')+
-    (row.status === "queued" ? '<p class="article-meta status-warn">Send outcome uncertain. Check the sent mailbox or provider logs before allowing a retry.</p>'+
+    (row.status === "sending" ? '<p class="article-meta">An SMTP send attempt is still active. Repeat sends and reconciliation are blocked.</p>' : '')+
+    ((row.status === "send_uncertain" || row.status === "queued" || row.send_reconciliation_available) ? '<p class="article-meta status-warn">Send outcome uncertain. Check the sent mailbox or provider logs before allowing a retry.</p>'+
       '<div class="button-row"><button class="button button-secondary reconcile-invitation-send" data-id="'+esc(row.id)+'" data-decision="confirm_sent" type="button">Confirm message was sent</button>'+
       '<button class="button button-danger reconcile-invitation-send" data-id="'+esc(row.id)+'" data-decision="confirm_not_sent" type="button">Confirm message was not sent</button></div>' : '')+
     '</div></article>'

@@ -467,3 +467,7 @@ Structured source observation is **NOT COMPLETE**. NUPRC and NBS ingestion are n
 - Added an editor-only reconciliation endpoint and UI. The editor must check the sent mailbox or provider logs and record a note before confirming sent or confirming not sent. Only the latter returns it to `approved_for_sending` for a controlled retry.
 - A reconciled sent record still reports recipient delivery as unconfirmed. SMTP cannot guarantee exactly-once delivery; this design chooses a manual review over an unsafe automatic resend.
 - No invitations were sent during this change.
+
+
+- Active/uncertain state refinement: the database now separates an active `sending` attempt from `send_uncertain`. Operators cannot reconcile an active send; a crashed `sending` record becomes eligible only after ten minutes with no recorded outcome. SMTP credentials are checked before a send claim is committed.
+- Migration `20261219171000_guest_invitation_send_uncertain.sql` extends the invitation status constraint for these states.

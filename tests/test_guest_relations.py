@@ -82,7 +82,10 @@ def test_invitation_send_reconciliation_requires_manual_mail_system_check():
     import pytest
 
     with pytest.raises(ValueError, match="Only invitations in send-outcome review"):
+        invitation_send_reconciliation_status("sending", "confirm_not_sent", True)
+    with pytest.raises(ValueError, match="Only invitations in send-outcome review"):
         invitation_send_reconciliation_status("sent", "confirm_not_sent", True)
+    assert invitation_send_reconciliation_status("send_uncertain", "confirm_sent", True) == "sent"
     with pytest.raises(ValueError, match="Check the sent mailbox"):
         invitation_send_reconciliation_status("queued", "confirm_sent", False)
     assert invitation_send_reconciliation_status("queued", "confirm_sent", True) == "sent"

@@ -114,7 +114,7 @@ def invitation_send_reconciliation_status(
     current_status: str, decision: str, mail_system_checked: bool
 ) -> str:
     """Only release an uncertain SMTP attempt after a human checks the mail system."""
-    if current_status != "queued":
+    if current_status not in {"send_uncertain", "queued"}:
         raise ValueError("Only invitations in send-outcome review can be reconciled.")
     if decision not in {"confirm_sent", "confirm_not_sent"}:
         raise ValueError("Choose confirm_sent or confirm_not_sent.")

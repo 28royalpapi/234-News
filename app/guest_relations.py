@@ -378,6 +378,8 @@ def list_invitations(limit: int = 100, db: Session = Depends(get_db)):
     rows = db.execute(text("""
         select i.id,i.guest_id,i.topic,i.subject,i.status,i.proposed_start_at,i.duration_minutes,
                i.format,i.created_at,i.approved_by,i.approved_at,i.sent_at,i.provider_message_id,i.updated_at,
+               (i.status in ('send_uncertain','queued') or
+                (i.status='sending' and i.updated_at < now()-interval '10 minutes')) as send_reconciliation_available,
                g.full_name,p.name as programme
         from public.guest_invitations i
         join public.guests g on g.id=i.guest_id
@@ -508,8 +510,8 @@ def approve_and_send_invitation(invitation_id: str, payload: InvitationApproval,
     if not row:
         raise HTTPException(404, "Invitation not found")
     if row["status"] not in ("awaiting_editorial_approval", "approved_for_sending"):
-        if row["status"] == "queued":
-            raise HTTPException(409, "A previous SMTP attempt has an uncertain outcome. Reconcile it before any retry.")
+        if row["status"] in ("queued", "sending", "send_uncertain"):
+            raise HTTPException(409, "A previous SMTP attempt is in progress or has an uncertain outcome. Reconcile it before any retry.")
         raise HTTPException(409, f"Invitation cannot be sent from status {row['status']}.")
     contact_hash = canonical_contact_hash(row["contact_value"])
     suppressed = db.execute(text("""
@@ -531,23 +533,26 @@ def approve_and_send_invitation(invitation_id: str, payload: InvitationApproval,
         raise HTTPException(429, "Contact-frequency limit reached.")
     if row["method_type"] != "professional_email" or not validate_public_professional_email(row["contact_value"], row["classification"]):
         raise HTTPException(409, "Invitation recipient is not a public professional email.")
+    if not all(os.getenv(key) for key in ("GUEST_SMTP_HOST","GUEST_SMTP_USER","GUEST_SMTP_PASSWORD","GUEST_SMTP_FROM")):
+        raise HTTPException(503, "Guest SMTP is not configured; the invitation has not entered a send attempt.")
 
     # Commit a durable claim before contacting SMTP. This prevents a restart or
     # second operator request from blindly repeating a message whose acceptance
-    # response may be lost. A queued record must be manually reconciled.
+    # response may be lost. A stale sending record becomes reconcilable after
+    # ten minutes; an active SMTP call cannot be reconciled in parallel.
     db.execute(text("""
         update public.guest_invitations
-        set status='queued',approved_by=:editor,approved_at=now(),updated_at=now()
+        set status='sending',approved_by=:editor,approved_at=now(),updated_at=now()
         where id=:id
     """), {"editor": payload.approved_by.strip(), "id": invitation_id})
     db.execute(text("""
         insert into public.guest_relationship_events
           (id,guest_id,event_type,previous_status,new_status,actor_type,actor_ref,details)
-        values (:id,:guest,'invitation_send_attempt_started',:old,'queued','editor',:editor,cast(:details as jsonb))
+        values (:id,:guest,'invitation_send_attempt_started',:old,'sending','editor',:editor,cast(:details as jsonb))
     """), {"id": str(uuid4()), "guest": row["guest_id"], "old": row["status"],
            "editor": payload.approved_by.strip(),
            "details": __import__("json").dumps({"invitation_id": invitation_id,
-               "note": "SMTP attempt claimed before external send; reconcile manually if the final result is not recorded."})})
+               "note": "SMTP attempt claimed before external send; a stale sending state requires manual reconciliation."})})
     db.commit()
 
     try:
@@ -558,25 +563,29 @@ def approve_and_send_invitation(invitation_id: str, payload: InvitationApproval,
         db.execute(text("""
             insert into public.guest_relationship_events
               (id,guest_id,event_type,previous_status,new_status,actor_type,actor_ref,details)
-            values (:id,:guest,'invitation_send_outcome_uncertain','queued','queued','system',:actor,cast(:details as jsonb))
+            values (:id,:guest,'invitation_send_outcome_uncertain','sending','send_uncertain','system',:actor,cast(:details as jsonb))
         """), {"id": str(uuid4()), "guest": row["guest_id"], "actor": payload.approved_by.strip(),
                "details": __import__("json").dumps({"invitation_id": invitation_id,
                    "error": str(exc)[:600], "retry_blocked": True})})
+        db.execute(text("""
+            update public.guest_invitations set status='send_uncertain',updated_at=now()
+            where id=:id and status='sending'
+        """), {"id": invitation_id})
         db.commit()
         status_code = 503 if isinstance(exc, RuntimeError) else 502
         raise HTTPException(status_code,
-            "SMTP did not return a confirmed result. The invitation is locked for manual send reconciliation; do not retry yet.") from exc
+            "SMTP did not return a confirmed result. The invitation is locked in send_uncertain for manual reconciliation; do not retry yet.") from exc
 
     db.execute(text("""
         update public.guest_invitations set status='sent',sent_at=now(),
-        provider_message_id=:message,updated_at=now() where id=:id and status='queued'
+        provider_message_id=:message,updated_at=now() where id=:id and status='sending'
     """), {"message": message_id, "id": invitation_id})
     db.execute(text("""
         update public.guests set relationship_status='invitation_sent',updated_at=now() where id=:id
     """), {"id": row["guest_id"]})
     db.execute(text("""
         insert into public.guest_relationship_events(id,guest_id,event_type,previous_status,new_status,actor_type,actor_ref,details)
-        values (:id,:guest,'invitation_sent','queued','sent','editor',:editor,cast(:details as jsonb))
+        values (:id,:guest,'invitation_sent','sending','sent','editor',:editor,cast(:details as jsonb))
     """), {"id": str(uuid4()), "guest": row["guest_id"], "editor": payload.approved_by.strip(),
            "details": __import__("json").dumps({"invitation_id": invitation_id, "smtp_message_id": message_id})})
     db.commit()
@@ -590,14 +599,24 @@ def reconcile_invitation_send(
     db: Session = Depends(get_db),
 ):
     row = db.execute(text("""
-        select id,guest_id,status from public.guest_invitations
-        where id=:id for update
+        select id,guest_id,status,
+          (status='sending' and updated_at < now()-interval '10 minutes') as stale_sending
+        from public.guest_invitations where id=:id for update
     """), {"id": invitation_id}).mappings().first()
     if not row:
         raise HTTPException(404, "Invitation not found")
+    effective_status = row["status"]
+    if effective_status == "sending":
+        if not row["stale_sending"]:
+            raise HTTPException(409, "The SMTP attempt is still within its processing window. Reconcile only after ten minutes without a recorded outcome.")
+        db.execute(text("""
+            update public.guest_invitations set status='send_uncertain',updated_at=now()
+            where id=:id and status='sending'
+        """), {"id": invitation_id})
+        effective_status = "send_uncertain"
     try:
         next_status = invitation_send_reconciliation_status(
-            row["status"], payload.decision, payload.mail_system_checked
+            effective_status, payload.decision, payload.mail_system_checked
         )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
