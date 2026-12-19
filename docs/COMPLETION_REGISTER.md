@@ -271,3 +271,91 @@ The 19 December NUPRC success does **not** change the overall completion decisio
 6. **Public operator dashboard — NOT COMPLETE.** The endpoint and dashboard code are tested, but a secure public production deployment is not yet verified.
 
 The Guest Relations Phase A/B/C real-world acceptance programme also remains incomplete. Passing CI validates the repository checks; it does not demonstrate actual guest outreach, mail delivery, two-person LiveKit meetings, consented recording or a working AI interviewer.
+
+
+## Verified NBS CPI production milestone — 19 December 2026
+
+This update supersedes the earlier NBS branch-only status. The source parser passed CI, the full application/container workflow passed, and the new NBS feed has successfully run in the production Supabase Edge Function.
+
+### Full CI for NBS integration
+
+GitHub Actions run 634 passed for commit `a5827c83dcc9d9e9576b18f6fa950bc30d5ccfe3`:
+
+- Deno type-check and all worker-core tests: **PASS**, including NBS release-title parsing, the ZIP/XLSX parser, expected metrics, source date, correct CPI index units, and invalid-layout/date rejection.
+- Python unit tests: **PASS**.
+- Dashboard JavaScript: **PASS**.
+- Docker Compose: **PASS**.
+- Production Docker image build: **PASS**.
+- Application startup, database seeding and OpenAPI smoke checks: **PASS**.
+
+CI run: https://github.com/28royalpapi/234-News/actions/runs/50499653841
+
+### Official NBS source and production ingest
+
+The NBS source registry already contains an active primary institution named **National Bureau of Statistics**. The worker now reads its CPI metadata export:
+
+`https://microdata.nigerianstat.gov.ng/index.php/metadata/export/154/json`
+
+The metadata is checked for the official dataset identifier `NGA-NBS-CPI`; the selected resource must be a dated CPI report ZIP, and both metadata and download redirects are constrained to the official `microdata.nigerianstat.gov.ng` host. The ZIP must contain one unambiguous CPI workbook with the national `Table1` sheet and the expected labelled columns.
+
+The downloaded November 2026 workbook was inspected before implementation. Its national Table1 uses the 2024=100 base and provides 20 measures across:
+- All-items CPI and headline inflation;
+- All items less farm produce;
+- Food CPI and food inflation;
+- Core CPI and core inflation.
+
+The parser preserves the reporting period from the workbook year/month columns, checks the Excel date serial against that period, uses the catalogue publication date, and distinguishes index points from percentage measures. It does not derive facts from a secondary news article.
+
+Production deployment:
+- Edge Function: `newsroom-worker`
+- Version: **18**
+- Status: **ACTIVE**
+- Existing JWT verification setting preserved.
+
+The first scheduled production run after deployment completed at **19 December 2026 14:40:08 UTC**:
+
+| Worker metric | Result |
+|---|---:|
+| Status | **healthy** |
+| Structured feeds checked | 1 |
+| NBS observations inserted | **20** |
+| Structured feed errors | 0 |
+| Article backfill failures | 0 |
+
+The feed-state row records:
+- Feed key: `nbs_cpi_monthly`
+- Successful retrieval: 19 December 2026 14:40:08 UTC
+- Latest reporting period: **2026-11**
+- Publication date: **15 December 2026**
+- Metric rows received/inserted: **20**
+- Poll interval after success: **1,440 minutes (24 hours)**
+- Last error: none
+
+The 20 stored observations cover the November 2026 national CPI/index and inflation measures. Source values include headline year-on-year inflation of **13.920978%**, food inflation of **17.944598%**, core inflation of **11.485169%**, and all-items CPI of **148.628321 index points (2024=100)**. These values were read from the actual NBS workbook, not inferred from news summaries.
+
+Official release bundle:
+`https://microdata.nigerianstat.gov.ng/index.php/catalog/154/download/1446/CPI_NOVEMBER%202026.zip`
+
+**Editorial boundary:** all 20 records have `verified_at = null`. Their freshness classification is `recent_as_of_source_timestamp`, because the source report was published on 15 December 2026. “Recent” means recent relative to the NBS publication date; it does not mean editor-verified or independently corroborated.
+
+### Updated observation coverage — after NBS production ingest
+
+| Official primary-source feed | Live production state | Records inserted by the first successful ingest |
+|---|---|---:|
+| CBN NFEM daily | Successful; source date 18 December 2026 | Existing feed |
+| CBN exchange-rate series | Successful; source date 18 December 2026 | Existing feed |
+| NUPRC rig-disposition statistics | Successful; source periods January–March 2026; latest period is historical/stale | 24 |
+| NBS national CPI | Successful; November 2026, published 15 December 2026 | 20 |
+
+The production observations table now contains **137 records**, with **0 editor-verified records**. This is a real expansion of primary-source observation coverage, but structured source observation remains **NOT COMPLETE**: more required primary data feeds must be integrated, the historical NUPRC series is stale, and all observations still require the editor verification workflow.
+
+### Six-priority acceptance decision
+
+1. **Structured source observation — NOT COMPLETE.** CBN, NUPRC and NBS ingestion paths are now operating, but required primary feeds remain outstanding and 0 observations have editor verification.
+2. **Independent story collaboration — NOT COMPLETE.** Story-link candidate matching and review exist, but candidate links are not accepted corroboration. Editors must compare the underlying event, claims, dates and publisher independence.
+3. **AI-generated research — NOT COMPLETE.** Extractive briefs remain distinct from source-grounded generative research using a configured private model.
+4. **Broadcast-cleared visuals — NOT COMPLETE.** Stored assets still require rights and event-relevance approval before broadcast use.
+5. **Complete programme rundown — NOT COMPLETE.** Drafts without presenter narration, complete timings and approvals do not meet the broadcast-ready gate.
+6. **Public operator dashboard — NOT COMPLETE.** Dashboard/API code and CI checks exist, but a secure public production deployment is not verified.
+
+Guest Relations real-world acceptance remains separate and incomplete. CI and the NBS ingestion success do not demonstrate real guest outreach, email delivery, two-person interviews, consented recording or an AI interviewer.
