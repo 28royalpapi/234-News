@@ -134,6 +134,21 @@ def has_contradictory_evidence(evidence_rows) -> bool:
     )
 
 
+
+
+def derive_story_verification_status(evidence_rows, articles_by_id: dict, sources_by_id: dict) -> str:
+    """Recompute story status after an editor resolves contradictory evidence."""
+    if has_contradictory_evidence(evidence_rows):
+        return "disputed"
+    if has_primary_source_evidence(evidence_rows, articles_by_id, sources_by_id):
+        return "confirmed_by_primary_evidence"
+    groups = independent_article_groups(evidence_rows, articles_by_id)
+    if len(groups) >= 2:
+        return "corroborated"
+    if len(groups) == 1:
+        return "developing"
+    return "unverified"
+
 def approval_allowed(verification_status: str, evidence_rows, articles_by_id: dict, sources_by_id: dict) -> bool:
     """Require source-backed verification and no unresolved contradiction before approval."""
     if has_contradictory_evidence(evidence_rows):
