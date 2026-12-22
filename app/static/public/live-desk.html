@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111315"><title>234 News · Live desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#111315;--panel:#1b1e20;--panel2:#222628;--paper:#f1efe8;--muted:#9b9e98;--red:#ff5b45;--lime:#d8f36a;--line:rgba(255,255,255,.12);--display:"Space Grotesk",sans-serif;--body:"DM Sans",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--ink);color:var(--paper);font:14px var(--body)}a{color:inherit;text-decoration:none}button,input,textarea,select{font:inherit}
+.top{height:76px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 clamp(18px,4vw,54px);position:sticky;top:0;background:rgba(17,19,21,.93);backdrop-filter:blur(16px);z-index:4}
+.brand{display:flex;align-items:center;gap:11px;font:700 13px var(--display);letter-spacing:1px}.mark{width:38px;height:38px;border-radius:12px;background:var(--paper);color:var(--ink);display:grid;place-items:center;position:relative;font-size:15px;letter-spacing:-1px}.mark:after{content:"";width:6px;height:6px;border-radius:50%;background:var(--red);position:absolute;right:5px;top:5px}
+.back{font:600 10px var(--display);letter-spacing:.6px;color:#c3c6bd;border:1px solid var(--line);padding:10px 13px;border-radius:999px}
+main{width:min(1320px,calc(100% - 36px));margin:40px auto 80px}
+.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:25px;margin-bottom:25px}.kicker{color:var(--lime);font:700 9px var(--display);letter-spacing:2px;text-transform:uppercase}
+h1{font:600 clamp(34px,5vw,55px)/1 var(--display);letter-spacing:-2.8px;margin:12px 0}.heading p{max-width:430px;color:var(--muted);line-height:1.7;font-size:12px;margin:0}
+.grid{display:grid;grid-template-columns:310px 1fr;gap:15px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:20px}
+.card h2{font:600 16px var(--display);margin:0 0 7px}.hint{font-size:11px;line-height:1.65;color:var(--muted);margin:0 0 18px}
+label{display:block;color:#c1c3bd;font:700 9px var(--display);letter-spacing:.8px;text-transform:uppercase;margin:15px 0 7px}
+input,textarea,select{width:100%;border:1px solid var(--line);border-radius:8px;background:#111416;color:var(--paper);padding:12px;font-size:12px;outline:none}
+input:focus,textarea:focus,select:focus{border-color:var(--lime)}textarea{min-height:74px;resize:vertical}
+.btn{width:100%;padding:13px 15px;border:0;border-radius:999px;background:var(--lime);color:#16190f;font:700 10px var(--display);letter-spacing:.5px;margin-top:17px;cursor:pointer}
+.btn:disabled{opacity:.35;cursor:not-allowed}.btn.secondary{background:#34393a;color:#f0eee6}.btn.danger{background:#4a2521;color:#ff9c8e}
+.note{font-size:10px;color:#979a92;line-height:1.6;margin-top:15px}
+.candidate-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.candidate-top h2{margin:0}.small-btn{border:1px solid var(--line);background:transparent;color:#d1d3ca;border-radius:999px;padding:8px 12px;font:600 9px var(--display);cursor:pointer}
+.keyline{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:10px;margin-top:10px}.dot{width:7px;height:7px;border-radius:50%;background:#81857e}.dot.ok{background:var(--lime)}.dot.bad{background:var(--red)}
+.message{display:none;background:#332c20;border:1px solid rgba(255,220,126,.2);color:#f1dca9;padding:12px 14px;border-radius:9px;font-size:11px;line-height:1.5;margin-bottom:14px}.message.show{display:block}
+.candidate-list{display:grid;gap:9px}
+.story{border:1px solid var(--line);border-radius:11px;padding:15px;background:#171a1c}
+.story-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.story h3{font:600 15px/1.3 var(--display);margin:0 0 7px;max-width:750px}.story p{color:#9ca098;font-size:10px;line-height:1.6;margin:0}
+.tags{display:flex;gap:6px;flex-wrap:wrap;margin:11px 0}.tag{border:1px solid var(--line);border-radius:999px;padding:5px 8px;color:#b0b3aa;font:600 8px var(--display);letter-spacing:.5px}.tag.good{color:var(--lime);border-color:rgba(216,243,106,.3)}.tag.live{color:var(--red);border-color:rgba(255,91,69,.45)}
+.story-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:10px;margin-top:9px;color:#8f938b;font-size:9px}
+.story-foot button{border:1px solid var(--line);background:transparent;color:#cfd1c8;padding:7px 10px;border-radius:999px;font:700 8px var(--display);cursor:pointer}
+.empty{padding:50px 20px;text-align:center;border:1px dashed var(--line);border-radius:11px;color:var(--muted);font-size:11px;line-height:1.7}
+.live-list{margin-top:15px;display:grid;gap:8px}.live-row{padding:11px;border-radius:9px;background:#171a1c;border:1px solid var(--line);font-size:10px;display:flex;justify-content:space-between;gap:12px}.live-row small{display:block;color:var(--muted);margin-top:4px}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.heading{display:block}.heading p{margin-top:12px}.top{height:66px}main{margin-top:28px}}
+</style>
+</head>
+<body>
+<header class="top"><a class="brand" href="/"><span class="mark">234</span><span>234 NEWS · LIVE DESK</span></a><a class="back" href="/">PUBLIC WEBSITE ↗</a></header>
+<main>
+<div class="heading"><div><div class="kicker">Editorial control · Internal use</div><h1>Live event desk.</h1></div><p>A story can only enter public live coverage after verification and editorial approval. Every live declaration expires after five minutes unless an editor rechecks the reporting.</p></div>
+<div id="message" class="message" role="status"></div>
+<div class="grid">
+<section class="card">
+<h2>Operator access</h2><p class="hint">Use your newsroom operator key. It is held only in this browser tab and is not written into the page or the source code.</p>
+<label for="apiKey">Newsroom access key</label><input type="password" id="apiKey" autocomplete="off" placeholder="Enter operator key">
+<button class="btn" id="connect">Connect to newsroom</button>
+<div class="keyline"><i class="dot" id="connectionDot"></i><span id="connectionText">Not connected</span></div>
+<hr style="border:0;border-top:1px solid var(--line);margin:23px 0">
+<h2>Live declaration rules</h2>
+<p class="note">1. The story must already be editor-approved and verified.<br>2. Full-text source reporting must be recent (published within 60 minutes and retrieved within 15 minutes).<br>3. The evidence must come from two independent reporting groups, or an eligible primary source.<br>4. Select the actual source used to check that the event is still happening.<br>5. The status expires in five minutes. Recheck before renewing it.</p>
+<div class="note">This desk does not turn old articles into live news. It does not permit an unverified or unapproved story to bypass editorial review.</div>
+</section>
+<section class="card">
+<div class="candidate-top"><h2>Story candidates</h2><button class="small-btn" id="refresh">↻ Refresh</button></div>
+<p class="hint">Candidates are listed for review. The system disables live publication when any required check is missing.</p>
+<div id="candidateList" class="candidate-list"><div class="empty">Connect with your operator key to load newsroom candidates.</div></div>
+<div class="candidate-top" style="margin-top:24px"><h2>Live status history</h2><span class="tag">5-MINUTE EXPIRY</span></div>
+<div id="liveList" class="live-list"><div class="empty">No live-status records loaded.</div></div>
+</section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let apiKey="";
+function msg(text){const el=$("message");el.textContent=text;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),6500);}
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function request(path,options={}){const response=await fetch(path,{...options,cache:"no-store",headers:{"Content-Type":"application/json","X-Newsroom-Key":apiKey,...(options.headers||{})}});const payload=await response.json().catch(()=>({detail:"Unexpected server response"}));if(!response.ok)throw new Error(payload.detail||"Request failed ("+response.status+")");return payload;}
+function setConnected(value,text){$("connectionDot").className="dot "+(value?"ok":"bad");$("connectionText").textContent=text;}
+function sourcesMarkup(story){
+ const evidence=story.evidence||[];
+ if(!evidence.length)return '<option value="">No current eligible source evidence</option>';
+ return evidence.map(item=>'<option value="'+esc(item.url)+'">'+esc(item.publisher)+' — '+esc(item.title)+'</option>').join("");
+}
+function renderCandidates(payload){
+ const stories=payload.stories||[];
+ if(!stories.length){$("candidateList").innerHTML='<div class="empty">No story records are currently available.</div>';return;}
+ $("candidateList").innerHTML=stories.map(story=>{
+  const can=!!story.can_publish_live;
+  const state=story.live_state==="ongoing"?"LIVE DECLARED":story.live_state==="ended"?"ENDED":story.live_state==="retracted"?"RETRACTED":"NOT LIVE";
+  return '<article class="story"><div class="story-head"><div><h3>'+esc(story.headline)+'</h3><p>'+esc(story.summary||"No summary has been recorded.")+'</p></div></div><div class="tags"><span class="tag '+(story.verification_status==="corroborated"||story.verification_status==="confirmed_by_primary_evidence"?"good":"")+'">'+esc(story.verification_status)+'</span><span class="tag '+(story.editorial_status==="approved"?"good":"")+'">'+esc(story.editorial_status)+'</span><span class="tag '+(story.evidence_ready?"good":"")+'">'+(story.evidence_ready?"FRESH EVIDENCE READY":"FRESH EVIDENCE MISSING")+'</span><span class="tag '+(story.live_state==="ongoing"?"live":"")+'">'+state+'</span></div><div class="story-foot"><span>'+((story.evidence||[]).length)+' recent source item(s) · '+esc(story.category||"News")+'</span><button data-story="'+esc(story.id)+'" '+(!can?"disabled":"")+'>'+ (story.live_state==="ongoing"?"RECHECK / RENEW":"DECLARE ONGOING") +' ↗</button></div><div data-editor-form="'+esc(story.id)+'" hidden style="padding-top:13px"><label>Event start time (your device local time)</label><input type="datetime-local" data-event-time="'+esc(story.id)+'" value="'+new Date(Date.now()-60000).toISOString().slice(0,16)+'"><label>Current source article</label><select data-source="'+esc(story.id)+'">'+sourcesMarkup(story)+'</select><label>Editor name</label><input data-editor="'+esc(story.id)+'" placeholder="Your editorial name"><label>What confirms the event is still ongoing?</label><textarea data-note="'+esc(story.id)+'" placeholder="Record what you checked and why the event is still in progress."></textarea><button class="btn" data-submit="'+esc(story.id)+'" '+(!can?"disabled":"")+'>Confirm live for five minutes</button><button class="btn danger" data-end="'+esc(story.id)+'" style="margin-top:8px">End / retract live coverage</button></div></article>';
+ }).join("");
+ $("candidateList").querySelectorAll("[data-story]").forEach(button=>button.addEventListener("click",()=>{const id=button.dataset.story;const form=$("candidateList").querySelector('[data-editor-form="'+CSS.escape(id)+'"]');form.hidden=!form.hidden;}));
+ $("candidateList").querySelectorAll("[data-submit]").forEach(button=>button.addEventListener("click",()=>declareLive(button.dataset.submit)));
+ $("candidateList").querySelectorAll("[data-end]").forEach(button=>button.addEventListener("click",()=>endLive(button.dataset.end)));
+}
+async function load(){
+ try{
+  const [candidates,statuses]=await Promise.all([request("/api/operator/live-candidates"),request("/api/operator/live-status")]);
+  renderCandidates(candidates);renderStatuses(statuses);setConnected(true,"Connected · "+new Date(candidates.as_of).toLocaleTimeString());
+ }catch(error){setConnected(false,error.message);msg(error.message);}
+}
+function renderStatuses(payload){
+ const rows=payload.statuses||[];
+ $("liveList").innerHTML=rows.length?rows.map(row=>'<div class="live-row"><div><strong>'+esc(row.headline)+'</strong><small>'+esc(row.state)+' · '+esc(row.editor_name)+' · checked '+new Date(row.checked_at).toLocaleString()+'</small></div><span class="tag '+(row.active?"live":"")+'">'+(row.active?"ACTIVE":"EXPIRED")+'</span></div>').join(""):'<div class="empty">No live event declarations yet. This is the correct state until a story passes all checks.</div>';
+}
+async function declareLive(id){
+ const time=$("candidateList").querySelector('[data-event-time="'+CSS.escape(id)+'"]').value;
+ const editor=$("candidateList").querySelector('[data-editor="'+CSS.escape(id)+'"]').value.trim();
+ const evidence=$("candidateList").querySelector('[data-source="'+CSS.escape(id)+'"]').value;
+ const note=$("candidateList").querySelector('[data-note="'+CSS.escape(id)+'"]').value.trim();
+ if(!time||!editor||!evidence||note.length<12){msg("Enter the event start time, editor name, a source article and a short live-check note.");return;}
+ try{await request("/api/operator/stories/"+encodeURIComponent(id)+"/live-status",{method:"POST",body:JSON.stringify({state:"ongoing",editor_name:editor,event_started_at:new Date(time).toISOString(),evidence_url:evidence,note})});msg("Live status recorded. It will expire in five minutes unless rechecked.");await load();}
+ catch(error){msg(error.message);}
+}
+async function endLive(id){
+ const editor=prompt("Enter your editorial name to end or retract this live declaration:");
+ if(!editor||editor.trim().length<2)return;
+ const state=confirm("Choose OK to mark the event ended. Choose Cancel to retract the live declaration.")?"ended":"retracted";
+ try{await request("/api/operator/stories/"+encodeURIComponent(id)+"/live-status",{method:"POST",body:JSON.stringify({state,editor_name:editor.trim(),note:"Live coverage removed by editor."})});msg("Live status updated.");await load();}
+ catch(error){msg(error.message);}
+}
+$("connect").addEventListener("click",async()=>{apiKey=$("apiKey").value.trim();await load();});
+$("refresh").addEventListener("click",load);
+</script>
+</body>
+</html>
