@@ -35,6 +35,7 @@ from app.services.ollama import generate_occurrence_briefs, generate_rundown_nar
 from app.services.verification import (
     approval_allowed, independent_article_groups, has_primary_source_evidence,
 )
+from app.public_api import router as public_router
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import (
     SCHEDULER_HEARTBEAT_KEY, start_scheduler, stop_scheduler, sync_upcoming_occurrences, scheduler,
@@ -132,11 +133,22 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(public_router)
 
 
 @app.get("/")
+def public_home():
+    return FileResponse(STATIC_DIR / "public" / "index.html")
+
+
+@app.get("/operator")
 def dashboard():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/operator/live")
+def live_desk():
+    return FileResponse(STATIC_DIR / "public" / "live-desk.html")
 
 
 @app.get("/api/health")
