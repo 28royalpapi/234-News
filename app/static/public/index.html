@@ -102,7 +102,7 @@
     .event-card .event-meta{display:flex;align-items:center;gap:10px;color:var(--signal-dark);font:700 8px var(--display);letter-spacing:1px;text-transform:uppercase}
     .event-card h3{font:600 18px/1.25 var(--display);letter-spacing:-.45px;margin:9px 0}
     .event-card p{font-size:11px;line-height:1.6;color:#76766f;margin:0}
-    .event-foot{display:flex;justify-content:space-between;gap:10px;margin-top:14px;padding-top:11px;border-top:1px solid var(--line);font:600 9px var(--display);color:#828178}
+    .event-foot{display:flex;justify-content:space-between;gap:10px;margin-top:14px;padding-top:11px;border-top:1px solid var(--line);font:600 9px var(--display);color:#828178}\n    .event-open{display:inline-flex;align-items:center;gap:7px;color:var(--signal-dark);font:700 9px var(--display);letter-spacing:.6px;text-transform:uppercase}\n    .event-open:hover{text-decoration:underline}
     .player-panel{padding:0;overflow:hidden;background:#141617;color:#f6f3eb;border-color:#141617}
     .player-screen{min-height:320px;position:relative;display:grid;place-items:center;background:radial-gradient(circle at 52% 48%,rgba(255,91,69,.22),transparent 32%),linear-gradient(135deg,#242626,#101213 72%);overflow:hidden}
     .player-screen:before,.player-screen:after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:35px 35px;mask-image:linear-gradient(transparent,#000,transparent)}
@@ -198,7 +198,7 @@
             <div class="divider"></div>
             <div><strong>05 min</strong><span>Maximum live recheck</span></div>
             <div class="divider"></div>
-            <div><strong>24 / 7</strong><span>Newsroom monitoring</span></div>
+            <div><strong>01 MIN</strong><span>Worker trigger cadence</span></div>
           </div>
         </div>
         <div class="hero-art" aria-label="Animated digital globe">
@@ -313,7 +313,7 @@
       list.innerHTML = stories.map(story => {
         const sources = (story.evidence||[]).map(x=>x.publisher).filter(Boolean).join(" · ");
         const expiry = fmtTime(story.expires_at);
-        return '<article class="event-card"><div class="event-meta"><span>● ONGOING</span><span>'+escapeHtml(story.category||"News")+'</span><span>'+escapeHtml(story.location||"Nigeria")+'</span></div><h3>'+escapeHtml(story.headline)+'</h3><p>'+escapeHtml(story.summary||"Confirmed event coverage. Follow the source links for reporting detail.")+'</p><div class="event-foot"><span>Checked '+fmtTime(story.last_checked_at)+'</span><span>Recheck by '+expiry+'</span></div><div class="event-foot"><span>'+escapeHtml(sources||"Verified sources")+'</span><span>Evidence-linked</span></div></article>';
+        return '<article class="event-card"><div class="event-meta"><span>● ONGOING</span><span>'+escapeHtml(story.category||"News")+'</span><span>'+escapeHtml(story.location||"Nigeria")+'</span></div><h3>'+escapeHtml(story.headline)+'</h3><p>'+escapeHtml(story.summary||"Confirmed event coverage. Follow the source links for reporting detail.")+'</p><div class="event-foot"><span>Checked '+fmtTime(story.last_checked_at)+'</span><span>Recheck by '+expiry+'</span></div><div class="event-foot"><span>'+escapeHtml(sources||"Verified sources")+'</span><span>Evidence-linked</span></div><div class="event-foot"><a class="event-open" href="/live/'+encodeURIComponent(story.id)+'">Open live story ↗</a><span>'+(story.live_video_url?'Live video attached':'Source-led coverage')+'</span></div></article>';
       }).join("");
     }
     function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
