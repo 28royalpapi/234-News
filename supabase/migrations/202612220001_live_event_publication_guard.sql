@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS public.story_live_status (
     state varchar(20) NOT NULL CHECK (state IN ('ongoing', 'ended', 'retracted')),
     editor_name varchar(180) NOT NULL,
     evidence_url varchar(1500),
+    live_video_url varchar(1500),
     note text NOT NULL DEFAULT '',
     checked_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.story_live_status_audit (
     new_state varchar(20) NOT NULL CHECK (new_state IN ('ongoing', 'ended', 'retracted')),
     editor_name varchar(180) NOT NULL,
     evidence_url varchar(1500),
+    live_video_url varchar(1500),
     note text NOT NULL DEFAULT '',
     checked_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL
