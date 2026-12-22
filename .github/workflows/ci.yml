@@ -99,7 +99,22 @@ jobs:
               assert health.json()["worker"]["enabled"] is False
               assert health.json()["worker"]["state"] == "disabled"
               assert health.json()["autonomous_worker"]["state"] == "not_configured"
-              assert client.get("/").status_code == 200
+              public_home = client.get("/")
+              assert public_home.status_code == 200
+              assert "News moves." in public_home.text
+              assert client.get("/operator").status_code == 200
+              assert 'id="weekly-timetable"' in client.get("/operator").text
+              live_desk = client.get("/operator/live")
+              assert live_desk.status_code == 200
+              assert "Live event desk" in live_desk.text
+              live_event_page = client.get("/live/ci-example")
+              assert live_event_page.status_code == 200
+              assert "Live event" in live_event_page.text
+              public_config = client.get("/api/public/config")
+              assert public_config.status_code == 200
+              assert public_config.json()["brand"] == "234 News"
+              assert client.get("/api/public/live").json()["stories"] == []
+              assert len(client.get("/api/public/schedule").json()) == 91
               programmes = client.get("/api/programmes").json()
               assert len(programmes) == 91
               assert len({row["slug"] for row in programmes}) == 13
