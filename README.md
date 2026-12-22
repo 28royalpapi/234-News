@@ -25,3 +25,32 @@ See [Deployment](docs/DEPLOYMENT.md) for local Docker setup, API access, crawler
 ## Security
 
 Never commit credentials. Use `.env` locally and keep Supabase service-role keys server-side only.
+
+## Public website and strict live coverage
+
+The public homepage is served at `/`. The existing protected newsroom dashboard remains at `/operator`, and the protected live-event desk is at `/operator/live`.
+
+The public site uses a deliberately fail-closed live-news policy:
+
+- A story must already have human editorial approval and an accepted verification state.
+- Live evidence must be full-text reporting, published within the last 60 minutes and retrieved within the last 15 minutes.
+- Candidate links, contextual links, contradictions, syndicated duplicates and feed-only summaries do not count as independent corroboration.
+- A live declaration must cite one of the currently eligible source articles and is automatically expired after five minutes.
+- The public endpoint repeats the checks on every read, so stale evidence suppresses the story even if an operator previously declared it live.
+- An editor must explicitly confirm that the event is still ongoing. A recent publication timestamp alone never creates live status.
+
+The live desk requires the existing `X-Newsroom-Key` operator authentication. It records the editor, evidence URL, live-check note and each state change in an audit table. The new additive schema is in `supabase/migrations/202612220001_live_event_publication_guard.sql`.
+
+### Broadcast integration boundary
+
+The public live-player area is ready to display an authorised HTTPS web-player URL through `PUBLIC_LIVE_STREAM_URL`. No broadcast stream URL is currently configured, so the player truthfully shows that the channel is not connected. This website work does not create a camera feed, studio encoder, broadcast control room or stream distribution service; those still require a real production stream and rights to distribute it.
+
+### Local preview
+
+Start the FastAPI service using the Docker instructions in [Deployment](docs/DEPLOYMENT.md), then open:
+
+- Public website: `http://localhost:8000/`
+- Existing operator dashboard: `http://localhost:8000/operator`
+- Live-event desk: `http://localhost:8000/operator/live`
+
+Set `PUBLIC_LIVE_STREAM_URL` only after the authorised stream is available. Keep `NEWSROOM_API_KEY` configured in production and never place it in the public page.
