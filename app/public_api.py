@@ -54,6 +54,7 @@ class StoryLiveStatus(Base):
     state: Mapped[str] = mapped_column(String(20), default="ended")
     editor_name: Mapped[str] = mapped_column(String(180))
     evidence_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
+    live_video_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -71,6 +72,7 @@ class StoryLiveStatusAudit(Base):
     new_state: Mapped[str] = mapped_column(String(20))
     editor_name: Mapped[str] = mapped_column(String(180))
     evidence_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
+    live_video_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -81,6 +83,7 @@ class LiveStatusPayload(BaseModel):
     editor_name: str = Field(min_length=2, max_length=180)
     event_started_at: datetime | None = None
     evidence_url: str | None = Field(default=None, max_length=1500)
+    live_video_url: str | None = Field(default=None, max_length=1500)
     note: str = Field(default="", max_length=2000)
 
 
@@ -236,6 +239,7 @@ def public_live_events(db: Session = Depends(get_db)):
             "event_started_at": as_utc(story.event_at).isoformat(),
             "last_checked_at": as_utc(status.checked_at).isoformat(),
             "expires_at": as_utc(status.expires_at).isoformat(),
+            "live_video_url": status.live_video_url,
             "evidence": evidence[:4],
         })
     return {"as_of": now.isoformat(), "recheck_minutes": LIVE_RECHECK_MINUTES, "stories": output}
@@ -328,6 +332,11 @@ def update_live_status(
     ).first()
     previous_state = status.state if status else None
     evidence_url = payload.evidence_url.strip() if payload.evidence_url else None
+    live_video_url = payload.live_video_url.strip() if payload.live_video_url else None
+    if live_video_url:
+        parsed_video_url = urlsplit(live_video_url)
+        if parsed_video_url.scheme != "https" or not parsed_video_url.hostname or parsed_video_url.username or parsed_video_url.password:
+            raise HTTPException(422, "Live video links must be valid HTTPS URLs.")
 
     if payload.state == "ongoing":
         if payload.event_started_at is None or payload.event_started_at.tzinfo is None:
@@ -353,6 +362,7 @@ def update_live_status(
             state=payload.state,
             editor_name=payload.editor_name.strip(),
             evidence_url=evidence_url,
+            live_video_url=live_video_url,
             note=payload.note.strip(),
             checked_at=now,
             expires_at=expires_at,
@@ -362,6 +372,7 @@ def update_live_status(
         status.state = payload.state
         status.editor_name = payload.editor_name.strip()
         status.evidence_url = evidence_url
+        status.live_video_url = live_video_url
         status.note = payload.note.strip()
         status.checked_at = now
         status.expires_at = expires_at
@@ -373,6 +384,7 @@ def update_live_status(
         new_state=payload.state,
         editor_name=payload.editor_name.strip(),
         evidence_url=evidence_url,
+        live_video_url=live_video_url,
         note=payload.note.strip(),
         checked_at=now,
         expires_at=expires_at,
