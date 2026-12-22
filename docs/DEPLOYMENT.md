@@ -20,8 +20,11 @@
    docker compose up --build -d
    ~~~
 
-3. Open the dashboard at http://localhost:8000.
-4. Check the API at http://localhost:8000/api/health and API documentation at http://localhost:8000/docs.
+3. Open the public reader website at http://localhost:8000/.
+4. Open the existing newsroom operator dashboard at http://localhost:8000/operator.
+5. Open the protected editor live-event desk at http://localhost:8000/operator/live.
+6. A public event page is available at /live/{story_id} only while the event passes the current live-publication checks.
+7. Check the API at http://localhost:8000/api/health and API documentation at http://localhost:8000/docs.
 
 The application seeds 13 programmes across all seven days, seven editorial themes, 12 research desks and the initial Nigerian source registry. It then creates upcoming programme occurrences and their T-24h, T-6h, T-2h, T-30m, on-air and after-broadcast tasks.
 
@@ -120,6 +123,18 @@ The FastAPI dashboard and complete operator API are implemented and tested in th
 RSS/Atom and sitemap discovery are used before browser fallback. The SearXNG and GDELT integrations remain optional future discovery connectors. News source RSS/sitemap availability is discovered at runtime rather than assumed, and an empty source result is recorded honestly.
 
 Virtual presenters, voice synthesis, live interviews and social publishing remain intentionally outside this phase.
+
+## Public live-edition website
+
+The public homepage reads the live desk and programme schedule from the FastAPI public endpoints. It does not display the latest article list as if it were an ongoing event. Each public live event must have an approved dossier, a recognised verification status, sufficiently recent full-text evidence, and an explicit editor declaration that the event remains ongoing. Every declaration expires after five minutes; public reads repeat the evidence and approval checks.
+
+The editor uses /operator/live and authenticates with the existing NEWSROOM_API_KEY via the X-Newsroom-Key header. Keep the key out of public HTML and browser-persistent storage. The normal operator dashboard remains at /operator.
+
+For an authorised studio channel embed, set PUBLIC_LIVE_STREAM_URL in the server's environment to a supported HTTPS web-player URL (currently YouTube or Vimeo hosts are accepted by the homepage embed). Leave it blank until the broadcast player is genuinely configured. For an event-specific video feed, the editor can attach an HTTPS source to the event declaration; the public event page embeds supported YouTube/Vimeo event URLs or provides a safe external link for other HTTPS providers.
+
+The live-event database schema is added in supabase/migrations/202612220001_live_event_publication_guard.sql. Apply this migration to the dedicated 234 News Supabase project as part of the backend release, then verify the FastAPI service's DATABASE_URL points to that same production database. A local Docker default database is separate from the hosted Supabase worker database; do not deploy the API against an empty local database and assume that it will read Supabase worker data.
+
+The website and API changes in this feature are not publicly hosted by this repository's current configuration. Deploy the FastAPI container behind HTTPS, keep operator authentication enabled, apply database migrations, configure the stream only after a real licensed stream exists, and run the public/operator acceptance checks against the deployed application before announcing it.
 
 ## Visual media research
 
