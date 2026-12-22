@@ -91,7 +91,7 @@ def _source_host(url: str | None) -> str:
 
 def _fresh_evidence(
     db: Session, story: Story, now: datetime
-) -> tuple[list[dict], bool, set[tuple[str, str]], bool]:
+) -> tuple[list[dict], bool, set[str]]:
     """Return only recent, full-text, accepted reporting evidence.
 
     Candidate links, background/context records, contradictions and feed-only
@@ -108,7 +108,7 @@ def _fresh_evidence(
         .all()
     )
     evidence_items: list[dict] = []
-    groups: set[tuple[str, str]] = set()
+    groups: set[str] = set()
     has_primary = False
 
     for evidence, article, source in rows:
@@ -128,10 +128,9 @@ def _fresh_evidence(
             continue
 
         article_url = article.original_url or article.canonical_url
-        host = _source_host(article_url) or _source_host(source.url) or source.name.lower()
         group = article.syndication_group or article.content_hash or article.title_signature
-        if group and host:
-            groups.add((group, host))
+        if group:
+            groups.add(str(group))
 
         primary_source = (
             source.authority_level in {"primary", "regulator"}
@@ -150,8 +149,7 @@ def _fresh_evidence(
             "host": host,
         })
 
-    matching_source_url = False
-    return evidence_items, has_primary, groups, matching_source_url
+    return evidence_items, has_primary, groups
 
 
 def _live_gate(
@@ -159,17 +157,19 @@ def _live_gate(
     story: Story,
     now: datetime,
     evidence_url: str | None = None,
+    event_started_at: datetime | None = None,
 ) -> tuple[bool, list[dict], str]:
     if story.editorial_status != "approved":
         return False, [], "A human editor has not approved this story."
     if story.verification_status not in VERIFIED_STATES:
         return False, [], "The story has not passed source verification."
-    if as_utc(story.event_at) is None:
+    active_event_start = as_utc(event_started_at) if event_started_at is not None else as_utc(story.event_at)
+    if active_event_start is None:
         return False, [], "The event start time has not been recorded."
-    if as_utc(story.event_at) > now + timedelta(minutes=5):
+    if active_event_start > now + timedelta(minutes=5):
         return False, [], "The event start time is in the future."
 
-    evidence, has_primary, groups, _ = _fresh_evidence(db, story, now)
+    evidence, has_primary, groups = _fresh_evidence(db, story, now)
     if not evidence:
         return False, [], "No sufficiently recent, full-text evidence is available."
     if not has_primary and len(groups) < 2:
@@ -264,7 +264,7 @@ def operator_live_candidates(db: Session = Depends(get_db)):
     rows = db.query(Story).order_by(Story.updated_at.desc()).limit(100).all()
     output = []
     for story in rows:
-        evidence, has_primary, groups, _ = _fresh_evidence(db, story, now)
+        evidence, has_primary, groups = _fresh_evidence(db, story, now)
         status = db.query(StoryLiveStatus).filter(
             StoryLiveStatus.story_id == story.id
         ).first()
@@ -336,7 +336,7 @@ def update_live_status(
         if not evidence_url:
             raise HTTPException(422, "Provide the current source article used for the live check.")
         valid, _evidence, reason = _live_gate(
-            db, story, now, evidence_url=evidence_url
+            db, story, now, evidence_url=evidence_url, event_started_at=event_started_at
         )
         if not valid:
             raise HTTPException(409, reason)
