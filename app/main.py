@@ -150,6 +150,10 @@ def dashboard():
 def live_desk():
     return FileResponse(STATIC_DIR / "public" / "live-desk.html")
 
+@app.get("/live/{story_id}")
+def public_live_event_page(story_id: str):
+    return FileResponse(STATIC_DIR / "public" / "live-event.html")
+
 
 @app.get("/api/health")
 async def health(db: Session = Depends(get_db)):
