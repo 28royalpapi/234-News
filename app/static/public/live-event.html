@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111315">
+<title>234 News · Live event</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#111315;--paper:#f2f0ea;--white:#fffefa;--signal:#ff5b45;--lime:#d8f36a;--muted:#85847e;--line:rgba(16,17,19,.14);--display:"Space Grotesk",sans-serif;--body:"DM Sans",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:14px var(--body)}
+a{color:inherit;text-decoration:none}.top{height:76px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 max(24px,calc((100% - 1180px)/2))}
+.brand{display:flex;align-items:center;gap:10px;font:700 12px var(--display);letter-spacing:1.2px}.mark{width:38px;height:38px;border-radius:12px;background:var(--ink);color:var(--paper);display:grid;place-items:center;position:relative;letter-spacing:-1px}.mark:after{content:"";position:absolute;right:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--signal)}
+.back{font:700 9px var(--display);letter-spacing:.7px;border:1px solid var(--line);border-radius:999px;padding:10px 14px}
+main{width:min(1180px,calc(100% - 36px));margin:45px auto 90px}
+.kicker{font:700 9px var(--display);letter-spacing:2px;text-transform:uppercase;color:#b43a2d;display:flex;gap:9px;align-items:center}
+.kicker i{width:7px;height:7px;background:var(--signal);border-radius:50%}
+h1{font:600 clamp(38px,6vw,72px)/.99 var(--display);letter-spacing:-.075em;max-width:900px;margin:20px 0}
+.summary{font-size:15px;line-height:1.8;color:#66665f;max-width:740px}
+.meta{display:flex;flex-wrap:wrap;gap:14px 22px;margin:25px 0 32px;padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font:600 9px var(--display);letter-spacing:.5px;color:#73736d}
+.pill{background:#fff0eb;color:#a33529;border-radius:999px;padding:7px 10px;font:700 8px var(--display);letter-spacing:1px}
+.layout{display:grid;grid-template-columns:1.3fr .7fr;gap:16px;align-items:start}
+.panel{background:var(--white);border:1px solid var(--line);border-radius:15px;overflow:hidden}
+.video-head{display:flex;justify-content:space-between;align-items:center;padding:17px 19px;border-bottom:1px solid var(--line);font:700 10px var(--display);letter-spacing:.8px}
+.video-area{min-height:390px;background:radial-gradient(circle at 50% 48%,rgba(255,91,69,.17),transparent 35%),linear-gradient(135deg,#282b2b,#111315);display:grid;place-items:center;color:#f5f2e9;text-align:center}
+.video-empty{max-width:370px;padding:30px}.video-empty .orb{width:72px;height:72px;border:1px solid rgba(255,255,255,.26);border-radius:50%;display:grid;place-items:center;margin:0 auto 20px;color:var(--signal);font-size:24px}
+.video-empty h2{font:600 21px var(--display);letter-spacing:-.7px;margin:0 0 10px}.video-empty p{font-size:11px;line-height:1.7;color:#a2a69d;margin:0}
+iframe{width:100%;aspect-ratio:16/9;border:0;display:block;background:#090a0b}
+.video-link{display:inline-block;margin-top:18px;background:var(--signal);padding:11px 15px;border-radius:999px;color:#1d1512;font:700 9px var(--display)}
+.panel-body{padding:20px}.side h2{font:600 16px var(--display);margin:0 0 15px}
+.side p{font-size:11px;line-height:1.7;color:#74746d;margin:0}
+.source{padding:13px 0;border-top:1px solid var(--line)}.source:first-of-type{margin-top:6px}
+.source strong{display:block;font:600 12px/1.4 var(--display)}
+.source small{display:block;color:#8b8a82;font-size:9px;margin:5px 0 8px}
+.source a{font:700 9px var(--display);color:#b53d30}
+.no-sources{color:#89877f;font-size:11px;line-height:1.6;padding:14px 0}
+.standard{margin-top:16px;padding:19px;background:#e8e5dc;border-radius:13px}
+.standard strong{font:700 9px var(--display);letter-spacing:1px;text-transform:uppercase}
+.standard p{font-size:10px;line-height:1.7;color:#77766f;margin:8px 0 0}
+.expired{padding:55px 22px;text-align:center;background:#fffefa;border:1px solid var(--line);border-radius:14px}
+.expired h2{font:600 28px var(--display);letter-spacing:-1.2px;margin:0 0 10px}
+.expired p{font-size:12px;line-height:1.7;color:#76766f;max-width:500px;margin:0 auto 20px}
+.expired a{display:inline-block;background:var(--ink);color:var(--paper);padding:12px 16px;border-radius:999px;font:700 9px var(--display)}
+.footer{background:#111315;color:#a2a49b;padding:25px max(24px,calc((100% - 1180px)/2));font-size:9px;display:flex;justify-content:space-between;gap:15px}
+@media(max-width:850px){.layout{grid-template-columns:1fr}.video-area{min-height:250px}main{margin-top:28px}.top{padding:0 17px}.footer{display:block;line-height:1.8}}
+</style>
+</head>
+<body>
+<header class="top"><a class="brand" href="/"><span class="mark">234</span><span>234 NEWS · LIVE EDITION</span></a><a class="back" href="/#live">← ALL LIVE COVERAGE</a></header>
+<main id="content">
+<div class="kicker"><i></i> Verifying live event</div>
+<h1>Loading the live report.</h1>
+<p class="summary">The page will display only while the event remains eligible for live coverage.</p>
+</main>
+<footer class="footer"><span>© 234 News · The Live Edition</span><span>Live status is time-limited and rechecked against current evidence.</span></footer>
+<script>
+const content=document.getElementById("content");
+const storyId=decodeURIComponent(location.pathname.split("/").filter(Boolean).pop()||"");
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dt=v=>{const d=new Date(v);return Number.isNaN(d.getTime())?"Unavailable":new Intl.DateTimeFormat("en-NG",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Africa/Lagos"}).format(d)+" WAT";};
+function embedUrl(raw){
+ try{
+  const u=new URL(raw);if(u.protocol!=="https:")return null;
+  const host=u.hostname.toLowerCase();
+  let id="";
+  if(host==="youtu.be")id=u.pathname.split("/").filter(Boolean)[0]||"";
+  if(["youtube.com","www.youtube.com","m.youtube.com"].includes(host)){
+    if(u.pathname.startsWith("/watch"))id=u.searchParams.get("v")||"";
+    else if(u.pathname.startsWith("/live/")||u.pathname.startsWith("/shorts/"))id=u.pathname.split("/")[2]||"";
+    else if(u.pathname.startsWith("/embed/"))id=u.pathname.split("/")[2]||"";
+  }
+  if(id && /^[a-zA-Z0-9_-]{6,20}$/.test(id))return "https://www.youtube-nocookie.com/embed/"+id+"?rel=0";
+  if(host==="player.vimeo.com"&&/^\/video\/\d+/.test(u.pathname))return u.href;
+  if(host==="vimeo.com"&&/^\/\d+/.test(u.pathname))return "https://player.vimeo.com/video/"+u.pathname.split("/")[1];
+  return null;
+ }catch{return null;}
+}
+function unavailable(){
+ content.innerHTML='<div class="expired"><div class="kicker" style="justify-content:center"><i></i> Live verification expired</div><h2>This event is no longer listed as live.</h2><p>The live check may have expired, the event may have ended, or its latest evidence may no longer meet the newsroom standard. We will not keep displaying an old status as current.</p><a href="/#live">Return to the live desk</a></div>';
+}
+function render(story){
+ const sources=story.evidence||[];
+ let video="";
+ if(story.live_video_url){
+  const src=embedUrl(story.live_video_url);
+  video=src?'<iframe title="Live event video" src="'+esc(src)+'" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>':
+   '<div class="video-area"><div class="video-empty"><div class="orb">▶</div><h2>Open the event footage</h2><p>The editor attached an HTTPS live-video source. Open it at the publisher to watch the event.</p><a class="video-link" href="'+esc(story.live_video_url)+'" target="_blank" rel="noopener noreferrer">WATCH LIVE FOOTAGE ↗</a></div></div>';
+ }else{
+  video='<div class="video-area"><div class="video-empty"><div class="orb">◎</div><h2>No event-specific video feed attached.</h2><p>This event is confirmed through current source reporting, but there is no authorised live video URL attached. We will not substitute unrelated footage or pretend a studio stream is the event itself.</p></div></div>';
+ }
+ content.innerHTML='<div class="kicker"><i></i> Ongoing · editor checked</div><h1>'+esc(story.headline)+'</h1><p class="summary">'+esc(story.summary||"This event is currently under verified coverage by 234 News.")+'</p><div class="meta"><span class="pill">● ONGOING</span><span>'+esc(story.category||"News")+'</span><span>'+esc(story.location||"Nigeria")+'</span><span>EVENT STARTED · '+dt(story.event_started_at)+'</span></div><div class="layout"><section class="panel"><div class="video-head"><span>EVENT VIDEO / LIVE FEED</span><span>234 NEWS</span></div>'+video+'</section><aside><section class="panel side"><div class="panel-body"><h2>Evidence behind this report</h2><p>These are the recent full-text sources supporting the current live declaration. Check their original reporting for full context.</p>'+(sources.length?sources.map(s=>'<div class="source"><strong>'+esc(s.publisher)+'</strong><small>'+dt(s.published_at)+' · retrieved '+dt(s.retrieved_at)+'</small><a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">OPEN ORIGINAL REPORT ↗</a></div>').join(""):'<div class="no-sources">No source links are currently available.</div>')+'</div></section><div class="standard"><strong>Live check</strong><p>Last editor recheck: '+dt(story.last_checked_at)+'. Current status expires at '+dt(story.expires_at)+'. This page is refreshed automatically; it disappears from public live coverage if the evidence becomes stale or the check expires.</p></div></aside></div>';
+}
+async function refresh(){
+ try{
+  const response=await fetch("/api/public/live",{cache:"no-store"});if(!response.ok)throw new Error("Unavailable");
+  const data=await response.json();const story=(data.stories||[]).find(x=>x.id===storyId);
+  if(!story){unavailable();return;}
+  render(story);
+ }catch{content.innerHTML='<div class="expired"><h2>Live coverage cannot be verified right now.</h2><p>We do not use cached material to keep a live label visible when the current verification service is unavailable.</p><a href="/#live">Return to the live desk</a></div>';}
+}
+refresh();setInterval(refresh,20000);
+</script>
+</body>
+</html>
