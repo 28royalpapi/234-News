@@ -5,7 +5,7 @@ def independent_article_groups(evidence_rows, articles_by_id: dict) -> set[str]:
     """Return distinct syndication/content groups represented by full article evidence."""
     groups: set[str] = set()
     for evidence in evidence_rows:
-        if not evidence.article_id:
+        if evidence.evidence_role not in {"supporting", "primary"} or not evidence.article_id:
             continue
         article = articles_by_id.get(evidence.article_id)
         if article is None or article.feed_summary:
