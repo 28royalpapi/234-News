@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.config import APP_ENV, NEWSROOM_API_KEY
@@ -46,6 +46,7 @@ def require_operator(x_newsroom_key: str | None = Header(default=None)) -> None:
 
 class StoryLiveStatus(Base):
     __tablename__ = "story_live_status"
+    __table_args__ = (CheckConstraint("state IN ('ongoing', 'ended', 'retracted')"),)
 
     story_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("stories.id", ondelete="CASCADE"), primary_key=True
@@ -60,6 +61,7 @@ class StoryLiveStatus(Base):
 
 class StoryLiveStatusAudit(Base):
     __tablename__ = "story_live_status_audit"
+    __table_args__ = (CheckConstraint("new_state IN ('ongoing', 'ended', 'retracted')"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     story_id: Mapped[str] = mapped_column(
