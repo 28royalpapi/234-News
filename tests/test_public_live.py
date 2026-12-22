@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.public_api import _live_gate, _status_active
-from app.services import verification
 
 
 def test_live_status_expires_without_a_fresh_recheck():
