@@ -8,10 +8,10 @@ from app.services.verification import (
 
 def test_corroboration_counts_two_full_independent_groups_only():
     evidence = [
-        SimpleNamespace(article_id="a1"),
-        SimpleNamespace(article_id="a2"),
-        SimpleNamespace(article_id="a3"),
-        SimpleNamespace(article_id="feed"),
+        SimpleNamespace(article_id="a1", evidence_role="supporting"),
+        SimpleNamespace(article_id="a2", evidence_role="supporting"),
+        SimpleNamespace(article_id="a3", evidence_role="supporting"),
+        SimpleNamespace(article_id="feed", evidence_role="supporting"),
     ]
     articles = {
         "a1": SimpleNamespace(syndication_group="wire-1", content_hash="h1", feed_summary=False),
@@ -57,3 +57,17 @@ def test_registered_primary_institution_source_type_qualifies_for_primary_confir
         {"institution-report": article},
         {"agency": source},
     )
+
+
+def test_candidate_context_and_contradiction_links_do_not_corroborate_a_story():
+    evidence = [
+        SimpleNamespace(article_id="candidate", evidence_role="candidate_link"),
+        SimpleNamespace(article_id="context", evidence_role="context"),
+        SimpleNamespace(article_id="contradiction", evidence_role="contradiction"),
+    ]
+    articles = {
+        "candidate": SimpleNamespace(syndication_group="source-a", content_hash="h1", feed_summary=False),
+        "context": SimpleNamespace(syndication_group="source-b", content_hash="h2", feed_summary=False),
+        "contradiction": SimpleNamespace(syndication_group="source-c", content_hash="h3", feed_summary=False),
+    }
+    assert independent_article_groups(evidence, articles) == set()
