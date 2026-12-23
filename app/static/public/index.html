@@ -168,7 +168,7 @@
         <span><span class="brand-name">234 NEWS</span><span class="brand-sub">THE LIVE EDITION</span></span>
       </a>
       <nav class="nav" id="nav">
-        <a href="#live" class="nav-live"><i></i> LIVE DESK</a>
+        <a href="/news">LATEST</a><a href="#live" class="nav-live"><i></i> LIVE DESK</a>
         <a href="#watch">WATCH</a>
         <a href="#schedule">PROGRAMMES</a>
         <a href="#standard">OUR STANDARD</a>
@@ -218,6 +218,19 @@
       <div class="ticker-label">THE 234 STANDARD</div>
       <div class="ticker-run"><span>NO STALE STORY CALLED LIVE　✳　NO UNSOURCED CLAIM PRESENTED AS FACT　✳　NO SYNDICATED COPY COUNTED AS INDEPENDENT CONFIRMATION　✳　LIVE STATUS EXPIRES WITHOUT A FRESH CHECK　✳　</span></div>
     </div>
+
+    <section class="section" id="latest" style="padding-bottom:35px">
+      <div class="wrap">
+        <div class="section-head">
+          <div><div class="section-kicker">00 / Latest reporting · last 24 hours</div><h2>Fresh reports. Original sources.</h2></div>
+          <p>Recently published reports retrieved by the newsroom. These are source-reported items, not declarations that an event is still happening.</p>
+        </div>
+        <div id="latestGrid" class="standard-grid" style="grid-template-columns:repeat(3,1fr)">
+          <div class="standard-card"><div><h3>Loading recent reports.</h3><p>Checking publication and retrieval timestamps.</p></div></div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:17px"><a class="text-arrow" href="/news">ALL LATEST REPORTS ↗</a></div>
+      </div>
+    </section>
 
     <section class="section" id="live">
       <div class="wrap">
@@ -317,6 +330,25 @@
       }).join("");
     }
     function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+    async function loadLatest(){
+      const grid=$("latestGrid");
+      try{
+        const payload=await getJson("/api/public/articles?hours=24&limit=3");
+        const rows=payload.articles||[];
+        if(!rows.length){
+          grid.innerHTML='<div class="standard-card"><div><h3>No recent reports in the current window.</h3><p>The newsroom does not fill an empty feed with old headlines.</p></div></div>';
+          return;
+        }
+        grid.innerHTML=rows.map(item=>{
+          const published=fmtDateTime(item.published_at);
+          const label=item.feed_summary_only?"HEADLINE ONLY":"SOURCE REPORT";
+          const summary=item.summary||"Open the original publisher report for full details.";
+          return '<article class="standard-card" style="min-height:230px"><div><div class="standard-number">'+escapeHtml(item.source_category||"NEWS")+' · '+label+'</div><h3>'+escapeHtml(item.title)+'</h3><p>'+escapeHtml(summary)+'</p></div><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:20px"><small style="color:#77766f;font-size:9px">'+escapeHtml(item.publisher||item.source_name)+' · '+published+'</small><a class="text-arrow" href="/article/'+encodeURIComponent(item.id)+'">READ ↗</a></div></article>';
+        }).join("");
+      }catch{
+        grid.innerHTML='<div class="standard-card"><div><h3>Recent reports unavailable.</h3><p>The public feed will retry. No cached headlines are shown as current.</p></div></div>';
+      }
+    }
     async function loadLive(){
       try{ const payload=await getJson("/api/public/live"); renderLive(payload); }
       catch{ $("liveStatus").innerHTML="<i></i> Feed unavailable"; $("eventList").innerHTML='<div class="empty-live"><div class="empty-icon">!</div><h3>Live desk temporarily unavailable.</h3><p>The page will retry automatically. No cached story is being presented as current.</p></div>'; }
@@ -351,7 +383,7 @@
     $("menuButton").addEventListener("click",()=>{ $("nav").classList.toggle("open"); });
     document.querySelectorAll(".nav a").forEach(a=>a.addEventListener("click",()=>{$("nav").classList.remove("open");}));
     clock();setInterval(clock,15000);
-    loadLive();loadConfig();loadSchedule();setInterval(loadLive,30000);setInterval(loadConfig,60000);setInterval(loadSchedule,300000);
+    loadLatest();loadLive();loadConfig();loadSchedule();setInterval(loadLatest,60000);setInterval(loadLive,30000);setInterval(loadConfig,60000);setInterval(loadSchedule,300000);
 
     // A light, custom canvas globe. It is decorative geography, not a data map.
     (function globe(){
