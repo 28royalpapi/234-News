@@ -1,4 +1,11 @@
 
+export type FeedCandidate = {
+  title: string;
+  url: string;
+  summary: string;
+  publishedAt: string | null;
+};
+
 export function missingResearchAssignmentSlugs(
   occurrenceId: string,
   requiredDeskSlugs: string[],
@@ -35,12 +42,7 @@ export function assertResearchAssignmentsPresent(
   }
 }
 
-export type FeedCandidate = {
-  title: string;
-  url: string;
-  summary: string;
-  publishedAt: string | null;
-};
+
 
 export function decodeEntities(value: string): string {
   return (value || "")
