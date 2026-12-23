@@ -65,3 +65,26 @@ def approval_allowed(verification_status: str, evidence_rows, articles_by_id: di
     if verification_status == "confirmed_by_primary_evidence":
         return has_primary_source_evidence(evidence_rows, articles_by_id, sources_by_id)
     return False
+
+
+def canonical_publisher_host(article) -> str | None:
+    """Resolve the original publisher host for a retrieved article."""
+    for value in (
+        getattr(article, "original_url", None),
+        getattr(article, "canonical_url", None),
+    ):
+        host = _publisher_host(value)
+        if host:
+            return host
+    return None
+
+
+def shares_reporting_group(left_article, right_article) -> bool:
+    """Treat a publisher domain or syndication family as one reporting group."""
+    left_syndication = (getattr(left_article, "syndication_group", None) or "").strip()
+    right_syndication = (getattr(right_article, "syndication_group", None) or "").strip()
+    if left_syndication and right_syndication and left_syndication == right_syndication:
+        return True
+    left_host = canonical_publisher_host(left_article)
+    right_host = canonical_publisher_host(right_article)
+    return bool(left_host and right_host and left_host == right_host)
