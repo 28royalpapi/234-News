@@ -197,6 +197,29 @@ class Evidence(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class StoryLinkCandidate(Base):
+    __tablename__ = "story_link_candidates"
+    __table_args__ = (
+        UniqueConstraint("candidate_story_id", "candidate_article_id"),
+        Index("ix_story_link_candidates_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    candidate_story_id: Mapped[str] = mapped_column(
+        ForeignKey("stories.id", ondelete="CASCADE")
+    )
+    candidate_article_id: Mapped[str] = mapped_column(
+        ForeignKey("articles.id", ondelete="CASCADE")
+    )
+    match_score: Mapped[float] = mapped_column(default=0)
+    match_reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="pending_review")
+    reviewed_by: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class StoryCorrection(Base):
     __tablename__ = "story_corrections"
 
