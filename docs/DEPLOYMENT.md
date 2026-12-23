@@ -127,6 +127,15 @@ RSS/Atom and sitemap discovery are used before browser fallback. The SearXNG and
 Virtual presenters, voice synthesis, live interviews and social publishing remain intentionally outside this phase.
 
 
+
+### Programme rundown readiness and approval
+
+The operator dashboard exposes a rundown preflight and an auditable editor review. The preflight checks that segment durations match the programme slot, presenter narration meets its target word count, transitions are documented, each article reference belongs to a verified dossier and has full text (not a feed summary), every visual cue has a reviewed non-illustrative rights-cleared asset, and any interview/discussion segment has a confirmed booking, granted recording consent, editorial approval and technical readiness.
+
+Use `GET /api/rundowns/{rundown_id}/readiness` to inspect blockers and `POST /api/rundowns/{rundown_id}/review` to record an approve, hold or reject decision. An approve action requires the five editor checklist confirmations as well as a clear automated preflight. A blocked approval is retained as an `approval_blocked` review with its blocker list; it does not change the rundown to approved. Review history is available at `GET /api/rundowns/{rundown_id}/review-history`.
+
+The additive audit schema is `supabase/migrations/202612230005_rundown_editorial_review_audit.sql`. Apply it before using these endpoints against production. Editorial approval does not start the transmission: the actual broadcast stream, control-room checks and on-air authorisation remain separate.
+
 ### Related-report candidate review
 
 The operator dashboard has a story-link review queue. A similarity score is only a suggestion to an editor. Before accepting a supporting/primary report, inspect the proposed article and the evidence already attached to the story. The backend requires an explicit independence acknowledgement and blocks feed summaries, short/incomplete extracts, registered-source host duplicates and known syndicated copies. Primary-role evidence is restricted to registered primary institutions/regulators. Context and contradictory evidence are stored under their own roles and do not count as independent support.
