@@ -2232,14 +2232,6 @@ def review_observation(
     corroborating_id = None
 
     if payload.decision == "verify":
-        numeric_value = normalized_observation_value(row.value_text)
-        if numeric_value is None:
-            raise HTTPException(409, "Only a single explicit numeric observation can be verified.")
-        if not (row.unit or "").strip():
-            raise HTTPException(409, "A unit is required before a structured observation can be verified.")
-        if not (row.reference_period or "").strip():
-            raise HTTPException(409, "A reference period is required before a structured observation can be verified.")
-
         required_checks = {
             "source_page_checked": payload.source_page_checked,
             "metric_label_checked": payload.metric_label_checked,
@@ -2252,6 +2244,14 @@ def review_observation(
                 422,
                 "Verification requires a human check of the source page, metric label, unit and reference period.",
             )
+
+        numeric_value = normalized_observation_value(row.value_text)
+        if numeric_value is None:
+            raise HTTPException(409, "Only a single explicit numeric observation can be verified.")
+        if not (row.unit or "").strip():
+            raise HTTPException(409, "A unit is required before a structured observation can be verified.")
+        if not (row.reference_period or "").strip():
+            raise HTTPException(409, "A reference period is required before a structured observation can be verified.")
         if not observation_url_matches_source(row, source):
             raise HTTPException(409, "The observation URL does not match the registered source domain.")
 
