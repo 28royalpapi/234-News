@@ -86,6 +86,8 @@ jobs:
           assert "/api/rundowns" in paths
           assert "/api/visual-assets" in paths
           assert "/api/source-health" in paths
+          assert "/api/observations/{observation_id}/review" in paths
+          assert "/api/observations/{observation_id}/review-history" in paths
 
           dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
           dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
@@ -180,6 +182,85 @@ jobs:
               )
               assert persisted_observation["freshness_classification"] == "stale"
               assert persisted_observation["freshness"]["classification"] == "stale"
+              assert persisted_observation["review_status"] == "awaiting_editorial_verification"
+              rejected_without_checks = client.post(
+                  f"/api/observations/{observation_response.json()['id']}/review",
+                  json={"decision":"verify","reviewer_name":"CI Editor",
+                        "review_note":"Reject incomplete review fixture."},
+              )
+              assert rejected_without_checks.status_code == 422
+
+              from datetime import datetime, timezone
+              primary_source = next(
+                  row for row in client.get("/api/sources").json()
+                  if row["authority_level"] in {"primary","regulator"}
+                     or row["source_type"] in {"primary_institution","regulator"}
+              )
+              primary_observation = client.post("/api/observations", json={
+                  "source_id":primary_source["id"],
+                  "metric_name":"CI Primary Verification Metric",
+                  "value_text":"12.50",
+                  "unit":"MW",
+                  "reference_period":"2026-Q4",
+                  "source_url":primary_source["url"],
+                  "published_at":datetime.now(timezone.utc).isoformat(),
+                  "freshness_window_minutes":1440,
+                  "reported_delay_minutes":0,
+              })
+              assert primary_observation.status_code == 200, primary_observation.text
+              primary_id = primary_observation.json()["id"]
+              primary_review = client.post(f"/api/observations/{primary_id}/review", json={
+                  "decision":"verify",
+                  "reviewer_name":"CI Primary Data Editor",
+                  "source_page_checked":True,
+                  "metric_label_checked":True,
+                  "unit_checked":True,
+                  "reference_period_checked":True,
+                  "review_note":"Verified numeric figure, unit and period against the registered primary source page.",
+              })
+              assert primary_review.status_code == 200, primary_review.text
+              assert primary_review.json()["verified"] is True
+              primary_history = client.get(f"/api/observations/{primary_id}/review-history")
+              assert primary_history.status_code == 200
+              assert primary_history.json()[0]["reviewer_name"] == "CI Primary Data Editor"
+
+              secondary_sources = [
+                  row for row in client.get("/api/sources").json()
+                  if row["authority_level"] == "secondary"
+                  and row["source_type"] == "news_publisher"
+              ][:2]
+              assert len(secondary_sources) == 2
+              secondary_ids = []
+              for secondary_source in secondary_sources:
+                  secondary_observation = client.post("/api/observations", json={
+                      "source_id":secondary_source["id"],
+                      "metric_name":"CI Corroborated Market Metric",
+                      "value_text":"1455.0",
+                      "unit":"NGN",
+                      "reference_period":"2026-12-23 10:00 WAT",
+                      "source_url":secondary_source["url"],
+                      "published_at":datetime.now(timezone.utc).isoformat(),
+                      "freshness_window_minutes":60,
+                      "reported_delay_minutes":0,
+                  })
+                  assert secondary_observation.status_code == 200
+                  secondary_ids.append(secondary_observation.json()["id"])
+              secondary_review = client.post(
+                  f"/api/observations/{secondary_ids[0]}/review",
+                  json={
+                      "decision":"verify",
+                      "reviewer_name":"CI Secondary Data Editor",
+                      "source_page_checked":True,
+                      "metric_label_checked":True,
+                      "unit_checked":True,
+                      "reference_period_checked":True,
+                      "corroborating_source_checked":True,
+                      "corroborating_observation_id":secondary_ids[1],
+                      "review_note":"Compared an independent registered publisher reporting the same value, unit and reference period.",
+                  },
+              )
+              assert secondary_review.status_code == 200, secondary_review.text
+              assert secondary_review.json()["verified"] is True
               occurrence_rows = client.get("/api/occurrences?days=8").json()
               task_rows = client.get("/api/tasks?limit=500").json()
               assignment_rows = client.get("/api/assignments?limit=500").json()
