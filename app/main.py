@@ -141,6 +141,21 @@ def public_home():
     return FileResponse(STATIC_DIR / "public" / "index.html")
 
 
+@app.get("/news")
+def public_news_page():
+    return FileResponse(STATIC_DIR / "public" / "news.html")
+
+
+@app.get("/category/{category}")
+def public_category_page(category: str):
+    return FileResponse(STATIC_DIR / "public" / "news.html")
+
+
+@app.get("/article/{article_id}")
+def public_article_page(article_id: str):
+    return FileResponse(STATIC_DIR / "public" / "news.html")
+
+
 @app.get("/operator")
 def dashboard():
     return FileResponse(STATIC_DIR / "index.html")
