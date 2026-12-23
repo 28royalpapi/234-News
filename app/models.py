@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
-    Boolean, DateTime, ForeignKey, Integer, JSON, SmallInteger,
+    Boolean, DateTime, ForeignKey, Integer, JSON, Numeric, SmallInteger,
     String, Text, Time, UniqueConstraint, Index
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -211,9 +211,9 @@ class StoryLinkCandidate(Base):
     candidate_article_id: Mapped[str] = mapped_column(
         ForeignKey("articles.id", ondelete="CASCADE")
     )
-    match_score: Mapped[float] = mapped_column(default=0)
+    match_score: Mapped[float] = mapped_column(Numeric(5, 2), default=0)
     match_reason: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(24), default="pending_review")
+    status: Mapped[str] = mapped_column(String(32), default="pending_review")
     reviewed_by: Mapped[str | None] = mapped_column(String(180), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_note: Mapped[str] = mapped_column(Text, default="")
