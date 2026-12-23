@@ -71,3 +71,38 @@ def test_candidate_context_and_contradiction_links_do_not_corroborate_a_story():
         "contradiction": SimpleNamespace(syndication_group="source-c", content_hash="h3", feed_summary=False),
     }
     assert independent_article_groups(evidence, articles) == set()
+
+
+
+def test_two_articles_from_the_same_publisher_are_not_independent_groups():
+    evidence = [
+        SimpleNamespace(article_id="first", evidence_role="supporting",
+                        source_url="https://www.example.com/story-one"),
+        SimpleNamespace(article_id="second", evidence_role="supporting",
+                        source_url="https://example.com/story-two"),
+    ]
+    articles = {
+        "first": SimpleNamespace(syndication_group=None, content_hash="hash-one",
+                                 feed_summary=False, publisher="Example News"),
+        "second": SimpleNamespace(syndication_group=None, content_hash="hash-two",
+                                  feed_summary=False, publisher="Example News"),
+    }
+    assert independent_article_groups(evidence, articles) == {"publisher:example.com"}
+
+
+def test_syndicated_copies_are_one_group_even_when_published_on_different_domains():
+    evidence = [
+        SimpleNamespace(article_id="wire-a", evidence_role="supporting",
+                        source_url="https://publisher-a.example/story"),
+        SimpleNamespace(article_id="wire-b", evidence_role="supporting",
+                        source_url="https://publisher-b.example/story"),
+    ]
+    articles = {
+        "wire-a": SimpleNamespace(syndication_group="wire-original-123",
+                                  content_hash="hash-a", feed_summary=False),
+        "wire-b": SimpleNamespace(syndication_group="wire-original-123",
+                                  content_hash="hash-b", feed_summary=False),
+    }
+    assert independent_article_groups(evidence, articles) == {
+        "syndication:wire-original-123"
+    }
