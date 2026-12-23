@@ -25,7 +25,7 @@ def build_candidate_case(candidate_host="second-publisher.example"):
     )
     candidate_source = Source(
         name="Candidate Publisher",
-        url=f"https://{candidate_host}/",
+        url="https://candidate-publisher-registry.example/",
         source_type="news_publisher",
         category="general",
         authority_level="secondary",
