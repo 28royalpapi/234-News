@@ -54,3 +54,15 @@ Start the FastAPI service using the Docker instructions in [Deployment](docs/DEP
 - Live-event desk: `http://localhost:8000/operator/live`
 
 Set `PUBLIC_LIVE_STREAM_URL` only after the authorised stream is available. Keep `NEWSROOM_API_KEY` configured in production and never place it in the public page.
+
+
+### Editorial media and structured-data review
+
+Visual media cannot be cleared by directly toggling `reuse_approved`. Editors use `POST /api/visual-assets/{asset_id}/review` with their name, five separate checks and a review note. Decisions are retained in `visual_asset_rights_reviews`; a metadata change after clearance revokes the previous clearance. A rights-cleared image can still be illustrative and must not be presented as proof of the current event.
+
+Structured observations are not verified merely because they were scraped or entered. Editors use `POST /api/observations/{observation_id}/review` and inspect the source page, metric, unit and reference period. A registered primary institution/regulator can verify its own observation; a secondary publisher requires a matching numeric observation from a different registered publisher, with the same metric, unit and reference period. Decisions and history are stored in `source_observation_reviews`. The legacy no-evidence `/verify` endpoint is disabled.
+
+Migrations:
+- `supabase/migrations/202612230001_visual_asset_rights_review_audit.sql`
+- `supabase/migrations/202612230002_source_observation_review_audit.sql`
+- `supabase/migrations/202612230003_observation_provenance_fields.sql`
