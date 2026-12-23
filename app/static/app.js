@@ -209,10 +209,144 @@ function renderRundowns(rows) {
       '<div class="rundown-actions">'+
         '<button class="button button-secondary regenerate-rundown" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Refresh timed rundown</button>'+
         '<button class="button button-secondary generate-rundown-scripts" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Generate narration with local AI</button>'+
+        '<button class="button button-secondary check-rundown-readiness" type="button" data-rundown-id="'+esc(row.id)+'">Check editorial readiness</button>'+
       '</div>'+
+      '<div class="rundown-readiness-panel" data-rundown-readiness="'+esc(row.id)+'"></div>'+
       '<div class="rundown-segments">'+segments+'</div></article>';
   }).join("");
 }
+
+function renderRundownReadiness(rundownId, payload) {
+  const target = document.querySelector('[data-rundown-readiness="'+CSS.escape(rundownId)+'"]');
+  if (!target) return;
+  const readiness = payload.readiness || {};
+  const blockers = readiness.blockers || [];
+  const segments = readiness.segments || [];
+  const latest = payload.latest_review;
+  const blockerHtml = blockers.length
+    ? '<ul class="rundown-blockers">'+blockers.map(item=>'<li>'+esc(item)+'</li>').join("")+'</ul>'
+    : '<div class="status-pill status-good">Automated preflight passed. Human editorial sign-off is still required.</div>';
+  const segmentHtml = segments.map(segment =>
+    '<div class="article-meta">'+(segment.ready ? 'READY' : 'BLOCKED')+
+    ' · '+Number(segment.position||0)+'. '+esc(segment.title)+
+    ' · '+Number(segment.narration_words)+'/'+Number(segment.target_narration_words)+' narration words'+
+    (segment.blockers?.length ? ' · '+esc(segment.blockers.join(" | ")) : '')+'</div>'
+  ).join("");
+  target.innerHTML =
+    '<div class="rundown-readiness-summary">'+
+    '<strong>'+(readiness.ready ? 'PREFLIGHT PASSED' : 'APPROVAL BLOCKED')+'</strong>'+
+    '<span>'+Number(readiness.segment_total_minutes||0)+'/'+Number(readiness.target_duration_minutes||0)+' programme minutes · content gap '+Number(readiness.shortage_minutes||0)+' min</span>'+
+    '</div>'+blockerHtml+segmentHtml+
+    (latest ? '<div class="article-meta">Last decision: '+esc(latest.decision)+' · '+esc(latest.reviewer_name)+' · '+esc(latest.review_note||"")+'</div>' : '')+
+    '<details class="rundown-editor-review"><summary>Record editorial sign-off</summary>'+
+    '<label>Reviewing editor<input class="rundown-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
+    '<div class="rundown-review-checks">'+
+    '<label><input class="rundown-check-timing" type="checkbox"> I checked that segment durations add up to the programme slot.</label>'+
+    '<label><input class="rundown-check-script" type="checkbox"> I reviewed every narration script, presenter name and transition.</label>'+
+    '<label><input class="rundown-check-evidence" type="checkbox"> I opened the original sources and checked the claims, dates and evidence references.</label>'+
+    '<label><input class="rundown-check-visuals" type="checkbox"> I checked all media rights, attribution and event-specific relevance.</label>'+
+    '<label><input class="rundown-check-guests" type="checkbox"> I checked guest booking, confirmation, consent and technical readiness, or marked it not applicable.</label>'+
+    '</div>'+
+    '<label>Editorial review note<textarea class="rundown-review-note" rows="2" maxlength="2000" placeholder="Record what you checked and any remaining conditions."></textarea></label>'+
+    '<div class="rundown-review-actions">'+
+    '<button class="button button-primary review-rundown" data-decision="approve" data-rundown-id="'+esc(rundownId)+'" '+(readiness.ready ? '' : 'disabled')+'>Approve editorial rundown</button>'+
+    '<button class="button button-secondary review-rundown" data-decision="hold" data-rundown-id="'+esc(rundownId)+'">Place on hold</button>'+
+    '<button class="button button-secondary review-rundown" data-decision="reject" data-rundown-id="'+esc(rundownId)+'">Reject draft</button>'+
+    '</div></details>'+
+    '<button class="button button-secondary load-rundown-review-history" data-rundown-id="'+esc(rundownId)+'" type="button">View review history</button>'+
+    '<div class="rundown-review-history"></div>'+
+    '<div class="article-meta">Editorial approval is not a broadcast-start command. Studio connection and final on-air checks remain separate.</div>';
+}
+
+document.addEventListener("click", async (event) => {
+  const readinessButton = event.target.closest(".check-rundown-readiness");
+  if (readinessButton) {
+    const id = readinessButton.dataset.rundownId;
+    readinessButton.disabled = true;
+    try {
+      const payload = await api("/api/rundowns/"+encodeURIComponent(id)+"/readiness");
+      renderRundownReadiness(id,payload);
+    } catch(error) {
+      showToast("Rundown preflight failed: "+error.message);
+    } finally {
+      readinessButton.disabled = false;
+    }
+    return;
+  }
+
+  const reviewButton = event.target.closest(".review-rundown");
+  if (reviewButton) {
+    const card = reviewButton.closest(".rundown-card");
+    const reviewerName = card?.querySelector(".rundown-reviewer")?.value.trim() || "";
+    const reviewNote = card?.querySelector(".rundown-review-note")?.value.trim() || "";
+    const decision = reviewButton.dataset.decision;
+    if (reviewerName.length < 2 || reviewNote.length < 10) {
+      showToast("Enter the reviewing editor and a meaningful review note.");
+      return;
+    }
+    const payload = {
+      decision,
+      reviewer_name:reviewerName,
+      review_note:reviewNote,
+      timing_checked:Boolean(card?.querySelector(".rundown-check-timing")?.checked),
+      script_checked:Boolean(card?.querySelector(".rundown-check-script")?.checked),
+      source_evidence_checked:Boolean(card?.querySelector(".rundown-check-evidence")?.checked),
+      visual_rights_checked:Boolean(card?.querySelector(".rundown-check-visuals")?.checked),
+      guest_booking_checked:Boolean(card?.querySelector(".rundown-check-guests")?.checked)
+    };
+    if (decision === "approve" && [
+      payload.timing_checked,payload.script_checked,payload.source_evidence_checked,
+      payload.visual_rights_checked,payload.guest_booking_checked
+    ].some(value=>!value)) {
+      showToast("Complete all five editorial checklist items before approval.");
+      return;
+    }
+    reviewButton.disabled = true;
+    try {
+      const result = await api("/api/rundowns/"+encodeURIComponent(reviewButton.dataset.rundownId)+"/review",{
+        method:"POST",body:JSON.stringify(payload)
+      });
+      showToast(result.editorially_approved
+        ? "Editorial rundown approval recorded. Studio checks are still required."
+        : "Rundown review recorded.");
+      await refresh();
+    } catch(error) {
+      let message = error.message;
+      try {
+        const parsed = JSON.parse(message);
+        const detail = parsed.detail;
+        message = (detail && typeof detail === "object" ? detail.message : detail) || message;
+        if (detail && typeof detail === "object" && Array.isArray(detail.blockers)) {
+          message += " "+detail.blockers.join(" | ");
+        }
+      } catch {}
+      showToast("Rundown approval was not accepted: "+message);
+      reviewButton.disabled = false;
+    }
+    return;
+  }
+
+  const historyButton = event.target.closest(".load-rundown-review-history");
+  if (historyButton) {
+    const card = historyButton.closest(".rundown-card");
+    const output = card?.querySelector(".rundown-review-history");
+    if (!output) return;
+    historyButton.disabled = true;
+    try {
+      const rows = await api("/api/rundowns/"+encodeURIComponent(historyButton.dataset.rundownId)+"/review-history");
+      output.innerHTML = rows.length ? rows.map(row =>
+        '<div class="article-meta">'+esc(row.decision.toUpperCase())+' · '+esc(row.reviewer_name)+
+        ' · '+esc(row.created_at)+' · '+esc(row.review_note)+
+        (row.blockers?.length ? '<br>Blockers: '+esc(row.blockers.join(" | ")) : '')+'</div>'
+      ).join("") : '<div class="article-meta">No review history recorded.</div>';
+    } catch(error) {
+      output.textContent = "Review history unavailable: "+error.message;
+    } finally {
+      historyButton.disabled = false;
+    }
+  }
+});
+
 function renderArchives(rows) {
   if (!rows.length) {
     $("archive-list").innerHTML = '<div class="empty-state">No broadcast has been archived yet. An archive can be created only after the after-broadcast checkpoint and editorial confirmation.</div>';
