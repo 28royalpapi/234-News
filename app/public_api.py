@@ -15,6 +15,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from app.config import APP_ENV, NEWSROOM_API_KEY
 from app.db import Base, get_db
 from app.models import Article, Evidence, Programme, ProgrammeSlot, Source, Story
+from app.services.verification import independent_article_groups
 
 router = APIRouter(tags=["public newsroom"])
 
@@ -113,7 +114,8 @@ def _fresh_evidence(
         .all()
     )
     evidence_items: list[dict] = []
-    groups: set[str] = set()
+    accepted_evidence = []
+    articles_by_id: dict[str, Article] = {}
     has_primary = False
 
     for evidence, article, source in rows:
@@ -134,12 +136,8 @@ def _fresh_evidence(
 
         article_url = article.original_url or article.canonical_url
         host = _source_host(article_url) or _source_host(source.url)
-        if article.syndication_group:
-            groups.add("syndication:" + str(article.syndication_group))
-        elif host:
-            groups.add("publisher:" + host)
-        else:
-            groups.add("publisher:" + source.name.strip().lower())
+        accepted_evidence.append(evidence)
+        articles_by_id[str(article.id)] = article
 
         primary_source = (
             source.authority_level in {"primary", "regulator"}
@@ -158,6 +156,7 @@ def _fresh_evidence(
             "host": host,
         })
 
+    groups = independent_article_groups(accepted_evidence, articles_by_id)
     return evidence_items, has_primary, groups
 
 
