@@ -21,9 +21,11 @@
    ~~~
 
 3. Open the public reader website at http://localhost:8000/.
-4. Open the existing newsroom operator dashboard at http://localhost:8000/operator.
-5. Open the protected editor live-event desk at http://localhost:8000/operator/live.
-6. A public event page is available at /live/{story_id} only while the event passes the current live-publication checks.
+4. Open the latest 24-hour source-reported news page at http://localhost:8000/news.
+5. Open the existing newsroom operator dashboard at http://localhost:8000/operator.
+6. Open the protected editor live-event desk at http://localhost:8000/operator/live.
+7. A public event page is available at /live/{story_id} only while the event passes the current live-publication checks.
+8. A source article page is available at /article/{article_id}, and category filters are available at /category/{category}.
 7. Check the API at http://localhost:8000/api/health and API documentation at http://localhost:8000/docs.
 
 The application seeds 13 programmes across all seven days, seven editorial themes, 12 research desks and the initial Nigerian source registry. It then creates upcoming programme occurrences and their T-24h, T-6h, T-2h, T-30m, on-air and after-broadcast tasks.
@@ -123,6 +125,10 @@ The FastAPI dashboard and complete operator API are implemented and tested in th
 RSS/Atom and sitemap discovery are used before browser fallback. The SearXNG and GDELT integrations remain optional future discovery connectors. News source RSS/sitemap availability is discovered at runtime rather than assumed, and an empty source result is recorded honestly.
 
 Virtual presenters, voice synthesis, live interviews and social publishing remain intentionally outside this phase.
+
+### Public latest-news reader
+
+The public reader at /news presents source-reported items whose publication timestamp falls within the selected recent window and whose retrieval timestamp is recent. The default public page uses a 24-hour window, category filtering and headline/body/publisher search. It labels feed-summary-only records separately and links readers to the original publisher. It does not present an article as a verified or ongoing event. The homepage shows a three-item latest-report preview. Older or stale material is excluded from the current reader feed rather than passed off as current.
 
 ## Public live-edition website
 
