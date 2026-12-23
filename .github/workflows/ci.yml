@@ -54,6 +54,12 @@ jobs:
           assert app.title == "234 Newsroom API"
           paths = app.openapi()["paths"]
           assert "/api/dashboard" in paths
+          assert "/api/public/config" in paths
+          assert "/api/public/live" in paths
+          assert "/api/public/schedule" in paths
+          assert "/api/public/articles" in paths
+          assert "/api/public/news-categories" in paths
+          assert "/api/public/articles/{article_id}" in paths
           assert "/api/programme-catalog" in paths
           assert "/api/slots" in paths
           assert "/api/themes/{weekday}" in paths
@@ -99,6 +105,14 @@ jobs:
               assert health.json()["worker"]["enabled"] is False
               assert health.json()["worker"]["state"] == "disabled"
               assert health.json()["autonomous_worker"]["state"] == "not_configured"
+              assert client.get("/news").status_code == 200
+              assert client.get("/category/general").status_code == 200
+              assert client.get("/article/ci-example").status_code == 200
+              public_articles = client.get("/api/public/articles?hours=24&limit=3")
+              assert public_articles.status_code == 200, public_articles.text
+              assert public_articles.json()["window_hours"] == 24
+              assert isinstance(public_articles.json()["articles"], list)
+              assert client.get("/api/public/news-categories").status_code == 200
               public_home = client.get("/")
               assert public_home.status_code == 200
               assert "News moves." in public_home.text
@@ -346,6 +360,7 @@ jobs:
                       original_url="https://dossier-test.example/report",
                       publisher="Dossier CI Source",
                       retrieved_at=datetime.now(timezone.utc),
+                      published_at=datetime.now(timezone.utc),
                       text="The commission published a new public report on infrastructure funding.",
                       content_hash="c" * 64,
                       title_signature="d" * 64,
@@ -358,6 +373,13 @@ jobs:
 
               created = client.post(f"/api/articles/{article_id}/dossier", json={})
               assert created.status_code == 200, created.text
+              public_search = client.get("/api/public/articles?hours=24&q=Commission&limit=10")
+              assert public_search.status_code == 200, public_search.text
+              assert any(row["id"] == article_id for row in public_search.json()["articles"])
+              public_detail = client.get(f"/api/public/articles/{article_id}")
+              assert public_detail.status_code == 200, public_detail.text
+              assert public_detail.json()["status"] == "source_reported_unverified"
+              assert public_detail.json()["publisher"] == "Dossier CI Source"
               assert created.json()["verification_status"] == "unverified"
               dossier_id = created.json()["id"]
               dossier = client.get(f"/api/dossiers/{dossier_id}")
