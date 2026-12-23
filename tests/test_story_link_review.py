@@ -154,7 +154,7 @@ def test_story_link_rejects_same_publisher_host_as_existing_evidence():
         with pytest.raises(HTTPException) as error:
             review_story_link_candidate(candidate_id, payload(), db)
         assert error.value.status_code == 409
-        assert "same publisher or syndication group" in error.value.detail
+        assert "shares a publisher or syndication group" in error.value.detail
         candidate = db.query(StoryLinkCandidate).filter(StoryLinkCandidate.id == candidate_id).one()
         story = db.query(Story).filter(Story.id == story_id).one()
         assert candidate.status == "pending_review"
