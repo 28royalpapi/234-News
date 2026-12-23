@@ -627,14 +627,120 @@ function renderSourceRegistry(rows) {
   ).join("");
 }
 
+
+function renderStoryLinkCandidates(payload) {
+  const rows = Array.isArray(payload.candidates) ? payload.candidates : [];
+  if (!rows.length) {
+    $("story-link-candidate-list").innerHTML =
+      '<div class="empty-state">No candidates in this queue. A new potential match will appear here after source retrieval and matching.</div>';
+    return;
+  }
+  $("story-link-candidate-list").innerHTML = rows.map(row => {
+    const sourceUrl = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
+    const existing = (row.existing_reporting || []).map(item =>
+      '<div class="candidate-existing-report"><strong>'+esc(item.title)+'</strong>'+
+      '<div class="article-meta">'+esc(item.publisher)+' · '+esc(item.publisher_host || "publisher domain unknown")+
+      ' · '+esc(item.evidence_role)+(item.feed_summary ? ' · FEED SUMMARY ONLY' : '')+
+      (item.same_reporting_group ? ' · SAME REPORTING GROUP' : ' · separate reporting group')+'</div></div>'
+    ).join("");
+    const status = String(row.status || "pending_review").replaceAll("_"," ").toUpperCase();
+    const acceptedRole = row.status === "accepted";
+    const reviewForm = row.status === "pending_review" ?
+      '<details class="story-candidate-review"><summary>Review and classify this report</summary>'+
+      '<label>Reviewing editor<input class="candidate-reviewer" maxlength="180" placeholder="Editor name"></label>'+
+      '<label>Evidence classification<select class="candidate-evidence-role">'+
+      '<option value="supporting">Supporting report</option>'+
+      '<option value="primary" '+(row.is_primary_source ? '' : 'disabled')+'>Primary confirmation (registered primary/regulator only)</option>'+
+      '<option value="context">Context only</option>'+
+      '<option value="contradictory">Contradictory evidence</option></select></label>'+
+      '<label><input class="candidate-independence-check" type="checkbox"> I inspected the original report and confirm it is independently reported, not copied or syndicated.</label>'+
+      '<label>Editorial review note<textarea class="candidate-review-note" rows="2" maxlength="3000" placeholder="Explain what event, claims, timing and source independence you checked."></textarea></label>'+
+      '<div class="candidate-review-actions">'+
+      '<button class="button button-primary review-story-candidate" data-decision="accept" data-candidate-id="'+esc(row.id)+'" type="button">Accept as evidence</button>'+
+      '<button class="button button-secondary review-story-candidate" data-decision="reject" data-candidate-id="'+esc(row.id)+'" type="button">Reject match</button>'+
+      '</div></details>' :
+      '<div class="article-meta">Reviewed '+esc(row.reviewed_by || "unknown editor")+
+      (row.reviewed_at ? ' · '+esc(dateLabel(row.reviewed_at)+" "+timeLabel(row.reviewed_at)+" WAT") : '')+
+      (row.review_note ? ' · '+esc(row.review_note) : '')+'</div>';
+    return '<article class="article-item story-candidate-card" data-candidate-id="'+esc(row.id)+'">'+
+      '<div class="article-meta">'+esc(status)+' · '+Number(row.match_score).toFixed(1)+'% title similarity · candidate only</div>'+
+      '<strong>'+esc(row.story_headline)+'</strong>'+
+      '<div class="article-meta">Proposed report: '+esc(row.article_title)+'</div>'+
+      '<div class="article-meta">'+esc(row.publisher)+' · '+esc(row.publisher_host || "publisher domain unknown")+
+      ' · '+(row.is_primary_source ? 'registered primary source' : 'secondary source')+
+      ' · '+(row.feed_summary_only ? 'FEED SUMMARY ONLY' : Number(row.full_text_word_count)+' full-text words')+'</div>'+
+      '<div class="article-meta">Published: '+esc(row.published_at ? dateLabel(row.published_at)+" "+timeLabel(row.published_at)+" WAT" : "not supplied")+
+      ' · Retrieved: '+esc(row.retrieved_at ? dateLabel(row.retrieved_at)+" "+timeLabel(row.retrieved_at)+" WAT" : "not supplied")+'</div>'+
+      '<p>'+esc(row.match_reason || "Potentially related report; compare the actual event and claims manually.")+'</p>'+
+      '<a href="'+esc(sourceUrl)+'" target="_blank" rel="noopener noreferrer">Open candidate publisher report ↗</a>'+
+      '<h4>Evidence already attached to this story</h4>'+
+      (existing || '<div class="article-meta">No accepted source evidence is attached yet.</div>')+
+      (row.already_linked ? '<div class="article-meta">This article is already linked to this dossier.</div>' : '')+
+      reviewForm+
+      '</article>';
+  }).join("");
+}
+
+async function refreshStoryLinkCandidates() {
+  const status = $("story-candidate-status")?.value || "pending_review";
+  $("story-link-candidate-list").innerHTML = '<div class="empty-state">Loading story-link review queue…</div>';
+  try {
+    const payload = await api("/api/story-link-candidates?status="+encodeURIComponent(status)+"&limit=100");
+    renderStoryLinkCandidates(payload);
+  } catch (error) {
+    $("story-link-candidate-list").innerHTML =
+      '<div class="empty-state">Story-link queue unavailable: '+esc(error.message)+'</div>';
+  }
+}
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".review-story-candidate");
+  if (!button) return;
+  const card = button.closest(".story-candidate-card");
+  const reviewer = card?.querySelector(".candidate-reviewer")?.value.trim() || "";
+  const note = card?.querySelector(".candidate-review-note")?.value.trim() || "";
+  const decision = button.dataset.decision;
+  const role = card?.querySelector(".candidate-evidence-role")?.value || "supporting";
+  const independenceConfirmed = Boolean(card?.querySelector(".candidate-independence-check")?.checked);
+  if (reviewer.length < 2 || note.length < 10) {
+    showToast("Enter the reviewing editor and a meaningful note.");
+    return;
+  }
+  if (decision === "accept" && ["supporting","primary"].includes(role) && !independenceConfirmed) {
+    showToast("Confirm that you checked the original report and publisher independence before accepting supporting evidence.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const result = await api("/api/story-link-candidates/"+encodeURIComponent(button.dataset.candidateId)+"/review",{
+      method:"POST",
+      body:JSON.stringify({
+        decision,
+        reviewed_by:reviewer,
+        review_note:note,
+        evidence_role:role,
+        publisher_independence_confirmed:independenceConfirmed
+      })
+    });
+    showToast(decision === "accept"
+      ? "Evidence linked. The story remains subject to separate editorial approval."
+      : "Candidate rejected; its match will not count as corroboration.");
+    await refresh();
+  } catch (error) {
+    button.disabled = false;
+    showToast("Candidate review was not saved: "+error.message);
+  }
+});
+
+
 async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
       api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
-      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=12")
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=12"),api("/api/story-link-candidates?limit=100")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17], storyCandidates=results[18];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -661,6 +767,7 @@ async function refresh() {
     renderSources(sources);
     renderObservations(observations);
     renderSourceRegistry(registry);
+    renderStoryLinkCandidates(storyCandidates);
     const autonomous = health.autonomous_worker || {};
     const worker = health.worker || {};
     if (autonomous.state === "healthy") {
@@ -1152,3 +1259,7 @@ updateClock();
 setInterval(updateClock,1000);
 refresh();
 setInterval(refresh,60000);
+
+
+$("story-candidate-status")?.addEventListener("change", refreshStoryLinkCandidates);
+$("refresh-story-candidates")?.addEventListener("click", refreshStoryLinkCandidates);
