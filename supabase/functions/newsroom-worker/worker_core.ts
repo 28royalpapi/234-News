@@ -1,3 +1,22 @@
+
+export function missingResearchAssignmentSlugs(
+  occurrenceId: string,
+  requiredDeskSlugs: string[],
+  existingAssignments: Array<{ occurrence_id: string; desk_slug: string }>,
+): string[] {
+  const existing = new Set(
+    existingAssignments
+      .filter(row => row.occurrence_id === occurrenceId)
+      .map(row => row.desk_slug),
+  );
+  const seen = new Set<string>();
+  return requiredDeskSlugs.filter(slug => {
+    if (!slug || seen.has(slug) || existing.has(slug)) return false;
+    seen.add(slug);
+    return true;
+  });
+}
+
 export type FeedCandidate = {
   title: string;
   url: string;
