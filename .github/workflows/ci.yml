@@ -2,7 +2,7 @@ name: 234 Newsroom CI
 
 on:
   push:
-    branches: ["main", "build/**"]
+    branches: ["main", "build/**", "feat/**"]
   pull_request:
     branches: ["main"]
 
