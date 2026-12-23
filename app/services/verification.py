@@ -12,30 +12,82 @@ def _publisher_host(value: str | None) -> str | None:
 
 
 def independent_article_groups(evidence_rows, articles_by_id: dict) -> set[str]:
-    """Count reporting groups, never individual articles from the same publisher.
+    """Count connected reporting groups across publisher domains and syndication IDs.
 
-    Syndicated copies share their syndication-group key. Otherwise the original
-    publisher host is the independence boundary; content hashes are article
-    identities and must not make two articles from one outlet look independent.
+    Two items are the same reporting group if they come from the same publisher
+    domain OR share the same syndication identifier. This is transitive: when
+    two publishers carry one wire report, and one of those publishers adds a
+    second differently labelled wire item, all of those records remain one
+    source group. Content hashes are article identities, not independence keys.
     """
-    groups: set[str] = set()
+    records: list[tuple[str | None, str | None, str | None]] = []
     for evidence in evidence_rows:
-        if getattr(evidence, "evidence_role", "supporting") not in {"supporting", "primary"} or not getattr(evidence, "article_id", None):
+        if (
+            getattr(evidence, "evidence_role", "supporting") not in {"supporting", "primary"}
+            or not getattr(evidence, "article_id", None)
+        ):
             continue
         article = articles_by_id.get(evidence.article_id)
-        if article is None or article.feed_summary:
+        if article is None or getattr(article, "feed_summary", False):
             continue
-        syndication_group = (article.syndication_group or "").strip()
-        if syndication_group:
-            groups.add("syndication:" + syndication_group)
+
+        host = canonical_publisher_host(article) or _publisher_host(
+            getattr(evidence, "source_url", None)
+        )
+        syndication = (getattr(article, "syndication_group", None) or "").strip() or None
+        publisher = (getattr(article, "publisher", None) or "").strip().casefold() or None
+        if not host and not syndication and not publisher:
             continue
-        host = _publisher_host(getattr(evidence, "source_url", None))
+        records.append((host, syndication, publisher))
+
+    parent = list(range(len(records)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        root_left, root_right = find(left), find(right)
+        if root_left != root_right:
+            parent[root_right] = root_left
+
+    seen_hosts: dict[str, int] = {}
+    seen_syndications: dict[str, int] = {}
+    seen_publishers: dict[str, int] = {}
+    for index, (host, syndication, publisher) in enumerate(records):
         if host:
-            groups.add("publisher:" + host)
-            continue
-        publisher = (getattr(article, "publisher", None) or "").strip().lower()
-        if publisher:
-            groups.add("publisher-name:" + publisher)
+            if host in seen_hosts:
+                union(index, seen_hosts[host])
+            else:
+                seen_hosts[host] = index
+        if syndication:
+            if syndication in seen_syndications:
+                union(index, seen_syndications[syndication])
+            else:
+                seen_syndications[syndication] = index
+        if not host and not syndication and publisher:
+            if publisher in seen_publishers:
+                union(index, seen_publishers[publisher])
+            else:
+                seen_publishers[publisher] = index
+
+    components: dict[int, list[tuple[str | None, str | None, str | None]]] = {}
+    for index, record in enumerate(records):
+        components.setdefault(find(index), []).append(record)
+
+    groups: set[str] = set()
+    for component in components.values():
+        syndications = sorted({record[1] for record in component if record[1]})
+        hosts = sorted({record[0] for record in component if record[0]})
+        publishers = sorted({record[2] for record in component if record[2]})
+        if syndications:
+            groups.add("syndication:" + syndications[0])
+        elif hosts:
+            groups.add("publisher:" + hosts[0])
+        elif publishers:
+            groups.add("publisher-name:" + publishers[0])
     return groups
 
 
