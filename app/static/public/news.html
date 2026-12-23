@@ -101,7 +101,8 @@ async function loadCategories(){
 async function loadArticles(reset){
  if(loading||allLoaded)return;loading=true;
  try{
-  const params=new URLSearchParams({hours:"24",limit:String(limit),offset:String(offset)});\n  if(query.length>=2)params.set("q",query);
+  const params=new URLSearchParams({hours:"24",limit:String(limit),offset:String(offset)});
+  if(query.length>=2)params.set("q",query);
   if(selectedCategory)params.set("category",selectedCategory);
   const payload=await getJson("/api/public/articles?"+params.toString());
   const rows=payload.articles||[];
