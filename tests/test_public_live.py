@@ -267,3 +267,35 @@ def test_live_evidence_rejects_feed_summary_as_full_text_evidence():
     assert rows == []
     assert not has_primary
     assert groups == set()
+
+
+
+def test_live_gate_rejects_two_articles_from_same_publisher_with_distinct_wire_ids(monkeypatch):
+    now = datetime.now(timezone.utc)
+    rows = []
+    for article_id, wire in (("one", "wire-one"), ("two", "wire-two")):
+        url = f"https://same-publisher.example/{article_id}"
+        rows.append((
+            SimpleNamespace(story_id="story-1", article_id=article_id,
+                            evidence_role="supporting", source_url=url),
+            SimpleNamespace(
+                id=article_id,
+                published_at=now - timedelta(minutes=3),
+                retrieved_at=now - timedelta(minutes=1),
+                text=("Current full-text reporting with enough details for review. " * 12),
+                feed_summary=False,
+                original_url=url,
+                canonical_url=url,
+                title="A current developing report",
+                publisher="Same Publisher",
+                syndication_group=wire,
+            ),
+            SimpleNamespace(url="https://same-publisher.example/", name="Same Publisher",
+                            authority_level="secondary", source_type="news_publisher"),
+        ))
+    evidence, has_primary, groups = _fresh_evidence(
+        _EvidenceDatabase(rows), SimpleNamespace(id="story-1"), now
+    )
+    assert len(evidence) == 2
+    assert not has_primary
+    assert len(groups) == 1
