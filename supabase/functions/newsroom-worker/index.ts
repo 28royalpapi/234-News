@@ -4,6 +4,7 @@ import {
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
   observationRecordIdFromHash,
+  missingResearchAssignmentSlugs,
   buildResearchTimeline,
   buildVisualCue,
   canonicaliseUrl,
@@ -1193,7 +1194,6 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
   const slots = new Map((slotsResult.data||[]).map(row=>[row.id,row]));
   const existingTaskKeys = new Set((taskResult.data||[]).map(row=>`${row.occurrence_id}|${row.stage}`));
   const existingAssignmentRows = assignmentResult.data||[];
-  const existingAssignmentKeys = new Set(existingAssignmentRows.map(row=>`${row.occurrence_id}|${row.desk_slug}`));
   const missingTasks:any[] = [];
   const missingAssignments:any[] = [];
 
@@ -1232,30 +1232,32 @@ async function ensureUpcomingSchedule(horizonDays = 8): Promise<{
       "Technology & Innovation","Africa & Global Affairs","People & Communities","The Week in Review",
     ];
     const theme = themeNames[weekday] || "General newsroom";
+    const missingDeskSlugs = new Set(
+      missingResearchAssignmentSlugs(occurrence.id, route, existingAssignmentRows),
+    );
     for (const deskSlug of route) {
-      const key = `${occurrence.id}|${deskSlug}`;
-      if (existingAssignmentKeys.has(key)) continue;
-      existingAssignmentKeys.add(key);
+      const existingAssignment = existingAssignmentRows.find(row=>
+        row.occurrence_id===occurrence.id && row.desk_slug===deskSlug
+      );
+      if (existingAssignment) {
+        if (breakingOverride && existingAssignment.status !== "blocked") {
+          const updated = await supabase.from("research_assignments").update({
+            priority:"high",
+            instructions: `BREAKING NEWS OVERRIDE for ${programme.name}: ${occurrence.breaking_news_headline || "Urgent public-interest development"}. Reason: ${occurrence.breaking_news_reason || "Editorial override"}. This takes priority over the scheduled theme. Identify primary evidence, independent source groups, contradictions and context. Do not assume the claim is confirmed.`,
+            due_at:new Date().toISOString(),
+            status:"assigned",
+          }).eq("id",existingAssignment.id);
+          if (updated.error) throw updated.error;
+        }
+        continue;
+      }
+      if (!missingDeskSlugs.has(deskSlug)) continue;
       const weekendMarkets = programme.slug === "markets-money" && weekday >= 5;
       const instructions = breakingOverride
         ? `BREAKING NEWS OVERRIDE for ${programme.name}: ${occurrence.breaking_news_headline || "Urgent public-interest development"}. Reason: ${occurrence.breaking_news_reason || "Editorial override"}. This takes priority over the scheduled theme. Identify primary evidence, independent source groups, contradictions and context. Do not assume the claim is confirmed.`
         : weekendMarkets
           ? `Weekend edition: prepare a weekly market wrap, macroeconomic indicators, corporate announcements and the coming week's outlook. Clearly label closed-market periods and do not present the last traded price as a live quote. Editorial focus: ${theme}.`
           : `Prepare evidence-led research for ${programme.name}. Editorial priority: ${theme}. This theme is a priority, not a restriction; surface material breaking developments outside it.`;
-      const existingAssignment = existingAssignmentRows.find(row=>
-        row.occurrence_id===occurrence.id && row.desk_slug===deskSlug
-      );
-      if (existingAssignment && breakingOverride && existingAssignment.status !== "blocked") {
-        const updated = await supabase.from("research_assignments").update({
-          priority:"high",
-          instructions,
-          due_at:new Date().toISOString(),
-          status:"assigned",
-        }).eq("id",existingAssignment.id);
-        if (updated.error) throw updated.error;
-      }
-      if (existingAssignmentKeys.has(key)) continue;
-      existingAssignmentKeys.add(key);
       missingAssignments.push({
         id:crypto.randomUUID(),
         occurrence_id:occurrence.id,
