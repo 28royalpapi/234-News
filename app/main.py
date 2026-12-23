@@ -22,7 +22,7 @@ from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
 from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
-    ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
+    ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story, StoryLinkCandidate,
     VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationReview,
 )
 from app.services.editorial import resolve_theme
@@ -34,6 +34,7 @@ from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
 from app.services.verification import (
     approval_allowed, independent_article_groups, has_primary_source_evidence,
+    shares_reporting_group, canonical_publisher_host,
 )
 from app.services.visual_rights import validate_visual_clearance
 from app.services.observation_review import (
@@ -864,6 +865,272 @@ class EvidenceCreate(BaseModel):
     independent_source_key: str | None = None
     evidence_role: str = "supporting"
     article_id: str | None = None
+
+
+class StoryLinkCandidateReview(BaseModel):
+    decision: str = Field(pattern=r"^(accept|reject)$")
+    reviewed_by: str = Field(min_length=2, max_length=180)
+    review_note: str = Field(min_length=10, max_length=3000)
+    evidence_role: str = Field(default="supporting", pattern=r"^(supporting|primary|context|contradictory)$")
+    publisher_independence_confirmed: bool = False
+
+
+@app.get("/api/story-link-candidates", dependencies=[Depends(require_operator)])
+def list_story_link_candidates(
+    status: str = Query(default="pending_review", pattern=r"^(pending_review|accepted|rejected|all)$"),
+    limit: int = Query(default=100, ge=1, le=300),
+    db: Session = Depends(get_db),
+):
+    query = (
+        db.query(StoryLinkCandidate, Story, Article, Source)
+        .join(Story, Story.id == StoryLinkCandidate.candidate_story_id)
+        .join(Article, Article.id == StoryLinkCandidate.candidate_article_id)
+        .join(Source, Source.id == Article.source_id)
+    )
+    if status != "all":
+        query = query.filter(StoryLinkCandidate.status == status)
+    rows = query.order_by(
+        StoryLinkCandidate.match_score.desc(),
+        StoryLinkCandidate.created_at.desc(),
+    ).limit(limit).all()
+
+    story_ids = list({story.id for _candidate, story, _article, _source in rows})
+    existing_by_story: dict[str, list[dict]] = {}
+    if story_ids:
+        evidence_rows = (
+            db.query(Evidence, Article, Source)
+            .join(Article, Article.id == Evidence.article_id)
+            .join(Source, Source.id == Article.source_id)
+            .filter(Evidence.story_id.in_(story_ids))
+            .order_by(Evidence.created_at.desc())
+            .all()
+        )
+        for evidence, article, source in evidence_rows:
+            existing_by_story.setdefault(evidence.story_id, []).append({
+                "evidence_id": evidence.id,
+                "article_id": article.id,
+                "title": article.title,
+                "publisher": article.publisher or source.name,
+                "source_url": evidence.source_url,
+                "publisher_host": canonical_publisher_host(article),
+                "syndication_group": article.syndication_group,
+                "evidence_role": evidence.evidence_role,
+                "feed_summary": bool(article.feed_summary),
+            })
+
+    output = []
+    for candidate, story, article, source in rows:
+        word_count = len((article.text or "").split())
+        primary = (
+            source.authority_level in {"primary", "regulator"}
+            or source.source_type in {"primary_institution", "regulator"}
+        )
+        output.append({
+            "id": candidate.id,
+            "story_id": story.id,
+            "story_headline": story.headline,
+            "story_verification_status": story.verification_status,
+            "story_editorial_status": story.editorial_status,
+            "article_id": article.id,
+            "article_title": article.title,
+            "publisher": article.publisher or source.name,
+            "source_name": source.name,
+            "source_authority": source.authority_level,
+            "source_type": source.source_type,
+            "source_url": article.original_url or article.canonical_url,
+            "publisher_host": canonical_publisher_host(article),
+            "published_at": article.published_at.isoformat() if article.published_at else None,
+            "retrieved_at": article.retrieved_at.isoformat() if article.retrieved_at else None,
+            "feed_summary_only": bool(article.feed_summary),
+            "full_text_word_count": word_count,
+            "is_primary_source": primary,
+            "syndication_group": article.syndication_group,
+            "match_score": float(candidate.match_score or 0),
+            "match_reason": candidate.match_reason,
+            "status": candidate.status,
+            "reviewed_by": candidate.reviewed_by,
+            "reviewed_at": candidate.reviewed_at.isoformat() if candidate.reviewed_at else None,
+            "review_note": candidate.review_note,
+            "created_at": candidate.created_at.isoformat() if candidate.created_at else None,
+            "already_linked": any(
+                item["article_id"] == article.id
+                for item in existing_by_story.get(story.id, [])
+            ),
+            "existing_reporting": existing_by_story.get(story.id, []),
+        })
+    return {"count": len(output), "candidates": output}
+
+
+@app.post("/api/story-link-candidates/{candidate_id}/review", dependencies=[Depends(require_operator)])
+def review_story_link_candidate(
+    candidate_id: str,
+    payload: StoryLinkCandidateReview,
+    db: Session = Depends(get_db),
+):
+    candidate = db.query(StoryLinkCandidate).filter(
+        StoryLinkCandidate.id == candidate_id
+    ).with_for_update().first()
+    if candidate is None:
+        raise HTTPException(404, "Story-link candidate not found")
+    if candidate.status != "pending_review":
+        raise HTTPException(409, "This candidate has already been reviewed.")
+
+    story = db.query(Story).filter(Story.id == candidate.candidate_story_id).first()
+    article = db.query(Article).filter(Article.id == candidate.candidate_article_id).first()
+    if story is None or article is None:
+        raise HTTPException(409, "Candidate story or article no longer exists.")
+    source = db.query(Source).filter(Source.id == article.source_id).first()
+    if source is None:
+        raise HTTPException(409, "Candidate article has no registered publisher.")
+    reviewer = payload.reviewed_by.strip()
+    note = payload.review_note.strip()
+    existing_candidate_evidence = db.query(Evidence).filter(
+        Evidence.story_id == story.id,
+        Evidence.article_id == article.id,
+    ).first()
+
+    if payload.decision == "reject":
+        if existing_candidate_evidence and existing_candidate_evidence.evidence_role == "candidate_link":
+            existing_candidate_evidence.evidence_role = "rejected_candidate"
+        candidate.status = "rejected"
+        candidate.reviewed_by = reviewer
+        candidate.reviewed_at = datetime.now(timezone.utc)
+        candidate.review_note = note
+        db.add(EditorialDecision(
+            story_id=story.id,
+            decision="story_link_reject",
+            editor_name=reviewer,
+            reason="Rejected article/story match candidate " + candidate.id + ". " + note,
+        ))
+        db.commit()
+        return {
+            "reviewed": True,
+            "decision": "rejected",
+            "story_id": story.id,
+            "story_verification_status": story.verification_status,
+            "editorial_approval_still_required": True,
+        }
+
+    if article.feed_summary:
+        raise HTTPException(409, "A feed headline/summary cannot be accepted as supporting evidence.")
+    if len((article.text or "").split()) < 60:
+        raise HTTPException(409, "The article needs at least 60 words of retrieved full text.")
+    if not (article.original_url or article.canonical_url):
+        raise HTTPException(409, "The candidate article has no usable original source URL.")
+
+    is_primary = (
+        source.authority_level in {"primary", "regulator"}
+        or source.source_type in {"primary_institution", "regulator"}
+    )
+    role = payload.evidence_role
+    if role == "primary" and not is_primary:
+        raise HTTPException(409, "Only a registered primary institution or regulator can be recorded as primary evidence.")
+
+    existing_rows = (
+        db.query(Evidence, Article, Source)
+        .join(Article, Article.id == Evidence.article_id)
+        .join(Source, Source.id == Article.source_id)
+        .filter(Evidence.story_id == story.id)
+        .all()
+    )
+    accepted_existing = [
+        (existing_evidence, existing_article, existing_source)
+        for existing_evidence, existing_article, existing_source in existing_rows
+        if existing_evidence.evidence_role in {"supporting", "primary"}
+        and existing_evidence.article_id != article.id
+        and not existing_article.feed_summary
+        and len((existing_article.text or "").split()) >= 60
+    ]
+    if role in {"supporting", "primary"}:
+        if not payload.publisher_independence_confirmed:
+            raise HTTPException(
+                422,
+                "The editor must explicitly confirm that this is independent original reporting, not a copied or syndicated article.",
+            )
+        for _existing_evidence, existing_article, _existing_source in accepted_existing:
+            if shares_reporting_group(article, existing_article):
+                raise HTTPException(
+                    409,
+                    "This candidate shares a publisher or syndication group with evidence already attached to the story.",
+                )
+
+    source_url = article.original_url or article.canonical_url
+    evidence = existing_candidate_evidence
+    if evidence is None:
+        evidence = Evidence(
+            story_id=story.id,
+            article_id=article.id,
+            claim_text=story.headline,
+            evidence_excerpt=(article.text or "")[:1200],
+            source_url=source_url,
+            evidence_role=role,
+            independent_source_key=(
+                "syndication:" + article.syndication_group
+                if article.syndication_group
+                else "publisher:" + (canonical_publisher_host(article) or source.name.lower())
+            ),
+        )
+        db.add(evidence)
+    else:
+        evidence.evidence_role = role
+        evidence.source_url = source_url
+        evidence.evidence_excerpt = (article.text or "")[:1200]
+        evidence.independent_source_key = (
+            "syndication:" + article.syndication_group
+            if article.syndication_group
+            else "publisher:" + (canonical_publisher_host(article) or source.name.lower())
+        )
+
+    candidate.status = "accepted"
+    candidate.reviewed_by = reviewer
+    candidate.reviewed_at = datetime.now(timezone.utc)
+    candidate.review_note = note
+
+    db.flush()
+    all_rows = (
+        db.query(Evidence, Article, Source)
+        .join(Article, Article.id == Evidence.article_id)
+        .join(Source, Source.id == Article.source_id)
+        .filter(Evidence.story_id == story.id)
+        .all()
+    )
+    articles_by_id = {row.id: row for _ev, row, _src in all_rows}
+    sources_by_id = {row.id: row for _ev, _article, row in all_rows}
+    all_evidence = [ev for ev, _article, _src in all_rows]
+    groups = independent_article_groups(all_evidence, articles_by_id)
+    has_primary = has_primary_source_evidence(all_evidence, articles_by_id, sources_by_id)
+
+    if role == "contradictory":
+        story.verification_status = "disputed"
+    elif role in {"supporting", "primary"}:
+        if has_primary:
+            story.verification_status = "confirmed_by_primary_evidence"
+        elif len(groups) >= 2:
+            story.verification_status = "corroborated"
+        else:
+            story.verification_status = "developing"
+    story.editorial_status = "needs_review"
+    story.requires_editorial_review = True
+
+    db.add(EditorialDecision(
+        story_id=story.id,
+        decision="story_link_accept",
+        editor_name=reviewer,
+        reason=(
+            "Candidate " + candidate.id + " accepted as " + role + ". "
+            "Publisher independence was explicitly reviewed. Editorial note: " + note
+        ),
+    ))
+    db.commit()
+    return {
+        "reviewed": True,
+        "decision": "accepted",
+        "evidence_linked": True,
+        "independent_source_groups": len(groups),
+        "primary_evidence_present": has_primary,
+        "verification_status": story.verification_status,
+        "editorial_approval_still_required": True,
+    }
 
 
 @app.get("/api/stories", dependencies=[Depends(require_operator)])
