@@ -23,7 +23,7 @@ from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
+    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
 )
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
@@ -35,6 +35,7 @@ from app.services.ollama import generate_occurrence_briefs, generate_rundown_nar
 from app.services.verification import (
     approval_allowed, independent_article_groups, has_primary_source_evidence,
 )
+from app.services.visual_rights import validate_visual_clearance
 from app.public_api import router as public_router
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import (
@@ -1905,14 +1906,11 @@ class VisualAssetCreate(BaseModel):
 
 @app.post("/api/visual-assets", dependencies=[Depends(require_operator)])
 def create_visual_asset(payload: VisualAssetCreate, db: Session = Depends(get_db)):
-    approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
     if payload.reuse_approved:
-        if payload.licence_status not in approved_licences:
-            raise HTTPException(409, "An unknown or restricted licence cannot be cleared for broadcast")
-        if not payload.source_page_url or not payload.attribution_requirements.strip():
-            raise HTTPException(409, "Rights clearance requires a reviewable source page and documented attribution terms")
-        if payload.licence_status != "permission_granted" and not payload.license_url:
-            raise HTTPException(409, "A reusable licence URL is required before rights clearance")
+        raise HTTPException(
+            409,
+            "New visual candidates cannot be pre-cleared. Use the explicit rights-review endpoint after inspecting the original file page.",
+        )
     if payload.story_id and not db.query(Story).filter(Story.id == payload.story_id).first():
         raise HTTPException(404, "Story not found")
     asset = VisualAsset(**payload.model_dump())
@@ -1945,21 +1943,19 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
     updates = payload.model_dump(exclude_unset=True)
     if updates.get("story_id") and not db.query(Story).filter(Story.id == updates["story_id"]).first():
         raise HTTPException(404, "Story not found")
-    resulting = {
-        "licence_status": updates.get("licence_status", asset.licence_status),
-        "reuse_approved": updates.get("reuse_approved", asset.reuse_approved),
-        "source_page_url": updates.get("source_page_url", asset.source_page_url),
-        "license_url": updates.get("license_url", asset.license_url),
-        "attribution_requirements": updates.get("attribution_requirements", asset.attribution_requirements),
-    }
-    if resulting["reuse_approved"]:
-        approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
-        if resulting["licence_status"] not in approved_licences:
-            raise HTTPException(409, "An unknown or restricted licence cannot be cleared for broadcast")
-        if not resulting["source_page_url"] or not (resulting["attribution_requirements"] or "").strip():
-            raise HTTPException(409, "Rights clearance requires a reviewable source page and documented attribution terms")
-        if resulting["licence_status"] != "permission_granted" and not resulting["license_url"]:
-            raise HTTPException(409, "A reusable licence URL is required before rights clearance")
+    if updates.get("reuse_approved") is True:
+        raise HTTPException(
+            409,
+            "Use the explicit visual review endpoint with reviewer identity and completed rights checks.",
+        )
+    rights_metadata_changed = any(key in updates for key in (
+        "source_page_url", "license_url", "licence_status", "attribution_requirements"
+    ))
+    revoke_previous_clearance = bool(asset.reuse_approved and (
+        rights_metadata_changed or updates.get("reuse_approved") is False
+    ))
+    if revoke_previous_clearance:
+        updates["reuse_approved"] = False
     if updates.get("illustrative_only") is False:
         creator = updates.get("creator", asset.creator)
         location = updates.get("location", asset.location)
@@ -1968,13 +1964,121 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
             raise HTTPException(409, "Non-illustrative event media requires creator, location, event publication date and source-page provenance")
     for key, value in updates.items():
         setattr(asset, key, value)
+    if revoke_previous_clearance:
+        db.add(VisualAssetRightsReview(
+            visual_asset_id=asset.id,
+            reviewer="system",
+            decision="revoked",
+            licence_status=asset.licence_status,
+            source_page_url=asset.source_page_url,
+            license_url=asset.license_url,
+            attribution_requirements=asset.attribution_requirements or "",
+            illustrative_only=bool(asset.illustrative_only),
+            review_note="Previous reuse clearance revoked because rights metadata changed or an editor explicitly removed approval.",
+        ))
     db.commit()
     return {
         "updated": True, "id": asset.id,
         "reuse_approved": asset.reuse_approved,
         "illustrative_only": asset.illustrative_only,
         "licence_status": asset.licence_status,
+        "rights_clearance_revoked": revoke_previous_clearance,
     }
+
+
+
+class VisualAssetReviewRequest(BaseModel):
+    decision: str = Field(default="approve", pattern=r"^(approve|reject)$")
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    source_page_checked: bool = False
+    licence_checked: bool = False
+    attribution_checked: bool = False
+    event_relevance_checked: bool = False
+    event_date_checked_or_unavailable: bool = False
+    notes: str = Field(min_length=8, max_length=3000)
+
+
+@app.post("/api/visual-assets/{asset_id}/review", dependencies=[Depends(require_operator)])
+def review_visual_asset(
+    asset_id: str,
+    payload: VisualAssetReviewRequest,
+    db: Session = Depends(get_db),
+):
+    asset = db.query(VisualAsset).filter(VisualAsset.id == asset_id).first()
+    if asset is None:
+        raise HTTPException(404, "Visual asset not found")
+
+    checks = {
+        "source_page_checked": payload.source_page_checked,
+        "licence_checked": payload.licence_checked,
+        "attribution_checked": payload.attribution_checked,
+        "event_relevance_checked": payload.event_relevance_checked,
+        "event_date_checked_or_unavailable": payload.event_date_checked_or_unavailable,
+    }
+    if payload.decision == "approve":
+        try:
+            validate_visual_clearance(asset, checks)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        asset.reuse_approved = True
+        decision = "cleared"
+    else:
+        asset.reuse_approved = False
+        decision = "rejected"
+
+    review = VisualAssetRightsReview(
+        visual_asset_id=asset.id,
+        reviewer=payload.reviewer_name.strip(),
+        decision=decision,
+        licence_status=asset.licence_status,
+        source_page_url=asset.source_page_url,
+        license_url=asset.license_url,
+        attribution_requirements=asset.attribution_requirements or "",
+        illustrative_only=bool(asset.illustrative_only),
+        review_note=payload.notes.strip(),
+        **checks,
+    )
+    db.add(review)
+    db.commit()
+    db.refresh(review)
+    return {
+        "review_id": review.id,
+        "asset_id": asset.id,
+        "decision": decision,
+        "reuse_approved": asset.reuse_approved,
+        "illustrative_only": asset.illustrative_only,
+        "message": (
+            "Reuse rights reviewed. Illustrative media remains labelled illustrative."
+            if asset.reuse_approved and asset.illustrative_only
+            else "Review recorded; no automatic event-authenticity claim is made."
+        ),
+    }
+
+
+@app.get("/api/visual-assets/{asset_id}/review-history", dependencies=[Depends(require_operator)])
+def visual_asset_review_history(asset_id: str, db: Session = Depends(get_db)):
+    if not db.query(VisualAsset).filter(VisualAsset.id == asset_id).first():
+        raise HTTPException(404, "Visual asset not found")
+    rows = db.query(VisualAssetRightsReview).filter(
+        VisualAssetRightsReview.visual_asset_id == asset_id
+    ).order_by(VisualAssetRightsReview.created_at.desc()).all()
+    return [{
+        "id": row.id,
+        "reviewer": row.reviewer,
+        "decision": row.decision,
+        "licence_status": row.licence_status,
+        "source_page_url": row.source_page_url,
+        "license_url": row.license_url,
+        "attribution_requirements": row.attribution_requirements,
+        "illustrative_only": row.illustrative_only,
+        "source_page_checked": row.source_page_checked,
+        "licence_checked": row.licence_checked,
+        "attribution_checked": row.attribution_checked,
+        "event_relevance_checked": row.event_relevance_checked,
+        "event_date_checked_or_unavailable": row.event_date_checked_or_unavailable,
+        "review_note": row.review_note,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
 
 
 
