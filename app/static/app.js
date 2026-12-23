@@ -471,28 +471,146 @@ function renderSources(data) {
 }
 function renderObservations(rows) {
   if (!rows.length) {
-    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. Recorded figures will show their source time and freshness classification here.</div>';
+    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. Recorded figures will show their source time, freshness and editorial verification status here.</div>';
     return;
   }
+  const normalizeValue = value => {
+    const raw = String(value ?? "").replace(/,/g,"").replace(/[₦$]/g,"").replace(/\s/g,"").replace(/%$/,"");
+    const number = Number(raw);
+    return Number.isFinite(number) ? number : null;
+  };
   $("data-observations").innerHTML = rows.map(row => {
     const freshness = row.freshness || {};
     const label = row.freshness_classification || freshness.classification || "timestamp_unknown";
     const warning = ["stale","delayed","timestamp_unknown","future_timestamp_review"].includes(label);
     const source = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
-    return '<article class="article-item">'+
-      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+'</div>'+
+    const value = normalizeValue(row.value);
+    const corroborators = row.is_primary_source ? [] : rows.filter(candidate =>
+      candidate.id !== row.id &&
+      candidate.source_id !== row.source_id &&
+      candidate.publisher_host !== row.publisher_host &&
+      candidate.metric_name === row.metric_name &&
+      String(candidate.unit || "").trim().toLowerCase() === String(row.unit || "").trim().toLowerCase() &&
+      String(candidate.reference_period || "").trim().toLowerCase() === String(row.reference_period || "").trim().toLowerCase() &&
+      value !== null && normalizeValue(candidate.value) === value &&
+      candidate.source_url_matches_registered_source
+    );
+    const sourceReady = row.source_url_matches_registered_source && value !== null &&
+      Boolean(String(row.unit || "").trim()) && Boolean(String(row.reference_period || "").trim());
+    const canVerify = sourceReady && (row.is_primary_source || corroborators.length > 0);
+    const decisionLabel = row.review_status === "verified" ? "VERIFIED BY EDITOR" :
+      row.review_status === "review_recorded_not_verified" ? "REVIEW RECORDED · NOT VERIFIED" :
+      "AWAITING EDITORIAL VERIFICATION";
+    const corroboratorSelect = row.is_primary_source ? '' :
+      '<label>Matching independent observation<select class="observation-corroborator" data-observation-id="'+esc(row.id)+'"><option value="">Select another publisher report</option>'+
+      corroborators.map(candidate=>'<option value="'+esc(candidate.id)+'">'+esc(candidate.source)+' — '+esc(candidate.value)+' '+esc(candidate.unit||"")+' · '+esc(candidate.reference_period||"")+'</option>').join("")+
+      '</select></label><label><input class="observation-check-corroborator" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the second publisher page and confirmed the same value, unit and reference period.</label>';
+    return '<article class="article-item observation-card" data-observation-id="'+esc(row.id)+'">'+
+      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+' · '+(row.is_primary_source ? "registered primary source" : "secondary source")+'</div>'+
       '<strong>'+esc(row.metric_name)+': '+esc(row.value)+' '+esc(row.unit || "")+'</strong>'+
       (row.reference_period ? '<div class="article-meta">Reference period: '+esc(row.reference_period)+'</div>' : '')+
       '<div class="article-meta">Published: '+esc(row.publication_timestamp ? dateLabel(row.publication_timestamp)+" "+timeLabel(row.publication_timestamp)+" WAT" : "not supplied")+
       ' · Retrieved: '+esc(dateLabel(row.retrieval_timestamp)+" "+timeLabel(row.retrieval_timestamp)+" WAT")+
       (row.verification_timestamp ? ' · Verified: '+esc(dateLabel(row.verification_timestamp)+" "+timeLabel(row.verification_timestamp)+" WAT") : '')+
       '</div>'+
-      '<div class="article-meta">'+(warning ? 'Review warning · ' : '')+
+      '<div class="article-meta">'+(warning ? 'Freshness warning · ' : '')+
       'Age: '+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Number(freshness.age_minutes)+" minutes")+
       ' · freshness window '+Number(row.freshness_window_minutes)+' minutes · reported delay '+Number(row.reported_delay_minutes)+' minutes</div>'+
-      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a></article>';
+      '<div class="article-meta"><strong>'+decisionLabel+'</strong>'+
+      (row.latest_reviewer ? ' · latest reviewer '+esc(row.latest_reviewer) : '')+
+      (row.latest_review_timestamp ? ' · '+esc(dateLabel(row.latest_review_timestamp)+" "+timeLabel(row.latest_review_timestamp)+" WAT") : '')+
+      ' · '+Number(row.review_history_count||0)+' review(s)</div>'+
+      (row.latest_review_note ? '<div class="article-meta">Latest review note: '+esc(row.latest_review_note)+'</div>' : '')+
+      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a>'+
+      '<details class="observation-review"><summary>Review and verify this observation</summary>'+
+      '<label>Reviewing editor<input class="observation-reviewer" data-observation-id="'+esc(row.id)+'" type="text" maxlength="180" placeholder="Editor name"></label>'+
+      '<label><input class="observation-check-source" data-observation-id="'+esc(row.id)+'" type="checkbox"> I opened the registered source page and checked the reported value.</label>'+
+      '<label><input class="observation-check-metric" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the metric label and definition.</label>'+
+      '<label><input class="observation-check-unit" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the unit and scale.</label>'+
+      '<label><input class="observation-check-period" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the reference period.</label>'+
+      corroboratorSelect+
+      '<label>Review note<textarea class="observation-review-note" data-observation-id="'+esc(row.id)+'" rows="2" maxlength="3000" placeholder="Record the pages and values compared, any caveats or why the figure was rejected."></textarea></label>'+
+      '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="verify" type="button" '+(canVerify ? "" : "disabled")+' title="'+(canVerify ? "Record a verified observation" : "Registered source, numeric value, unit, period and independent corroboration are required")+'">Verify observation</button>'+
+      '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="reject" type="button">Reject observation</button></details>'+
+      '<details class="observation-history"><summary>View audit history</summary><button class="button button-secondary load-observation-history" type="button" data-observation-id="'+esc(row.id)+'">Load review history</button><div class="observation-history-output"></div></details>'+
+      '</article>';
   }).join("");
 }
+
+
+document.addEventListener("click", async (event) => {
+  const reviewButton = event.target.closest(".review-observation");
+  if (reviewButton) {
+    const card = reviewButton.closest(".observation-card");
+    const observationId = reviewButton.dataset.observationId;
+    const reviewerName = card?.querySelector(".observation-reviewer")?.value.trim() || "";
+    const reviewNote = card?.querySelector(".observation-review-note")?.value.trim() || "";
+    const decision = reviewButton.dataset.decision;
+    const corroboratingId = card?.querySelector(".observation-corroborator")?.value || "";
+    const payload = {
+      decision,
+      reviewer_name:reviewerName,
+      source_page_checked:Boolean(card?.querySelector(".observation-check-source")?.checked),
+      metric_label_checked:Boolean(card?.querySelector(".observation-check-metric")?.checked),
+      unit_checked:Boolean(card?.querySelector(".observation-check-unit")?.checked),
+      reference_period_checked:Boolean(card?.querySelector(".observation-check-period")?.checked),
+      corroborating_source_checked:Boolean(card?.querySelector(".observation-check-corroborator")?.checked),
+      corroborating_observation_id:corroboratingId || null,
+      review_note:reviewNote
+    };
+    if (reviewerName.length < 2 || reviewNote.length < 8) {
+      showToast("Enter the editor's name and a meaningful review note.");
+      return;
+    }
+    if (decision === "verify" && [
+      payload.source_page_checked,payload.metric_label_checked,
+      payload.unit_checked,payload.reference_period_checked
+    ].some(value=>!value)) {
+      showToast("Complete all four source/value checks before verifying.");
+      return;
+    }
+    if (decision === "verify" && !card?.querySelector(".observation-corroborator") &&
+        card?.querySelector(".observation-card") === null) {
+      showToast("This observation has no eligible source verification path.");
+      return;
+    }
+    if (decision === "verify" && card?.querySelector(".observation-corroborator") &&
+        (!corroboratingId || !payload.corroborating_source_checked)) {
+      showToast("Select and check the independent publisher observation before verifying.");
+      return;
+    }
+    reviewButton.disabled = true;
+    try {
+      const result = await api("/api/observations/"+encodeURIComponent(observationId)+"/review",{
+        method:"POST",body:JSON.stringify(payload)
+      });
+      showToast(result.verified ? "Observation verified and audit recorded." : "Rejection recorded; dependent verifications may have been revoked.");
+      await refresh();
+    } catch (error) {
+      reviewButton.disabled = false;
+      showToast("Observation review was not saved: "+error.message);
+    }
+    return;
+  }
+
+  const historyButton = event.target.closest(".load-observation-history");
+  if (historyButton) {
+    const card = historyButton.closest(".observation-card");
+    const output = card?.querySelector(".observation-history-output");
+    if (!output) return;
+    historyButton.disabled = true;
+    try {
+      const rows = await api("/api/observations/"+encodeURIComponent(historyButton.dataset.observationId)+"/review-history");
+      output.innerHTML = rows.length ? rows.map(row =>
+        '<div class="article-meta">'+esc(row.decision.toUpperCase())+' · '+esc(row.reviewer_name)+' · '+esc(row.created_at)+'<br>'+esc(row.review_note)+'</div>'
+      ).join("") : '<div class="article-meta">No review history recorded.</div>';
+    } catch(error) {
+      output.textContent = "Review history unavailable: "+error.message;
+    } finally {
+      historyButton.disabled = false;
+    }
+  }
+});
 
 function renderSourceRegistry(rows) {
   if (!rows.length) {
