@@ -440,6 +440,28 @@ class RundownSegment(Base):
     editorial_status: Mapped[str] = mapped_column(String(40), default="needs_research")
 
 
+class RundownEditorialReview(Base):
+    __tablename__ = "rundown_editorial_reviews"
+    __table_args__ = (
+        Index("ix_rundown_editorial_reviews_rundown_created", "rundown_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    rundown_id: Mapped[str] = mapped_column(
+        ForeignKey("rundowns.id", ondelete="CASCADE")
+    )
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    timing_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    script_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    source_evidence_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    visual_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    guest_booking_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text)
+    blockers: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class CrawlEvent(Base):
     __tablename__ = "crawl_events"
 
