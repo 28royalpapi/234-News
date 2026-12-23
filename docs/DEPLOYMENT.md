@@ -126,6 +126,18 @@ RSS/Atom and sitemap discovery are used before browser fallback. The SearXNG and
 
 Virtual presenters, voice synthesis, live interviews and social publishing remain intentionally outside this phase.
 
+
+### Editorial review of broadcast visuals and structured figures
+
+Before an image or video is reused in a broadcast, an editor must inspect its original source page, licence terms, attribution, story relevance and the media/event date (or explicitly record that the date is unavailable). Submit the decision through `POST /api/visual-assets/{asset_id}/review`. A decision is auditable; direct API updates cannot set `reuse_approved=true`. Changing licence/source/attribution metadata after approval revokes that clearance. Reuse permission is not proof that a picture depicts the event: illustrative assets remain labelled illustrative.
+
+For structured numbers and observations, `GET /api/observations` shows publisher, source URL, publication/retrieval timestamps, freshness and review status. Use `POST /api/observations/{observation_id}/review` to record the editor and checks. Verification is limited to a single numeric value with unit and reference period, and the source URL must match its registered publisher. A registered primary institution/regulator may verify its own observation. Secondary reporting requires an exact matching numeric observation from another registered publisher, with the same metric, unit and reference period. All decisions are retained in a review history. The old no-payload `/verify` endpoint returns a conflict and cannot bypass the checks.
+
+Apply the following additive migrations during the backend release:
+- `supabase/migrations/202612230001_visual_asset_rights_review_audit.sql`
+- `supabase/migrations/202612230002_source_observation_review_audit.sql`
+- `supabase/migrations/202612230003_observation_provenance_fields.sql`
+
 ### Public latest-news reader
 
 The public reader at /news presents source-reported items whose publication timestamp falls within the selected recent window and whose retrieval timestamp is recent. The default public page uses a 24-hour window, category filtering and headline/body/publisher search. It labels feed-summary-only records separately and links readers to the original publisher. It does not present an article as a verified or ongoing event. The homepage shows a three-item latest-report preview. Older or stale material is excluded from the current reader feed rather than passed off as current.
