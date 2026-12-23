@@ -104,6 +104,7 @@ def test_live_evidence_uses_publisher_domains_and_returns_them_safely():
 
     def row(story_id, url, publisher, syndication_group=None):
         article = SimpleNamespace(
+            id=story_id,
             published_at=now - timedelta(minutes=4),
             retrieved_at=now - timedelta(minutes=1),
             text=("Current full article reporting with sufficient detail. " * 12),
@@ -150,6 +151,7 @@ def test_live_evidence_counts_syndicated_copies_as_one_reporting_group():
             SimpleNamespace(story_id="story-1", article_id=article_id,
                             evidence_role="supporting"),
             SimpleNamespace(
+                id=article_id,
                 published_at=now - timedelta(minutes=3),
                 retrieved_at=now - timedelta(minutes=1),
                 text=("A sufficiently long report about the same syndicated development. " * 10),
