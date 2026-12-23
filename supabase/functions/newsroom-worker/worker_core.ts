@@ -16,6 +16,24 @@ export function missingResearchAssignmentSlugs(
   });
 }
 
+/**
+ * Prevent a scheduled editorial task from being recorded as complete when
+ * the schedule has not supplied any research desks. Archival-only work is
+ * allowed to proceed without assignments.
+ */
+export function assertResearchAssignmentsPresent(
+  stage: string,
+  assignments: Array<{ desk_slug: string }> | null | undefined,
+): void {
+  if (stage === "AFTER_BROADCAST") return;
+  const hasDesk = (assignments || []).some(row => Boolean(String(row?.desk_slug || "").trim()));
+  if (!hasDesk) {
+    throw new Error(
+      `Research task ${stage} has no desk assignments; refusing to mark an empty research run complete.`,
+    );
+  }
+}
+
 export type FeedCandidate = {
   title: string;
   url: string;
