@@ -127,6 +127,14 @@ RSS/Atom and sitemap discovery are used before browser fallback. The SearXNG and
 Virtual presenters, voice synthesis, live interviews and social publishing remain intentionally outside this phase.
 
 
+### Related-report candidate review
+
+The operator dashboard has a story-link review queue. A similarity score is only a suggestion to an editor. Before accepting a supporting/primary report, inspect the proposed article and the evidence already attached to the story. The backend requires an explicit independence acknowledgement and blocks feed summaries, short/incomplete extracts, registered-source host duplicates and known syndicated copies. Primary-role evidence is restricted to registered primary institutions/regulators. Context and contradictory evidence are stored under their own roles and do not count as independent support.
+
+Accepting a candidate updates the evidence dossier and recomputes its verification state, but always leaves the story at `needs_review`; it does not publish or editorially approve the story. Rejections are attributed to a named editor and preserved in the candidate and editorial-decision history. The review queue is available at `GET /api/story-link-candidates` and decisions are submitted to `POST /api/story-link-candidates/{candidate_id}/review`.
+
+Apply `supabase/migrations/202612230004_story_link_candidate_review.sql` as part of the backend release.
+
 ### Editorial review of broadcast visuals and structured figures
 
 Before an image or video is reused in a broadcast, an editor must inspect its original source page, licence terms, attribution, story relevance and the media/event date (or explicitly record that the date is unavailable). Submit the decision through `POST /api/visual-assets/{asset_id}/review`. A decision is auditable; direct API updates cannot set `reuse_approved=true`. Changing licence/source/attribution metadata after approval revokes that clearance. Reuse permission is not proof that a picture depicts the event: illustrative assets remain labelled illustrative.
