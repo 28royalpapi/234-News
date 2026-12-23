@@ -171,3 +171,99 @@ def test_live_evidence_counts_syndicated_copies_as_one_reporting_group():
     assert len(evidence) == 2
     assert not has_primary
     assert groups == {"syndication:wire-shared-article"}
+
+
+
+def test_live_gate_rejects_a_single_secondary_reporting_group(monkeypatch):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(
+        "app.public_api._fresh_evidence",
+        lambda _db, _story, _now: ([{"url": "https://one.example/report"}], False,
+                                    {"publisher:one.example"}),
+    )
+    story = SimpleNamespace(
+        editorial_status="approved",
+        verification_status="corroborated",
+        event_at=now - timedelta(minutes=3),
+    )
+    allowed, evidence, reason = _live_gate(None, story, now)
+    assert not allowed
+    assert evidence
+    assert "two independent" in reason.lower()
+
+
+def test_live_gate_rejects_event_start_in_the_future(monkeypatch):
+    now = datetime.now(timezone.utc)
+    story = SimpleNamespace(
+        editorial_status="approved",
+        verification_status="confirmed_by_primary_evidence",
+        event_at=now + timedelta(minutes=10),
+    )
+    allowed, evidence, reason = _live_gate(None, story, now)
+    assert not allowed
+    assert not evidence
+    assert "future" in reason.lower()
+
+
+def test_live_evidence_rejects_old_publication_even_when_recently_retrieved():
+    now = datetime.now(timezone.utc)
+    article = SimpleNamespace(
+        published_at=now - timedelta(minutes=61),
+        retrieved_at=now - timedelta(minutes=1),
+        text=("A full report with enough text to pass the body length rule. " * 8),
+        feed_summary=False,
+        original_url="https://publisher.example/old-report",
+        canonical_url="https://publisher.example/old-report",
+        title="Old report",
+        publisher="Publisher",
+        syndication_group=None,
+    )
+    source = SimpleNamespace(
+        url="https://publisher.example/",
+        name="Publisher",
+        authority_level="secondary",
+        source_type="news_publisher",
+    )
+    evidence = SimpleNamespace(
+        story_id="story-1", article_id="article-1", evidence_role="supporting"
+    )
+    rows, has_primary, groups = _fresh_evidence(
+        _EvidenceDatabase([(evidence, article, source)]),
+        SimpleNamespace(id="story-1"),
+        now,
+    )
+    assert rows == []
+    assert not has_primary
+    assert groups == set()
+
+
+def test_live_evidence_rejects_feed_summary_as_full_text_evidence():
+    now = datetime.now(timezone.utc)
+    article = SimpleNamespace(
+        published_at=now - timedelta(minutes=2),
+        retrieved_at=now - timedelta(minutes=1),
+        text=("A sufficiently long feed description, not a full article. " * 8),
+        feed_summary=True,
+        original_url="https://publisher.example/feed-item",
+        canonical_url="https://publisher.example/feed-item",
+        title="Feed-only report",
+        publisher="Publisher",
+        syndication_group=None,
+    )
+    source = SimpleNamespace(
+        url="https://publisher.example/",
+        name="Publisher",
+        authority_level="secondary",
+        source_type="news_publisher",
+    )
+    evidence = SimpleNamespace(
+        story_id="story-1", article_id="article-1", evidence_role="supporting"
+    )
+    rows, has_primary, groups = _fresh_evidence(
+        _EvidenceDatabase([(evidence, article, source)]),
+        SimpleNamespace(id="story-1"),
+        now,
+    )
+    assert rows == []
+    assert not has_primary
+    assert groups == set()
