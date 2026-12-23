@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
+  assertResearchAssignmentsPresent,
   boundedRetryDelayMs,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
@@ -1308,6 +1309,7 @@ async function runTask(task: Task): Promise<{sources:number;articles:number;find
   const {data:assignments,error:assignmentError} = await supabase.from("research_assignments")
     .select("*").eq("occurrence_id",occurrence.id);
   if (assignmentError) throw assignmentError;
+  assertResearchAssignmentsPresent(task.stage, assignments || []);
   let sources = 0, articles = 0, findings = 0, briefs = 0, visuals = 0, rundown = false, archive = false;
 
   if (task.stage !== "AFTER_BROADCAST") {
