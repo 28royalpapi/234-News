@@ -116,6 +116,7 @@ jobs:
               public_home = client.get("/")
               assert public_home.status_code == 200
               assert "News moves." in public_home.text
+              assert "Fresh reports." in public_home.text
               assert client.get("/operator").status_code == 200
               assert 'id="weekly-timetable"' in client.get("/operator").text
               live_desk = client.get("/operator/live")
