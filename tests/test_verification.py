@@ -19,7 +19,7 @@ def test_corroboration_counts_two_full_independent_groups_only():
         "a3": SimpleNamespace(syndication_group="publisher-2", content_hash="h3", feed_summary=False),
         "feed": SimpleNamespace(syndication_group="feed-3", content_hash="h4", feed_summary=True),
     }
-    assert independent_article_groups(evidence, articles) == {"wire-1", "publisher-2"}
+    assert independent_article_groups(evidence, articles) == {"syndication:wire-1", "syndication:publisher-2"}
 
 
 def test_primary_confirmation_rejects_feed_summary_only():
