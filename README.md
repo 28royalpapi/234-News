@@ -76,3 +76,12 @@ Retrieved articles can be proposed as related reports for an existing story doss
 A candidate is linked through `POST /api/story-link-candidates/{candidate_id}/review`. Supporting/primary acceptance requires an editor to confirm that the original reporting was inspected and is independent. The API rejects feed summaries, incomplete text, same-publisher matches and known syndicated copies. Only a registered primary institution/regulator can be classified as primary evidence. Context and contradictory roles remain distinct and do not count as corroboration. Every decision is attributed to a named editor; accepting evidence updates verification status but leaves the dossier in `needs_review` for the separate editorial approval decision.
 
 The schema migration is `supabase/migrations/202612230004_story_link_candidate_review.sql`.
+
+
+### Rundown readiness and editorial approval
+
+The operator dashboard can run a programme-level preflight using `GET /api/rundowns/{rundown_id}/readiness`. It checks total segment timing, presenter narration against word targets, transition instructions, full-text article references linked to a verified story, event-specific rights-cleared visual assets, and confirmed/consented/technically ready guests for interview or discussion segments.
+
+An editor records a named decision through `POST /api/rundowns/{rundown_id}/review`. Approval is blocked unless preflight is clear and the timing, script, source-evidence, visual-rights and guest-booking checks have all been explicitly confirmed. Blocked decisions are retained with their blockers in `rundown_editorial_reviews`. Review history is available at `GET /api/rundowns/{rundown_id}/review-history`.
+
+Editorial approval is not a broadcast-start signal. The API deliberately returns `broadcast_ready: false`; a real studio feed, final technical checks and transmission control remain separate.
