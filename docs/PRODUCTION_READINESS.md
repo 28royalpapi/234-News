@@ -53,6 +53,7 @@ Do not announce 234 News as a functioning live newsroom until every P0 item is c
 - Live declaration requires an approved and verified dossier, current full-text evidence, independent reporting groups or eligible primary evidence, event start time, and editor confirmation.
 - Live declarations expire after five minutes and are revalidated on public reads.
 - Story-link review and visual-rights review are human-audited workflows.
+- Rundown readiness preflight, named approve/hold/reject decisions, blocker audit history, and operator controls are implemented on this feature branch; production migration, release and real programme acceptance remain outstanding.
 - Existing operator dashboard remains at /operator.
 
 ## Evidence required before marking an item complete
