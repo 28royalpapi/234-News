@@ -88,15 +88,17 @@ jobs:
           assert "/api/source-health" in paths
           assert "/api/observations/{observation_id}/review" in paths
           assert "/api/observations/{observation_id}/review-history" in paths
+          assert "/api/story-link-candidates" in paths
+          assert "/api/story-link-candidates/{candidate_id}/review" in paths
 
           dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
           dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
           for panel_id in ("weekly-timetable", "pipeline", "rundowns", "archives",
-                           "story-dossiers", "briefs", "findings", "visuals", "sources"):
+                           "story-dossiers", "story-link-candidates", "briefs", "findings", "visuals", "sources"):
               assert f'id="{panel_id}"' in dashboard_html
           for renderer in ("renderWeeklyTimetable", "renderResearchPipeline",
                            "renderRundowns", "renderArchives", "renderSavedVisualAssets",
-                           "renderSelectedDossier"):
+                           "renderSelectedDossier", "renderStoryLinkCandidates"):
               assert "update-story-verification" in dashboard_js
               assert "record-story-correction" in dashboard_js
               assert "save-rundown-segment" in dashboard_js
@@ -131,6 +133,9 @@ jobs:
               assert "Live event" in live_event_page.text
               public_config = client.get("/api/public/config")
               assert public_config.status_code == 200
+              candidate_queue = client.get("/api/story-link-candidates?status=pending_review&limit=5")
+              assert candidate_queue.status_code == 200, candidate_queue.text
+              assert "candidates" in candidate_queue.json()
               assert public_config.json()["brand"] == "234 News"
               assert client.get("/api/public/live").json()["stories"] == []
               assert len(client.get("/api/public/schedule").json()) == 91
