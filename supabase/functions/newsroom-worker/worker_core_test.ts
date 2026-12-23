@@ -3,6 +3,7 @@ import {
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
   observationRecordIdFromHash,
+  missingResearchAssignmentSlugs,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk, segmentDurations, stripHtml,
@@ -228,4 +229,29 @@ Deno.test("observation record identifiers are stable and fit the database UUID c
   let rejected = false;
   try { observationRecordIdFromHash("abc123"); } catch { rejected = true; }
   if (!rejected) throw new Error("Short hashes must be rejected");
+});
+
+
+
+Deno.test("programme schedule repairs missing desk assignments without duplicating existing desks", () => {
+  const missing = missingResearchAssignmentSlugs(
+    "occurrence-a",
+    ["politics", "economy", "sports", "politics"],
+    [
+      { occurrence_id: "occurrence-a", desk_slug: "politics" },
+      { occurrence_id: "occurrence-b", desk_slug: "economy" },
+    ],
+  );
+  if (JSON.stringify(missing) !== JSON.stringify(["economy", "sports"])) {
+    throw new Error("Incorrect missing desk assignment plan: " + JSON.stringify(missing));
+  }
+  const none = missingResearchAssignmentSlugs(
+    "occurrence-a",
+    ["politics", "economy"],
+    [
+      { occurrence_id: "occurrence-a", desk_slug: "politics" },
+      { occurrence_id: "occurrence-a", desk_slug: "economy" },
+    ],
+  );
+  if (none.length !== 0) throw new Error("Existing desk assignments were duplicated");
 });
