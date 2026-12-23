@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 PUBLIC_DIR = Path(__file__).resolve().parents[1] / "app" / "static" / "public"
-SCRIPT_PATTERN = re.compile(r"<script(?:\\s[^>]*)?>([\\s\\S]*?)</script>", re.IGNORECASE)
+SCRIPT_PATTERN = re.compile(r"<script(?:\s[^>]*)?>([\s\S]*?)</script>", re.IGNORECASE)
 
 
 def main() -> int:
@@ -30,7 +30,7 @@ def main() -> int:
                 )
                 if result.returncode:
                     raise SystemExit(
-                        f"JavaScript syntax error in {html_file.name} script {index}:\\n"
+                        f"JavaScript syntax error in {html_file.name} script {index}:\n"
                         f"{result.stdout}{result.stderr}"
                     )
                 checked += 1
