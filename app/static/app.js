@@ -258,6 +258,36 @@ function renderSelectedArchive(archive) {
     '<h4>Visual media rights</h4>'+(media || '<div class="article-meta">No visual assets archived.</div>')+
     '<details><summary>Show full archive JSON</summary><pre class="archive-json">'+esc(JSON.stringify(snapshot,null,2))+'</pre></details></div>';
 }
+function visualRightsReviewForm(assetId) {
+  return '<details class="visual-rights-review"><summary>Record broadcast-use review</summary>'+
+    '<label>Reviewing editor<input class="visual-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
+    '<label><input class="visual-check-source" type="checkbox"> I opened and checked the original source page.</label>'+
+    '<label><input class="visual-check-licence" type="checkbox"> I checked the applicable licence and its reuse conditions.</label>'+
+    '<label><input class="visual-check-attribution" type="checkbox"> I checked creator credit and attribution requirements.</label>'+
+    '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
+    '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
+    '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
+    '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(assetId)+'" type="button">Approve reuse with attribution</button>'+
+    '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(assetId)+'" type="button">Reject reuse</button></details>';
+}
+
+function canRightsReview(row) {
+  const page = String(row.source_page_url || "");
+  const licenceUrl = String(row.license_url || "");
+  const reusable = ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status);
+  let commonsPublicDomain = false;
+  try {
+    const parsed = new URL(page);
+    commonsPublicDomain = row.licence_status === "public_domain" &&
+      parsed.protocol === "https:" &&
+      parsed.hostname === "commons.wikimedia.org" &&
+      parsed.pathname.startsWith("/wiki/File:");
+  } catch {}
+  return reusable && page.startsWith("https://") &&
+    (Boolean(licenceUrl) || row.licence_status === "permission_granted" || commonsPublicDomain) &&
+    Boolean(String(row.attribution_requirements || "").trim());
+}
+
 function renderSavedVisualAssets(rows) {
   if (!rows.length) {
     $("saved-visual-assets").innerHTML = '<div class="empty-state compact">No saved media candidates yet.</div>';
@@ -270,11 +300,6 @@ function renderSavedVisualAssets(rows) {
     const preview = isStill && file.startsWith("https://upload.wikimedia.org/")
       ? '<img loading="lazy" src="'+esc(file)+'" alt="'+esc(row.description || "Media candidate")+'">'
       : '<div class="media-type-label">'+esc(row.media_type || "media")+'</div>';
-    const canReview = Boolean(
-      row.source_page_url && row.attribution_requirements &&
-      (row.license_url || row.licence_status === "permission_granted") &&
-      ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status)
-    );
     return '<article class="media-candidate">'+preview+
       '<div class="media-candidate-body">'+
       '<a href="'+esc(page)+'" target="_blank" rel="noopener noreferrer">'+esc(row.story_headline || row.description || "Visual candidate")+'</a>'+
@@ -286,12 +311,11 @@ function renderSavedVisualAssets(rows) {
       '<p>'+esc(row.relevance || "")+'</p>'+
       '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">Licence details</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
-        (canReview ? '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.id)+'">I reviewed these rights — clear</button>' :
+        (canRightsReview(row) ? visualRightsReviewForm(row.id) :
           '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
   }).join("");
 }
-
 
 function renderResearchPipeline(rows) {
   if (!rows.length) {
@@ -597,7 +621,7 @@ function renderVisualCandidates(rows) {
       '<p><a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
         (row.source_page_url && row.attribution_requirements && (row.license_url || row.licence_status === "permission_granted") && ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status) ?
-          '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.asset_id)+'">I reviewed these rights — clear</button>' :
+          visualRightsReviewForm(row.asset_id) :
           '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
   }).join("");
@@ -605,23 +629,42 @@ function renderVisualCandidates(rows) {
 
 
 document.addEventListener("click", async (event) => {
-  const button = event.target.closest(".approve-visual");
+  const button = event.target.closest(".review-visual");
   if (!button) return;
-  const assetId = button.dataset.assetId;
+  const card = button.closest(".media-candidate");
+  const reviewerName = card?.querySelector(".visual-reviewer")?.value.trim() || "";
+  const notes = card?.querySelector(".visual-review-notes")?.value.trim() || "";
+  const payload = {
+    decision:button.dataset.decision,
+    reviewer_name:reviewerName,
+    source_page_checked:Boolean(card?.querySelector(".visual-check-source")?.checked),
+    licence_checked:Boolean(card?.querySelector(".visual-check-licence")?.checked),
+    attribution_checked:Boolean(card?.querySelector(".visual-check-attribution")?.checked),
+    event_relevance_checked:Boolean(card?.querySelector(".visual-check-relevance")?.checked),
+    event_date_checked_or_unavailable:Boolean(card?.querySelector(".visual-check-date")?.checked),
+    notes
+  };
+  if (reviewerName.length < 2 || notes.length < 8) {
+    showToast("Enter the editor's name and record the reason for this review.");
+    return;
+  }
+  if (payload.decision === "approve" && [
+    payload.source_page_checked,payload.licence_checked,payload.attribution_checked,
+    payload.event_relevance_checked,payload.event_date_checked_or_unavailable
+  ].some(value=>!value)) {
+    showToast("Complete all five rights and relevance checks before approving reuse.");
+    return;
+  }
   button.disabled = true;
-  button.textContent = "Saving review…";
   try {
-    const result = await api("/api/visual-assets/"+encodeURIComponent(assetId), {
-      method: "PATCH",
-      body: JSON.stringify({reuse_approved:true})
+    const result = await api("/api/visual-assets/"+encodeURIComponent(button.dataset.assetId)+"/review",{
+      method:"POST",body:JSON.stringify(payload)
     });
-    button.textContent = result.reuse_approved ? "Rights cleared" : "Not cleared";
-    showToast("Rights review saved. Event authenticity still requires separate editorial confirmation.");
+    showToast(result.message || "Visual review recorded.");
     await refresh();
   } catch (error) {
     button.disabled = false;
-    button.textContent = "I reviewed these rights — clear";
-    showToast("Rights could not be cleared: "+error.message);
+    showToast("Visual review was not saved: "+error.message);
   }
 });
 
