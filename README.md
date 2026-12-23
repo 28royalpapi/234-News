@@ -66,3 +66,13 @@ Migrations:
 - `supabase/migrations/202612230001_visual_asset_rights_review_audit.sql`
 - `supabase/migrations/202612230002_source_observation_review_audit.sql`
 - `supabase/migrations/202612230003_observation_provenance_fields.sql`
+
+
+
+### Human story-link review queue
+
+Retrieved articles can be proposed as related reports for an existing story dossier. The public similarity score is only a discovery hint. Operators can inspect the candidate publisher, publication/retrieval dates, full-text availability and the evidence already attached to the dossier through `GET /api/story-link-candidates`.
+
+A candidate is linked through `POST /api/story-link-candidates/{candidate_id}/review`. Supporting/primary acceptance requires an editor to confirm that the original reporting was inspected and is independent. The API rejects feed summaries, incomplete text, same-publisher matches and known syndicated copies. Only a registered primary institution/regulator can be classified as primary evidence. Context and contradictory roles remain distinct and do not count as corroboration. Every decision is attributed to a named editor; accepting evidence updates verification status but leaves the dossier in `needs_review` for the separate editorial approval decision.
+
+The schema migration is `supabase/migrations/202612230004_story_link_candidate_review.sql`.
