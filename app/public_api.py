@@ -256,9 +256,10 @@ def public_articles(
     q: str | None = Query(default=None, min_length=2, max_length=120),
     hours: int = Query(default=24, ge=1, le=168),
     limit: int = Query(default=24, ge=1, le=60),
+    offset: int = Query(default=0, ge=0, le=2000),
     db: Session = Depends(get_db),
 ):
-    rows = _public_articles_query(db, category, q, hours).limit(limit).all()
+    rows = _public_articles_query(db, category, q, hours).offset(offset).limit(limit).all()
     return {
         "as_of": utc_now().isoformat(),
         "window_hours": hours,
@@ -296,7 +297,7 @@ def public_article_detail(article_id: str, db: Session = Depends(get_db)):
         .filter(
             Article.id == article_id,
             Article.published_at.isnot(None),
-            Article.published_at >= now - timedelta(hours=168),
+            Article.published_at >= now - timedelta(hours=24),
             Article.published_at <= now + timedelta(minutes=5),
             Article.retrieved_at >= now - timedelta(hours=24),
             Article.retrieved_at <= now + timedelta(minutes=5),
