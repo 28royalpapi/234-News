@@ -1,4 +1,5 @@
 import {
+  assertResearchAssignmentsPresent,
   boundedRetryDelayMs,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
@@ -254,4 +255,31 @@ Deno.test("programme schedule repairs missing desk assignments without duplicati
     ],
   );
   if (none.length !== 0) throw new Error("Existing desk assignments were duplicated");
+});
+
+
+Deno.test("scheduled research cannot complete without desk assignments", () => {
+  const researchStages = [
+    "T_MINUS_24H",
+    "T_MINUS_6H",
+    "T_MINUS_2H",
+    "T_MINUS_30M",
+    "ON_AIR",
+    "ON_AIR_UPDATE_010",
+    "BREAKING_NEWS_OVERRIDE",
+  ];
+  for (const stage of researchStages) {
+    let blocked = false;
+    try {
+      assertResearchAssignmentsPresent(stage, []);
+    } catch (error) {
+      blocked = String(error).includes("has no desk assignments");
+    }
+    if (!blocked) throw new Error(stage + " was allowed to complete with no assignments");
+  }
+  assertResearchAssignmentsPresent("T_MINUS_24H", [
+    {desk_slug:"nigerian-politics"},
+  ]);
+  // Archival capture is allowed to proceed when an occurrence has no desk rows.
+  assertResearchAssignmentsPresent("AFTER_BROADCAST", []);
 });
