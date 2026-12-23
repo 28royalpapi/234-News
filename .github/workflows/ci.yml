@@ -86,6 +86,9 @@ jobs:
           assert "/api/archives" in paths
           assert "/api/archives/{archive_id}" in paths
           assert "/api/rundowns" in paths
+          assert "/api/rundowns/{rundown_id}/readiness" in paths
+          assert "/api/rundowns/{rundown_id}/review" in paths
+          assert "/api/rundowns/{rundown_id}/review-history" in paths
           assert "/api/visual-assets" in paths
           assert "/api/source-health" in paths
           assert "/api/observations/{observation_id}/review" in paths
@@ -99,7 +102,7 @@ jobs:
                            "story-dossiers", "story-link-candidates", "briefs", "findings", "visuals", "sources"):
               assert f'id="{panel_id}"' in dashboard_html
           for renderer in ("renderWeeklyTimetable", "renderResearchPipeline",
-                           "renderRundowns", "renderArchives", "renderSavedVisualAssets",
+                           "renderRundowns", "renderRundownReadiness", "renderArchives", "renderSavedVisualAssets",
                            "renderSelectedDossier", "renderStoryLinkCandidates"):
               assert "update-story-verification" in dashboard_js
               assert "record-story-correction" in dashboard_js
