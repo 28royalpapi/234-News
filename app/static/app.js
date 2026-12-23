@@ -505,7 +505,7 @@ function renderObservations(rows) {
       '<label>Matching independent observation<select class="observation-corroborator" data-observation-id="'+esc(row.id)+'"><option value="">Select another publisher report</option>'+
       corroborators.map(candidate=>'<option value="'+esc(candidate.id)+'">'+esc(candidate.source)+' — '+esc(candidate.value)+' '+esc(candidate.unit||"")+' · '+esc(candidate.reference_period||"")+'</option>').join("")+
       '</select></label><label><input class="observation-check-corroborator" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the second publisher page and confirmed the same value, unit and reference period.</label>';
-    return '<article class="article-item observation-card" data-observation-id="'+esc(row.id)+'">'+
+    return '<article class="article-item observation-card" data-observation-id="'+esc(row.id)+'" data-primary-source="'+(row.is_primary_source ? "true" : "false")+'">'+
       '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+' · '+(row.is_primary_source ? "registered primary source" : "secondary source")+'</div>'+
       '<strong>'+esc(row.metric_name)+': '+esc(row.value)+' '+esc(row.unit || "")+'</strong>'+
       (row.reference_period ? '<div class="article-meta">Reference period: '+esc(row.reference_period)+'</div>' : '')+
@@ -569,12 +569,8 @@ document.addEventListener("click", async (event) => {
       showToast("Complete all four source/value checks before verifying.");
       return;
     }
-    if (decision === "verify" && !card?.querySelector(".observation-corroborator") &&
-        card?.querySelector(".observation-card") === null) {
-      showToast("This observation has no eligible source verification path.");
-      return;
-    }
-    if (decision === "verify" && card?.querySelector(".observation-corroborator") &&
+    const isPrimarySource = card?.dataset.primarySource === "true";
+    if (decision === "verify" && !isPrimarySource &&
         (!corroboratingId || !payload.corroborating_source_checked)) {
       showToast("Select and check the independent publisher observation before verifying.");
       return;
