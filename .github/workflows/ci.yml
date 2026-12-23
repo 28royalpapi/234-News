@@ -36,6 +36,8 @@ jobs:
         run: pytest -q
       - name: Validate dashboard JavaScript
         run: node --check app/static/app.js
+      - name: Validate all public website JavaScript
+        run: python scripts/check_public_js.py
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
