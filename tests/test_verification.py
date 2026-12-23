@@ -106,3 +106,56 @@ def test_syndicated_copies_are_one_group_even_when_published_on_different_domain
     assert independent_article_groups(evidence, articles) == {
         "syndication:wire-original-123"
     }
+
+
+
+def test_same_publisher_with_different_syndication_ids_is_still_one_group():
+    evidence = [
+        SimpleNamespace(article_id="first", evidence_role="supporting"),
+        SimpleNamespace(article_id="second", evidence_role="supporting"),
+        SimpleNamespace(article_id="third", evidence_role="supporting"),
+    ]
+    articles = {
+        "first": SimpleNamespace(
+            original_url="https://publisher-a.example/first",
+            syndication_group="wire-one",
+            feed_summary=False,
+        ),
+        "second": SimpleNamespace(
+            original_url="https://publisher-a.example/second",
+            syndication_group="wire-two",
+            feed_summary=False,
+        ),
+        "third": SimpleNamespace(
+            original_url="https://publisher-b.example/third",
+            syndication_group="wire-two",
+            feed_summary=False,
+        ),
+    }
+    assert len(independent_article_groups(evidence, articles)) == 1
+
+
+def test_connected_publisher_and_syndication_relationships_are_transitive():
+    evidence = [
+        SimpleNamespace(article_id="a1", evidence_role="supporting"),
+        SimpleNamespace(article_id="a2", evidence_role="supporting"),
+        SimpleNamespace(article_id="b1", evidence_role="supporting"),
+    ]
+    articles = {
+        "a1": SimpleNamespace(
+            original_url="https://publisher-a.example/one",
+            syndication_group="wire-one",
+            feed_summary=False,
+        ),
+        "a2": SimpleNamespace(
+            original_url="https://publisher-a.example/two",
+            syndication_group="wire-two",
+            feed_summary=False,
+        ),
+        "b1": SimpleNamespace(
+            original_url="https://publisher-b.example/three",
+            syndication_group="wire-two",
+            feed_summary=False,
+        ),
+    }
+    assert len(independent_article_groups(evidence, articles)) == 1
