@@ -125,6 +125,13 @@ jobs:
               assert public_home.status_code == 200
               assert "News moves." in public_home.text
               assert "Fresh reports." in public_home.text
+              public_news = client.get("/news")
+              assert public_news.status_code == 200
+              assert "latest reports" in public_news.text.lower()
+              assert client.get("/category/politics").status_code == 200
+              public_article_page = client.get("/article/ci-example")
+              assert public_article_page.status_code == 200
+              assert "SOURCE REPORT" in public_article_page.text
               assert client.get("/operator").status_code == 200
               assert 'id="weekly-timetable"' in client.get("/operator").text
               live_desk = client.get("/operator/live")
