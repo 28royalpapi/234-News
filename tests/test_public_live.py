@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from app.public_api import _live_gate, _status_active
+from app.public_api import _fresh_evidence, _live_gate, _status_active
 
 
 def test_live_status_expires_without_a_fresh_recheck():
@@ -74,3 +74,100 @@ def test_live_gate_rejects_unapproved_story_even_when_fresh_evidence_exists(monk
     assert not allowed
     assert not evidence
     assert "editor" in reason.lower()
+
+
+
+class _EvidenceQuery:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def join(self, *_args, **_kwargs):
+        return self
+
+    def filter(self, *_args, **_kwargs):
+        return self
+
+    def all(self):
+        return self.rows
+
+
+class _EvidenceDatabase:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def query(self, *_args, **_kwargs):
+        return _EvidenceQuery(self.rows)
+
+
+def test_live_evidence_uses_publisher_domains_and_returns_them_safely():
+    now = datetime.now(timezone.utc)
+
+    def row(story_id, url, publisher, syndication_group=None):
+        article = SimpleNamespace(
+            published_at=now - timedelta(minutes=4),
+            retrieved_at=now - timedelta(minutes=1),
+            text=("Current full article reporting with sufficient detail. " * 12),
+            feed_summary=False,
+            original_url=url,
+            canonical_url=url,
+            title=publisher + " reports current development",
+            publisher=publisher,
+            syndication_group=syndication_group,
+            content_hash=story_id + "-hash",
+            title_signature=story_id + "-title",
+        )
+        source = SimpleNamespace(
+            url=url,
+            name=publisher,
+            authority_level="secondary",
+            source_type="news_publisher",
+        )
+        evidence = SimpleNamespace(story_id=story_id, article_id=story_id,
+                                   evidence_role="supporting")
+        return evidence, article, source
+
+    rows = [
+        row("one", "https://www.publisher-a.example/one", "Publisher A"),
+        row("two", "https://publisher-a.example/two", "Publisher A"),
+        row("three", "https://publisher-b.example/three", "Publisher B"),
+    ]
+    story = SimpleNamespace(id="story-1")
+    evidence, has_primary, groups = _fresh_evidence(
+        _EvidenceDatabase(rows), story, now
+    )
+    assert len(evidence) == 3
+    assert not has_primary
+    assert groups == {"publisher:publisher-a.example", "publisher:publisher-b.example"}
+    assert evidence[0]["host"] == "publisher-a.example"
+
+
+def test_live_evidence_counts_syndicated_copies_as_one_reporting_group():
+    now = datetime.now(timezone.utc)
+    rows = []
+    for article_id, domain in (("one", "publisher-a.example"), ("two", "publisher-b.example")):
+        url = "https://" + domain + "/story"
+        rows.append((
+            SimpleNamespace(story_id="story-1", article_id=article_id,
+                            evidence_role="supporting"),
+            SimpleNamespace(
+                published_at=now - timedelta(minutes=3),
+                retrieved_at=now - timedelta(minutes=1),
+                text=("A sufficiently long report about the same syndicated development. " * 10),
+                feed_summary=False,
+                original_url=url,
+                canonical_url=url,
+                title="Same syndicated story",
+                publisher=domain,
+                syndication_group="wire-shared-article",
+                content_hash=article_id,
+                title_signature=article_id,
+            ),
+            SimpleNamespace(url=url, name=domain, authority_level="secondary",
+                            source_type="news_publisher"),
+        ))
+    evidence, has_primary, groups = _fresh_evidence(
+        _EvidenceDatabase(rows), SimpleNamespace(id="story-1"), now
+    )
+    assert len(evidence) == 2
+    assert not has_primary
+    assert groups == {"syndication:wire-shared-article"}
