@@ -103,6 +103,8 @@ class SourceObservation(Base):
     reference_period: Mapped[str | None] = mapped_column(String(180), nullable=True)
     source_url: Mapped[str] = mapped_column(String(1500))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    publication_timestamp_precision: Mapped[str] = mapped_column(String(16), default="timestamp")
+    ingestion_method: Mapped[str] = mapped_column(String(32), default="unknown")
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     freshness_window_minutes: Mapped[int] = mapped_column(Integer, default=1440)
@@ -110,6 +112,30 @@ class SourceObservation(Base):
     freshness_classification: Mapped[str] = mapped_column(
         String(40), default="timestamp_unknown"
     )
+
+
+class SourceObservationReview(Base):
+    __tablename__ = "source_observation_reviews"
+    __table_args__ = (
+        Index("ix_source_observation_reviews_observation", "observation_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    observation_id: Mapped[str] = mapped_column(
+        ForeignKey("source_observations.id", ondelete="CASCADE")
+    )
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(20))
+    source_page_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    metric_label_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    unit_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    reference_period_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    corroborating_source_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    corroborating_observation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("source_observations.id", ondelete="SET NULL"), nullable=True
+    )
+    review_note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Article(Base):
