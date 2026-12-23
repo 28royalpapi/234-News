@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import (
@@ -1466,26 +1467,35 @@ def _assess_rundown_in_database(
     )
     interview_ready = False
     if needs_guest:
-        interview_ready = bool(db.execute(text("""
-            SELECT EXISTS (
-                SELECT 1
-                FROM interviews i
-                WHERE i.occurrence_id = :occurrence_id
-                  AND i.status = 'confirmed'
-                  AND i.editorial_approved IS TRUE
-                  AND i.technical_ready IS TRUE
-                  AND EXISTS (
+        try:
+            interview_ready = bool(db.execute(text("""
+                SELECT EXISTS (
                     SELECT 1
-                    FROM interview_guests ig
-                    JOIN recording_consents rc
-                      ON rc.interview_id = ig.interview_id
-                     AND rc.guest_id = ig.guest_id
-                     AND rc.consent_status = 'granted'
-                    WHERE ig.interview_id = i.id
-                      AND ig.confirmation_status = 'confirmed'
-                  )
-            )
-        """), {"occurrence_id": rundown.occurrence_id}).scalar())
+                    FROM interviews i
+                    WHERE i.occurrence_id = :occurrence_id
+                      AND i.status = 'confirmed'
+                      AND i.editorial_approved IS TRUE
+                      AND i.technical_ready IS TRUE
+                      AND i.confirmed_start_at IS NOT NULL
+                      AND EXISTS (
+                        SELECT 1
+                        FROM interview_guests ig
+                        JOIN recording_consents rc
+                          ON rc.interview_id = ig.interview_id
+                         AND rc.guest_id = ig.guest_id
+                         AND rc.consent_status = 'granted'
+                         AND rc.withdrawn_at IS NULL
+                        WHERE ig.interview_id = i.id
+                          AND ig.confirmation_status = 'confirmed'
+                      )
+                )
+            """), {"occurrence_id": rundown.occurrence_id}).scalar())
+        except SQLAlchemyError:
+            # Local databases may not yet have the guest/interview migrations.
+            # Fail closed: a promised interview cannot become ready on missing
+            # consent or booking tables, and the operator receives a blocker.
+            db.rollback()
+            interview_ready = False
 
     return assess_rundown_readiness(
         rundown,
