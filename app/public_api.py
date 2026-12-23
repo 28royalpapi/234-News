@@ -7,7 +7,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -133,9 +133,13 @@ def _fresh_evidence(
             continue
 
         article_url = article.original_url or article.canonical_url
-        group = article.syndication_group or article.content_hash or article.title_signature
-        if group:
-            groups.add(str(group))
+        host = _source_host(article_url) or _source_host(source.url)
+        if article.syndication_group:
+            groups.add("syndication:" + str(article.syndication_group))
+        elif host:
+            groups.add("publisher:" + host)
+        else:
+            groups.add("publisher:" + source.name.strip().lower())
 
         primary_source = (
             source.authority_level in {"primary", "regulator"}
@@ -195,6 +199,114 @@ def _status_active(status: StoryLiveStatus, now: datetime) -> bool:
         and checked >= now - timedelta(minutes=LIVE_RECHECK_MINUTES)
         and expires > now
     )
+
+
+def _public_article_payload(article: Article, source: Source) -> dict:
+    body = (article.text or "").strip()
+    summary = " ".join(body.split())[:280]
+    return {
+        "id": article.id,
+        "title": article.title,
+        "publisher": article.publisher or source.name,
+        "source_name": source.name,
+        "source_category": source.category,
+        "source_url": article.original_url or article.canonical_url,
+        "published_at": as_utc(article.published_at).isoformat() if article.published_at else None,
+        "retrieved_at": as_utc(article.retrieved_at).isoformat(),
+        "summary": summary,
+        "feed_summary_only": bool(article.feed_summary),
+        "status": "source_reported_unverified",
+    }
+
+
+def _public_articles_query(
+    db: Session,
+    category: str | None,
+    query: str | None,
+    hours: int,
+):
+    now = utc_now()
+    statement = (
+        db.query(Article, Source)
+        .join(Source, Source.id == Article.source_id)
+        .filter(
+            Article.published_at.isnot(None),
+            Article.published_at >= now - timedelta(hours=hours),
+            Article.published_at <= now + timedelta(minutes=5),
+            Article.retrieved_at >= now - timedelta(hours=24),
+            Article.retrieved_at <= now + timedelta(minutes=5),
+        )
+    )
+    if category:
+        statement = statement.filter(Source.category == category.strip().lower())
+    if query:
+        term = f"%{query.strip()}%"
+        statement = statement.filter(
+            Article.title.ilike(term)
+            | Article.text.ilike(term)
+            | Article.publisher.ilike(term)
+            | Source.name.ilike(term)
+        )
+    return statement.order_by(Article.published_at.desc(), Article.retrieved_at.desc())
+
+
+@router.get("/api/public/articles")
+def public_articles(
+    category: str | None = Query(default=None, min_length=2, max_length=80),
+    q: str | None = Query(default=None, min_length=2, max_length=120),
+    hours: int = Query(default=24, ge=1, le=168),
+    limit: int = Query(default=24, ge=1, le=60),
+    db: Session = Depends(get_db),
+):
+    rows = _public_articles_query(db, category, q, hours).limit(limit).all()
+    return {
+        "as_of": utc_now().isoformat(),
+        "window_hours": hours,
+        "count": len(rows),
+        "articles": [_public_article_payload(article, source) for article, source in rows],
+    }
+
+
+@router.get("/api/public/news-categories")
+def public_news_categories(db: Session = Depends(get_db)):
+    now = utc_now()
+    rows = (
+        db.query(Source.category)
+        .join(Article, Article.source_id == Source.id)
+        .filter(
+            Article.published_at.isnot(None),
+            Article.published_at >= now - timedelta(hours=24),
+            Article.published_at <= now + timedelta(minutes=5),
+            Article.retrieved_at >= now - timedelta(hours=24),
+            Article.retrieved_at <= now + timedelta(minutes=5),
+        )
+        .distinct()
+        .order_by(Source.category)
+        .all()
+    )
+    return {"categories": [row[0] for row in rows if row[0]]}
+
+
+@router.get("/api/public/articles/{article_id}")
+def public_article_detail(article_id: str, db: Session = Depends(get_db)):
+    now = utc_now()
+    row = (
+        db.query(Article, Source)
+        .join(Source, Source.id == Article.source_id)
+        .filter(
+            Article.id == article_id,
+            Article.published_at.isnot(None),
+            Article.published_at >= now - timedelta(hours=168),
+            Article.published_at <= now + timedelta(minutes=5),
+            Article.retrieved_at >= now - timedelta(hours=24),
+            Article.retrieved_at <= now + timedelta(minutes=5),
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(404, "This report is outside the current public news window.")
+    article, source = row
+    return _public_article_payload(article, source)
 
 
 @router.get("/api/public/config")
