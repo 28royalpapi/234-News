@@ -198,3 +198,19 @@ class PresenterVoiceReview(Base):
     voice_identity_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     review_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PresenterAvatarReview(Base):
+    __tablename__ = "presenter_avatar_reviews"
+    __table_args__ = (Index("ix_presenter_avatar_reviews_profile", "presenter_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    presenter_id: Mapped[str] = mapped_column(ForeignKey("presenter_profiles.id", ondelete="CASCADE"))
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    original_synthetic_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    usage_rights_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    no_real_person_clone_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    visual_quality_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
