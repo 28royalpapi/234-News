@@ -268,7 +268,7 @@ def publish_release(release_id: str, requested_by: str = Query(min_length=2, max
         "release_id": row.id,
         "status": row.status,
         "jobs": jobs,
-        "not_configured": sorted({"x", "facebook", "instagram"} - enabled_social)
+        "not_configured": sorted({"facebook", "instagram", "tiktok"} - enabled_social)
             + ([] if youtube_oauth_configured() else ["youtube"]),
     }
 
