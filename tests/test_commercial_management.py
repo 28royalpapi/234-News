@@ -6,6 +6,8 @@ from app.commercial_models import (
     CampaignDeal,
     CampaignPlacement,
     CampaignDelivery,
+    CampaignDealReview,
+    CampaignPlacementReview,
     CommercialInvoice,
     CommercialPayment,
 )
@@ -13,26 +15,16 @@ from app.commercial_models import (
 
 def test_commercial_model_registry_contains_all_revenue_stages():
     expected = {
-        "advertisers",
-        "advertiser_contacts",
-        "advertising_agencies",
-        "sponsorship_packages",
-        "campaign_deals",
-        "campaign_placements",
-        "campaign_deliveries",
-        "commercial_invoices",
-        "commercial_payments",
+        "advertisers", "advertiser_contacts", "advertising_agencies",
+        "sponsorship_packages", "campaign_deals", "campaign_placements",
+        "campaign_deliveries", "campaign_deal_reviews", "campaign_placement_reviews",
+        "commercial_invoices", "commercial_payments",
     }
     actual = {
-        Advertiser.__tablename__,
-        AdvertiserContact.__tablename__,
-        AdvertisingAgency.__tablename__,
-        SponsorshipPackage.__tablename__,
-        CampaignDeal.__tablename__,
-        CampaignPlacement.__tablename__,
-        CampaignDelivery.__tablename__,
-        CommercialInvoice.__tablename__,
-        CommercialPayment.__tablename__,
+        Advertiser.__tablename__, AdvertiserContact.__tablename__, AdvertisingAgency.__tablename__,
+        SponsorshipPackage.__tablename__, CampaignDeal.__tablename__, CampaignPlacement.__tablename__,
+        CampaignDelivery.__tablename__, CampaignDealReview.__tablename__, CampaignPlacementReview.__tablename__,
+        CommercialInvoice.__tablename__, CommercialPayment.__tablename__,
     }
     assert actual == expected
 
@@ -62,6 +54,14 @@ def test_delivery_measurements_may_be_missing_until_actually_measured():
     assert columns["impressions"].nullable is True
     assert columns["unique_viewers"].nullable is True
     assert columns["completed_views"].nullable is True
+
+
+def test_campaign_reviews_store_named_approvals_and_editorial_separation():
+    assert CampaignDealReview.__table__.c.reviewer_name.nullable is False
+    assert CampaignDealReview.__table__.c.editorial_independence_acknowledged.nullable is False
+    assert CampaignPlacementReview.__table__.c.creative_rights_checked.nullable is False
+    assert CampaignPlacementReview.__table__.c.sponsor_label_checked.nullable is False
+    assert CampaignPlacementReview.__table__.c.brand_safety_checked.nullable is False
 
 
 def test_invoice_and_payment_records_require_reconciliation():
