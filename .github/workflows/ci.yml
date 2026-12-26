@@ -42,6 +42,7 @@ jobs:
           node --check app/static/meeting-producer.js
           node --check app/static/story-link-review.js
           node --check app/static/presenters.js
+          node --check app/static/commercial.js
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
