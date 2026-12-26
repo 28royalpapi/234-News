@@ -28,8 +28,10 @@ def public_news(
     category: str | None = Query(default=None, max_length=60),
     search: str | None = Query(default=None, max_length=100),
 ):
-    category_value = category.strip() if category and category.strip() else None
-    search_value = search.strip() if search and search.strip() else None
+    category_text = category.strip() if isinstance(category, str) else ""
+    search_text = search.strip() if isinstance(search, str) else ""
+    category_value = category_text or None
+    search_value = search_text or None
     with _session() as db:
         rows = db.execute(text("""
             with eligible as (
