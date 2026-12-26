@@ -1,0 +1,107 @@
+name: 234-news-production
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in deploy/production/.env}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in deploy/production/.env}
+    volumes:
+      - newsroom-redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+    restart: unless-stopped
+    networks: [newsroom-internal]
+
+  newsroom:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - ./deploy/production/.env
+    environment:
+      APP_ENV: production
+      NEWSROOM_TZ: Africa/Lagos
+      ENABLE_SCHEDULER: "true"
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to the dedicated 234 News Supabase Postgres connection string}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
+      NEWSROOM_API_KEY: ${NEWSROOM_API_KEY:?Set a long random NEWSROOM_API_KEY}
+      OPS_WATCHDOG_TOKEN: ${OPS_WATCHDOG_TOKEN:?Set OPS_WATCHDOG_TOKEN}
+      PUBLIC_MEDIA_DIR: /var/lib/234-newsroom/public-media
+      PRESENTER_MEDIA_DIR: /var/lib/234-newsroom/presenters
+      PLAYOUT_SERVICE_URL: ${PLAYOUT_SERVICE_URL:-}
+      PUBLIC_HLS_BASE_URL: ${PUBLIC_HLS_BASE_URL:-}
+    volumes:
+      - newsroom-public-media:/var/lib/234-newsroom/public-media
+      - newsroom-presenter-media:/var/lib/234-newsroom/presenters
+    expose:
+      - "8000"
+    labels:
+      com.234.recovery.allow: newsroom
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [newsroom-internal]
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST to the public 234 News domain}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL for TLS certificate notifications}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/production/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      newsroom:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [newsroom-internal]
+
+  ops-watchdog:
+    build:
+      context: ./ops_watchdog
+    environment:
+      OPS_WATCHDOG_API_URL: http://newsroom:8000/api/orchestration/operations/incidents
+      OPS_WATCHDOG_TOKEN: ${OPS_WATCHDOG_TOKEN:?Set OPS_WATCHDOG_TOKEN}
+      OPS_WATCHDOG_POLL_SECONDS: ${OPS_WATCHDOG_POLL_SECONDS:-20}
+      OPS_WATCHDOG_UNHEALTHY_POLLS: ${OPS_WATCHDOG_UNHEALTHY_POLLS:-3}
+      OPS_WATCHDOG_MAX_RESTARTS: ${OPS_WATCHDOG_MAX_RESTARTS:-2}
+      OPS_WATCHDOG_WINDOW_SECONDS: ${OPS_WATCHDOG_WINDOW_SECONDS:-1800}
+      OPS_WATCHDOG_STATE_PATH: /state/restart-history.json
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - watchdog-state:/state
+    depends_on:
+      newsroom:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [newsroom-internal]
+
+networks:
+  newsroom-internal:
+    driver: bridge
+
+volumes:
+  newsroom-redis:
+  newsroom-public-media:
+  newsroom-presenter-media:
+  caddy-data:
+  caddy-config:
+  watchdog-state:
