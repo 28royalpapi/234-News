@@ -37,4 +37,10 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
 MEETING_PROVIDER = os.getenv("MEETING_PROVIDER", "none").strip().lower()
 APP_PUBLIC_URL = os.getenv("APP_PUBLIC_URL", "").rstrip("/")
 
-# Self-hosted presenter rendering services; leave unset until workers are installed.\nPRESENTER_TTS_URL = os.getenv("PRESENTER_TTS_URL", "").rstrip("/")\nPRESENTER_TTS_TOKEN = os.getenv("PRESENTER_TTS_TOKEN", "")\nPRESENTER_AVATAR_URL = os.getenv("PRESENTER_AVATAR_URL", "").rstrip("/")\nPRESENTER_AVATAR_TOKEN = os.getenv("PRESENTER_AVATAR_TOKEN", "")\nPRESENTER_MEDIA_DIR = os.getenv("PRESENTER_MEDIA_DIR", "/var/lib/234-newsroom/presenters")\nPRESENTER_FFMPEG_PATH = os.getenv("PRESENTER_FFMPEG_PATH", "/usr/bin/ffmpeg")\n
+# Self-hosted presenter rendering services; leave unset until workers are installed.
+PRESENTER_TTS_URL = os.getenv("PRESENTER_TTS_URL", "").rstrip("/")
+PRESENTER_TTS_TOKEN = os.getenv("PRESENTER_TTS_TOKEN", "")
+PRESENTER_AVATAR_URL = os.getenv("PRESENTER_AVATAR_URL", "").rstrip("/")
+PRESENTER_AVATAR_TOKEN = os.getenv("PRESENTER_AVATAR_TOKEN", "")
+PRESENTER_MEDIA_DIR = os.getenv("PRESENTER_MEDIA_DIR", "/var/lib/234-newsroom/presenters")
+PRESENTER_FFMPEG_PATH = os.getenv("PRESENTER_FFMPEG_PATH", "/usr/bin/ffmpeg")
