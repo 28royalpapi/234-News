@@ -63,6 +63,8 @@ services:
     build: .
     env_file:
       - .env
+    volumes:
+      - presenter-media:/var/lib/234-newsroom/presenters
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://newsroom:newsroom_local_only@db:5432/newsroom}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -72,6 +74,7 @@ services:
       PRESENTER_TTS_URL: ${PRESENTER_TTS_URL-}
       PRESENTER_TTS_TOKEN: ${PRESENTER_TTS_TOKEN-}
       PRESENTER_AVATAR_URL: ${PRESENTER_AVATAR_URL-}
+      PRESENTER_AVATAR_TOKEN: ${PRESENTER_AVATAR_TOKEN-}
       PRESENTER_MEDIA_DIR: ${PRESENTER_MEDIA_DIR:-/var/lib/234-newsroom/presenters}
       PRESENTER_FFMPEG_PATH: ${PRESENTER_FFMPEG_PATH:-/usr/bin/ffmpeg}
     ports:
@@ -94,3 +97,4 @@ volumes:
   newsroom-redis:
   ollama-data:
   yarngpt-hf-cache:
+  presenter-media:
