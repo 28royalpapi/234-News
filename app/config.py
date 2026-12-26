@@ -63,3 +63,8 @@ YOUTUBE_NOTIFY_SUBSCRIBERS = os.getenv("YOUTUBE_NOTIFY_SUBSCRIBERS", "false").st
 
 # Shared secret between the private operations watchdog and newsroom incident API.
 OPS_WATCHDOG_TOKEN = os.getenv("OPS_WATCHDOG_TOKEN", "")
+
+# Local conversation model for the synthetic interview presenter. It is never pulled automatically.
+INTERVIEW_LLM_MODEL = os.getenv("INTERVIEW_LLM_MODEL", "qwen3.5:4b")
+INTERVIEW_LLM_TIMEOUT_SECONDS = int(os.getenv("INTERVIEW_LLM_TIMEOUT_SECONDS", "90"))
+INTERVIEW_LLM_CONTEXT_TURNS = int(os.getenv("INTERVIEW_LLM_CONTEXT_TURNS", "12"))
