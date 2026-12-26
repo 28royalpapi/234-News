@@ -69,3 +69,7 @@ begin
   );
 end;
 $function$;
+
+
+revoke all on function aes_control.claim_next_task(text,integer) from public,anon,authenticated;
+grant execute on function aes_control.claim_next_task(text,integer) to service_role;
