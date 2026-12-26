@@ -217,3 +217,23 @@ class BroadcastEvent(Base):
     event_type: Mapped[str] = mapped_column(String(80))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class OpsIncident(Base):
+    __tablename__ = "ops_incidents"
+    __table_args__ = (Index("ix_ops_incidents_status_created", "status", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    service: Mapped[str] = mapped_column(String(80))
+    incident_type: Mapped[str] = mapped_column(String(80))
+    severity: Mapped[str] = mapped_column(String(20), default="warning")
+    status: Mapped[str] = mapped_column(String(24), default="open")
+    message: Mapped[str] = mapped_column(Text)
+    recovery_action: Mapped[str] = mapped_column(String(80), default="none")
+    container_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    restart_count: Mapped[int] = mapped_column(Integer, default=0)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
