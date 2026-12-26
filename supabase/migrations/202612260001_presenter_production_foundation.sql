@@ -13,8 +13,8 @@ create table if not exists public.presenter_engines (
  engine_type varchar(32) not null check (engine_type in ('tts','avatar_renderer','lip_sync','video_compositor','playout')),
  repository_url varchar(1200) not null, model_url varchar(1200),
  code_license varchar(80) not null default 'unknown', weights_license varchar(80) not null default 'unknown',
- commercial_status varchar(48) not null default 'review_required', supported_languages jsonb not null default '[]'::jsonb,
- capabilities jsonb not null default '[]'::jsonb, evaluation_status varchar(48) not null default 'not_auditioned',
+ commercial_status varchar(100) not null default 'review_required', supported_languages jsonb not null default '[]'::jsonb,
+ capabilities jsonb not null default '[]'::jsonb, evaluation_status varchar(100) not null default 'not_auditioned',
  enabled boolean not null default false, notes text not null default '',
  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
