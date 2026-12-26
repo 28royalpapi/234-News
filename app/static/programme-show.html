@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#087443">
+<meta name="description" content="234 News original programme and weekly schedule.">
+<title>234 News Programme</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/public-site.css">
+<style>
+.show-hero{position:relative;overflow:hidden;border-radius:26px;padding:clamp(28px,5vw,58px);background:linear-gradient(120deg,#073f29,#087443 54%,#bd1d31);color:#fff;margin:25px 0 30px;min-height:275px;display:flex;flex-direction:column;justify-content:center}
+.show-hero:before,.show-hero:after{content:"";position:absolute;width:330px;height:330px;border:1px solid rgba(255,255,255,.3);border-radius:50%;right:7%;top:-45%;transform:rotateX(67deg) rotateZ(-22deg);box-shadow:0 0 0 20px rgba(255,255,255,.035),0 0 0 55px rgba(255,255,255,.03)}
+.show-hero:after{width:250px;height:250px;right:10%;top:-28%;transform:rotateX(67deg) rotateZ(38deg);border-color:rgba(255,255,255,.22)}
+.show-hero>*{position:relative;z-index:1;max-width:720px}
+.show-hero .eyebrow{color:#ffd7d9}.show-hero h1{font:900 clamp(38px,6vw,70px)/.98 var(--display);letter-spacing:-3px;margin:13px 0}
+.show-hero p{color:#e2eee7;line-height:1.85;font-size:13px;max-width:680px}
+.show-slot{display:grid;grid-template-columns:100px 1fr auto;gap:14px;align-items:center;background:white;border:1px solid var(--line);border-radius:14px;padding:16px;margin:9px 0}
+.show-slot time{font:900 15px var(--display);color:var(--green)}
+.show-slot strong{display:block;font:800 12px var(--display)}.show-slot small{display:block;margin-top:4px;color:var(--muted);font-size:9px;line-height:1.5}
+@media(max-width:700px){.show-slot{grid-template-columns:72px 1fr}.show-slot>a{grid-column:2}}
+</style></head><body>
+<div class="utility"><div class="site-shell utility-inner"><div class="utility-left"><strong>234 NEWS</strong><span class="sep">|</span><span>ORIGINAL PROGRAMMES</span></div><div class="utility-right" id="lagos-clock">AFRICA/LAGOS · WAT</div></div></div>
+<header class="site-header"><div class="site-shell header-inner"><a class="brand" href="/"><span class="brand-mark">234</span><span class="brand-copy"><strong>234 NEWS</strong><small>NIGERIA'S NEWS. OUR PRIORITY.</small></span></a><nav class="main-nav"><a href="/">Home</a><a href="/news">Latest news</a><a href="/watch">Live TV</a><a href="/schedule">Programmes</a></nav><div class="header-actions"><a class="btn btn-red" href="/watch">● Watch live</a></div></div></header>
+<main class="site-shell"><div class="page-intro"><a href="/">Home</a> / <a href="/schedule">Programme guide</a> / Show page</div>
+<section class="show-hero"><div class="eyebrow">234 NEWS · ORIGINAL PROGRAMME</div><h1 id="show-name">Loading programme…</h1><p id="show-description">Loading programme information.</p><div class="hero-actions"><a class="btn btn-white" href="/watch#library">Watch published editions</a><a class="btn btn-outline" style="border-color:rgba(255,255,255,.6);color:#fff;background:transparent" href="/schedule">Full weekly guide</a></div></section>
+<section class="section"><div class="section-head"><div><div class="section-kicker">Weekly schedule</div><h2>When this programme is on</h2><p>All listed times use West Africa Time. Each presenter appears individually.</p></div></div><div id="show-slots"><div class="empty-editorial"><strong>Loading weekly slots</strong></div></div></section></main>
+<footer class="footer"><div class="site-shell footer-bottom"><span>© 234 News</span><span>Original programmes. Editorial approval required.</span><span>All times WAT.</span></div></footer>
+<script src="/static/programme-show.js"></script></body></html>
