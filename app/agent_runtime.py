@@ -213,6 +213,57 @@ async def _run_desk_research(occurrence_id: str, payload: dict | None = None) ->
         ).count()
         finding_result = process_occurrence_assignments(db, occurrence.id)
         brief_result = await generate_occurrence_briefs(db, occurrence.id)
+        slot = db.query(__import__("app.models", fromlist=["ProgrammeSlot"]).ProgrammeSlot).filter(
+            __import__("app.models", fromlist=["ProgrammeSlot"]).ProgrammeSlot.id == occurrence.slot_id
+        ).first()
+        verification_job_ids: list[str] = []
+        if slot:
+            candidate_stories = db.query(Story).filter(
+                Story.programme_id == slot.programme_id,
+                Story.requires_editorial_review.is_(True),
+            ).order_by(Story.updated_at.desc()).limit(20).all()
+            for story in candidate_stories:
+                verify_job = enqueue_agent_job(
+                    db, job_type="story_verification_packet",
+                    target_type="story", target_id=story.id,
+                    payload={"requested_by": "desk-research-agent", "workflow_run_id": workflow_run_id},
+                    idempotency_key=f"story-verification-packet:{story.id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}",
+                    priority=12,
+                )
+                verification_job_ids.append(verify_job.id)
+        observation_job_ids: list[str] = []
+        recent_observations = db.query(SourceObservation).filter(
+            SourceObservation.verified_at.is_(None),
+            SourceObservation.retrieved_at >= datetime.now(timezone.utc) - timedelta(days=7),
+        ).order_by(SourceObservation.retrieved_at.desc()).limit(5).all()
+        for observation in recent_observations:
+            data_job = enqueue_agent_job(
+                db, job_type="source_data_review_packet",
+                target_type="source_observation", target_id=observation.id,
+                payload={"requested_by": "desk-research-agent", "workflow_run_id": workflow_run_id},
+                idempotency_key=f"source-data-review-packet:{observation.id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}",
+                priority=18,
+            )
+            observation_job_ids.append(data_job.id)
+        if workflow_run_id:
+            story_step = db.query(AgentWorkflowStep).filter(
+                AgentWorkflowStep.workflow_run_id == workflow_run_id,
+                AgentWorkflowStep.step_key == "story_verification",
+            ).first()
+            if story_step:
+                story_step.result = {
+                    **(story_step.result or {}),
+                    "packet_job_ids": verification_job_ids,
+                }
+            data_step = db.query(AgentWorkflowStep).filter(
+                AgentWorkflowStep.workflow_run_id == workflow_run_id,
+                AgentWorkflowStep.step_key == "source_data_verification",
+            ).first()
+            if data_step:
+                data_step.result = {
+                    **(data_step.result or {}),
+                    "packet_job_ids": observation_job_ids,
+                }
         db.flush()
         rundown_job = _queue_occurrence_child(
             db, job_type="draft_occurrence_rundown",
@@ -233,7 +284,7 @@ async def _run_desk_research(occurrence_id: str, payload: dict | None = None) ->
             "brief_result": brief_result,
             "findings_added": max(0, after_findings - before_findings),
             "briefs_added": max(0, after_briefs - before_briefs),
-            "downstream_jobs": {"rundown_generation": rundown_job},
+            "downstream_jobs": {"rundown_generation": rundown_job, "story_verification_packets": verification_job_ids, "source_data_review_packets": observation_job_ids},
             "editorial_claim": "Research briefs remain draft evidence products and require editorial review.",
         }
 
