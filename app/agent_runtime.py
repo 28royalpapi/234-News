@@ -174,11 +174,6 @@ async def _run_news_discovery(occurrence_id: str, payload: dict | None = None) -
             occurrence_id=occurrence.id, workflow_run_id=workflow_run_id,
             step_key="desk_research", priority=15,
         )
-        visual_job = _queue_occurrence_child(
-            db, job_type="visual_research_occurrence",
-            occurrence_id=occurrence.id, workflow_run_id=workflow_run_id,
-            step_key="visual_research", priority=20,
-        )
         db.commit()
         return {
             "department": "news-discovery",
@@ -190,7 +185,6 @@ async def _run_news_discovery(occurrence_id: str, payload: dict | None = None) -
             "assignments_before": before_assignments,
             "downstream_jobs": {
                 "desk_research": desk_job,
-                "visual_research": visual_job,
             },
             "editorial_claim": "Discovery and assignment only; no story was verified or published by this job.",
         }
@@ -265,10 +259,10 @@ async def _run_desk_research(occurrence_id: str, payload: dict | None = None) ->
                     "packet_job_ids": observation_job_ids,
                 }
         db.flush()
-        rundown_job = _queue_occurrence_child(
-            db, job_type="draft_occurrence_rundown",
+        visual_job = _queue_occurrence_child(
+            db, job_type="visual_research_occurrence",
             occurrence_id=occurrence.id, workflow_run_id=workflow_run_id,
-            step_key="rundown_generation", priority=25,
+            step_key="visual_research", priority=22,
         )
         db.commit()
         after_findings = db.query(ResearchFinding).join(
@@ -284,12 +278,12 @@ async def _run_desk_research(occurrence_id: str, payload: dict | None = None) ->
             "brief_result": brief_result,
             "findings_added": max(0, after_findings - before_findings),
             "briefs_added": max(0, after_briefs - before_briefs),
-            "downstream_jobs": {"rundown_generation": rundown_job, "story_verification_packets": verification_job_ids, "source_data_review_packets": observation_job_ids},
+            "downstream_jobs": {"visual_research": visual_job, "story_verification_packets": verification_job_ids, "source_data_review_packets": observation_job_ids},
             "editorial_claim": "Research briefs remain draft evidence products and require editorial review.",
         }
 
 
-async def _run_visual_research(occurrence_id: str) -> dict:
+async def _run_visual_research(occurrence_id: str, payload: dict | None = None) -> dict:
     with SessionLocal() as db:
         occurrence = db.query(ProgrammeOccurrence).filter(
             ProgrammeOccurrence.id == occurrence_id
@@ -297,11 +291,18 @@ async def _run_visual_research(occurrence_id: str) -> dict:
         if occurrence is None:
             raise PermanentJobError("Programme occurrence not found")
         result = await research_occurrence_visuals(db, occurrence.id)
+        workflow_run_id = (payload or {}).get("workflow_run_id")
+        rundown_job = _queue_occurrence_child(
+            db, job_type="draft_occurrence_rundown",
+            occurrence_id=occurrence.id, workflow_run_id=workflow_run_id,
+            step_key="rundown_generation", priority=25,
+        )
         db.commit()
         return {
             "department": "visual-rights",
             "occurrence_id": occurrence.id,
-            **result,
+            **(result if isinstance(result, dict) else {}),
+            "downstream_jobs": {"rundown_generation": rundown_job},
             "editorial_claim": "Every saved candidate remains uncleared until an authorised reviewer checks its licence and event relevance.",
         }
 
@@ -650,7 +651,7 @@ async def _execute_job(job: AgentJob) -> dict:
     if job.job_type == "desk_research_occurrence":
         return await _run_desk_research(str(job.target_id), job.payload or {})
     if job.job_type == "visual_research_occurrence":
-        return await _run_visual_research(str(job.target_id))
+        return await _run_visual_research(str(job.target_id), job.payload or {})
     if job.job_type == "draft_occurrence_rundown":
         return await _run_rundown_production(str(job.target_id))
     if job.job_type == "story_verification_packet":
