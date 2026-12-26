@@ -65,16 +65,23 @@ jobs:
             -e POSTGRES_DB=aes_ci \
             postgres:16-alpine
           ready=0
-          for attempt in $(seq 1 30); do
-            if docker exec "$container" pg_isready -U postgres -d aes_ci >/dev/null 2>&1; then
+          for attempt in $(seq 1 45); do
+            if docker exec "$container" psql -v ON_ERROR_STOP=1 -U postgres -d aes_ci -c "SELECT 1" >/dev/null 2>&1; then
               ready=1
               break
             fi
             sleep 1
           done
-          test "$ready" = "1"
+          if [ "$ready" != "1" ]; then
+            docker inspect "$container" --format '{{.State.Status}} {{.State.ExitCode}}' || true
+            docker logs "$container" || true
+            exit 1
+          fi
           docker exec "$container" psql -v ON_ERROR_STOP=1 -U postgres -d aes_ci -c \
-            "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;"
+            "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;" || {
+              docker logs "$container" || true
+              exit 1
+            }
           for migration in \
             supabase/migrations/20261211160536_create_aes_control_plane.sql \
             supabase/migrations/20261211160714_add_aes_task_intake_functions.sql \
