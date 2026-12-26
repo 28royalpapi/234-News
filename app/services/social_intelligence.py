@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 WAT = ZoneInfo("Africa/Lagos")
 SOCIAL_MONITOR_TARGETS = (
     {"outlet": "NTA Network", "platform": "twitter", "action": "tweets", "account": "NTANewsNow", "profile_url": "https://x.com/NTANewsNow"},
+    {"outlet": "NTA News24", "platform": "twitter", "action": "tweets", "account": "NTA_NEWS24", "profile_url": "https://x.com/NTA_NEWS24"},
     {"outlet": "ARISE News", "platform": "twitter", "action": "tweets", "account": "ARISEtv", "profile_url": "https://x.com/ARISEtv"},
     {"outlet": "NTA News24", "platform": "instagram", "action": "posts", "account": "nta.news24", "profile_url": "https://www.instagram.com/nta.news24/"},
     {"outlet": "ARISE News", "platform": "instagram", "action": "posts", "account": "arisenewsofficial", "profile_url": "https://www.instagram.com/arisenewsofficial/"},
