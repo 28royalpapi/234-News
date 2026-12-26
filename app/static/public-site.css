@@ -38,3 +38,7 @@
 @keyframes stageOrbit{to{transform:rotateX(68deg) rotateZ(335deg)}}
 @media(max-width:700px){.stage-globe{width:94px;right:1%;top:3%}.stage-orbit-one{width:190px;height:82px;right:-2%;top:8%}.stage-orbit-two{width:165px;height:70px;right:0;top:10%}.stage-data-panel{left:0;top:19%;padding:8px 10px}.stage-data-panel strong{font-size:7px}}
 @media(prefers-reduced-motion:reduce){.stage-orbit-one,.stage-orbit-two{animation:none}html{scroll-behavior:auto}.btn,.story-card{transition:none}}
+
+.archive-player{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#06120b}
+.video-card .video-body{min-width:0}
+.video-card video:focus-visible{outline:3px solid var(--red);outline-offset:2px}
