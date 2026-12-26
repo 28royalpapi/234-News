@@ -82,7 +82,9 @@ def build_channel_post(
     body = "\n".join(lines)
     if len(body) > 3500:
         raise WhatsAppChannelDraftError("This update is too long. Shorten the summary or remove some links.")
-    channel_url = os.getenv("WHATSAPP_CHANNEL_URL", "").strip() or None
+    channel_url = _safe_https_url(os.getenv("WHATSAPP_CHANNEL_URL", "").strip() or None, "WhatsApp Channel URL")
+    if channel_url and (urlsplit(channel_url).hostname or "").lower() not in {"whatsapp.com", "www.whatsapp.com"}:
+        raise WhatsAppChannelDraftError("WhatsApp Channel URL must be an official whatsapp.com channel invite link.")
     return {
         "channel": "whatsapp",
         "channel_type": "whatsapp_channel",
