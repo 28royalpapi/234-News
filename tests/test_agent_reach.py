@@ -96,3 +96,26 @@ def test_scan_continues_after_one_channel_failure(monkeypatch):
 def test_read_public_url_requires_https():
     with pytest.raises(agent_reach.AgentReachError, match="HTTPS"):
         agent_reach.read_public_url("http://example.com/story")
+
+
+def test_agent_reach_success_status_is_available(monkeypatch):
+    monkeypatch.setattr(agent_reach.shutil, "which", lambda _name: "/usr/bin/agent-reach")
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(
+            command, 0, stdout=json.dumps({"ok": True, "result": {"channels": []}}), stderr=""
+        )
+
+    monkeypatch.setattr(agent_reach.subprocess, "run", fake_run)
+    status = agent_reach.agent_reach_status()
+
+    assert calls == [
+        ["/usr/bin/agent-reach", "version"],
+        ["/usr/bin/agent-reach", "channels"],
+    ]
+    assert status["installed"] is True
+    assert status["available"] is True
+    assert status["publishing_enabled"] is False
+    assert status["private_messages_enabled"] is False
