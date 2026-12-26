@@ -100,6 +100,5 @@ def seed_interview_engine_candidates(db: Session) -> int:
             for key, value in values.items():
                 if key != "slug":
                     setattr(row, key, value)
-            row.enabled = False
     db.commit()
     return inserted
