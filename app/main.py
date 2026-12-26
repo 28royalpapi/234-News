@@ -219,6 +219,11 @@ def public_watch_page():
     return FileResponse(STATIC_DIR / "watch.html")
 
 
+@app.get("/schedule")
+def public_schedule_page():
+    return FileResponse(STATIC_DIR / "schedule.html")
+
+
 @app.get("/api/health")
 async def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))

@@ -22,13 +22,18 @@ class _FakeRows:
 
 
 class _FakeSession:
-    def __init__(self, article_rows=None):
+    def __init__(self, article_rows=None, schedule_rows=None):
         self.statements = []
+        self.params = []
         self.article_rows = article_rows or []
+        self.schedule_rows = schedule_rows or []
 
     def execute(self, statement, params=None):
         sql = str(statement)
         self.statements.append(sql)
+        self.params.append(params or {})
+        if "from public.programme_slots" in sql:
+            return _FakeRows(rows=self.schedule_rows)
         if "select id,headline,verification_status,updated_at" in sql:
             return _FakeRows(first={
                 "id": "story-id",
@@ -98,3 +103,55 @@ def test_public_story_detail_hides_story_when_all_source_evidence_is_stale(monke
 
     assert error.value.status_code == 404
     assert "24-hour public freshness window" in error.value.detail
+
+
+
+def test_public_news_supports_category_and_search_filters(monkeypatch):
+    fake = _FakeSession()
+    monkeypatch.setattr(public_site_api, "SessionLocal", lambda: fake)
+
+    assert public_site_api.public_news(limit=12, category="Politics", search="budget") == []
+    assert fake.params[0] == {
+        "limit": 12,
+        "category": "Politics",
+        "search": "budget",
+    }
+    sql = fake.statements[0]
+    assert "lower(s.category)=lower(:category)" in sql
+    assert "s.headline ilike" in sql
+    assert "a.published_at >= now() - interval '24 hours'" in sql
+
+
+def test_public_schedule_returns_all_seven_days_and_keeps_presenters_separate(monkeypatch):
+    fake = _FakeSession(schedule_rows=[
+        {
+            "programme": "Morning Brief",
+            "slug": "morning-brief",
+            "description": "The morning edition",
+            "weekday": 0,
+            "start_time": "06:30",
+            "duration_minutes": 30,
+            "presenter": "amara",
+            "format_notes": "Solo presenter",
+        },
+        {
+            "programme": "Sunday Review",
+            "slug": "sunday-review",
+            "description": "The Sunday edition",
+            "weekday": 6,
+            "start_time": "21:00",
+            "duration_minutes": 60,
+            "presenter": "tunde",
+            "format_notes": "Solo presenter",
+        },
+    ])
+    monkeypatch.setattr(public_site_api, "SessionLocal", lambda: fake)
+
+    result = public_site_api.public_schedule()
+    assert len(result) == 7
+    assert result[0]["day"] == "Monday"
+    assert result[0]["slots"][0]["presenter"] == "amara"
+    assert result[6]["day"] == "Sunday"
+    assert result[6]["slots"][0]["presenter"] == "tunde"
+    assert all(len(day["slots"]) <= 1 for day in result)
+    assert "order by ps.weekday,ps.start_time,p.name" in fake.statements[0].lower()
