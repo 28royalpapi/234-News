@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import APP_ENV, NEWSROOM_API_KEY, OPS_WATCHDOG_TOKEN
 from app.db import get_db
 from app.models import (
-    Programme, ProgrammeOccurrence, Rundown, RundownEditorialReview, RundownSegment,
+    Programme, ProgrammeOccurrence, ProgrammeSlot, Rundown, RundownEditorialReview, RundownSegment, Story, SourceObservation,
     VisualAsset, VisualAssetRightsReview,
 )
 from app.orchestration_models import (
@@ -73,6 +73,30 @@ def _sync_workflow(db: Session, run: AgentWorkflowRun) -> None:
             research_step.blocker = job.last_error or "Research agent could not complete the refresh."
         else:
             research_step.status = job.status if job else "queued"
+
+    for step_key in ("desk_research", "visual_research", "rundown_generation"):
+        step = step_map.get(step_key)
+        if not step:
+            continue
+        if not step.agent_job_id:
+            step.status = "waiting"
+            step.blocker = "Waiting for the preceding department agent to enqueue this job."
+            continue
+        child_job = db.query(AgentJob).filter(AgentJob.id == step.agent_job_id).first()
+        if child_job is None:
+            step.status = "blocked"
+            step.blocker = "The linked agent job no longer exists."
+        elif child_job.status == "completed":
+            step.status = "completed"
+            step.result = child_job.result or {}
+            step.completed_at = child_job.completed_at
+            step.blocker = ""
+        elif child_job.status in {"failed", "blocked"}:
+            step.status = child_job.status
+            step.blocker = child_job.last_error or "The department agent could not complete its job."
+        else:
+            step.status = child_job.status
+            step.blocker = "Department job is queued or running."
 
     if "story_verification" in step_map:
         step_map["story_verification"].status = "human_review_required"
@@ -351,6 +375,77 @@ def request_operations_health_check(requested_by: str = Query(min_length=2, max_
     return {"queued": True, "job_id": job.id, "status": job.status, "agent": job.agent_slug}
 
 
+@router.get("/review-targets", dependencies=[Depends(require_orchestration_operator)])
+def list_review_targets(limit: int = Query(default=30, ge=1, le=100), db: Session = Depends(get_db)):
+    stories = db.query(Story).filter(
+        Story.requires_editorial_review.is_(True)
+    ).order_by(Story.updated_at.desc()).limit(limit).all()
+    observations = db.query(SourceObservation).filter(
+        SourceObservation.verified_at.is_(None)
+    ).order_by(SourceObservation.retrieved_at.desc()).limit(limit).all()
+    return {
+        "stories": [{
+            "id": row.id, "headline": row.headline,
+            "verification_status": row.verification_status,
+            "editorial_status": row.editorial_status,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        } for row in stories],
+        "observations": [{
+            "id": row.id, "metric_name": row.metric_name,
+            "value": row.value_text, "unit": row.unit,
+            "reference_period": row.reference_period,
+            "freshness_classification": row.freshness_classification,
+            "retrieved_at": row.retrieved_at.isoformat() if row.retrieved_at else None,
+        } for row in observations],
+    }
+
+
+@router.post("/stories/{story_id}/verification-packet", dependencies=[Depends(require_orchestration_operator)], status_code=202)
+def queue_story_verification_packet(
+    story_id: str,
+    requested_by: str = Query(min_length=2, max_length=180),
+    db: Session = Depends(get_db),
+):
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if story is None:
+        raise HTTPException(404, "Story not found")
+    try:
+        job = enqueue_agent_job(
+            db, job_type="story_verification_packet",
+            target_type="story", target_id=story.id,
+            payload={"requested_by": requested_by.strip()},
+            idempotency_key=f"story-verification-packet:{story.id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}",
+            priority=8,
+        )
+        db.commit()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"queued": True, "job_id": job.id, "status": job.status, "agent": job.agent_slug}
+
+
+@router.post("/observations/{observation_id}/review-packet", dependencies=[Depends(require_orchestration_operator)], status_code=202)
+def queue_observation_review_packet(
+    observation_id: str,
+    requested_by: str = Query(min_length=2, max_length=180),
+    db: Session = Depends(get_db),
+):
+    observation = db.query(SourceObservation).filter(SourceObservation.id == observation_id).first()
+    if observation is None:
+        raise HTTPException(404, "Source data observation not found")
+    try:
+        job = enqueue_agent_job(
+            db, job_type="source_data_review_packet",
+            target_type="source_observation", target_id=observation.id,
+            payload={"requested_by": requested_by.strip()},
+            idempotency_key=f"source-data-review-packet:{observation.id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}",
+            priority=8,
+        )
+        db.commit()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"queued": True, "job_id": job.id, "status": job.status, "agent": job.agent_slug}
+
+
 @router.post("/workflows/occurrences/{occurrence_id}", dependencies=[Depends(require_orchestration_operator)], status_code=201)
 def start_occurrence_workflow(
     occurrence_id: str,
@@ -376,14 +471,17 @@ def start_occurrence_workflow(
     db.add(run)
     db.flush()
     steps = (
-        ("freshness_research", "news-discovery", 1, False, "Queue current-source ingestion, desk research and a fresh draft rundown."),
-        ("story_verification", "story-verification", 2, True, "Human editor must verify independent evidence and contradictions."),
-        ("source_data_verification", "source-data", 3, True, "Human editor must verify numeric source data, units and reference periods."),
-        ("visual_rights", "visual-rights", 4, True, "Every broadcast visual must pass source, licence, attribution and event relevance checks."),
-        ("rundown_approval", "rundown-producer", 5, True, "A named editor must approve the complete programme rundown."),
-        ("guest_relations", "guest-relations", 6, True, "Guest confirmation and recording consent are required when a segment includes an interview."),
-        ("presenter_production", "presenter-production", 7, True, "Every segment needs an individually approved synthetic voice/avatar and final media review."),
-        ("broadcast_master", "broadcast-director", 8, True, "The master may only be assembled after every segment has an approved presenter video."),
+        ("freshness_research", "news-discovery", 1, False, "Discover only newly retrieved sources and assign the programme desks."),
+        ("desk_research", "desk-research", 2, False, "Desk researchers independently retrieve, compare and summarise the assigned evidence."),
+        ("visual_research", "visual-rights", 3, False, "Visual researchers find candidate assets and record provenance; they do not clear rights."),
+        ("story_verification", "story-verification", 4, True, "A named editor must check independent reporting groups and contradictory evidence."),
+        ("source_data_verification", "source-data", 5, True, "A named editor must check numeric values, units, periods and an independent source."),
+        ("visual_rights", "visual-rights", 6, True, "Every broadcast visual must pass source, licence, attribution and event relevance checks."),
+        ("rundown_generation", "rundown-producer", 7, False, "Rundown Producer drafts timed programme segments after Desk Research finishes."),
+        ("rundown_approval", "rundown-producer", 8, True, "A named editor must approve the complete programme rundown."),
+        ("guest_relations", "guest-relations", 9, True, "Guest confirmation, technical readiness and recording consent are required for interviews."),
+        ("presenter_production", "presenter-production", 10, True, "Every segment needs an individually approved synthetic voice/avatar and final media review."),
+        ("broadcast_master", "broadcast-director", 11, True, "The master may only be assembled after every segment has an approved presenter video."),
     )
     created_steps = {}
     for key, agent_slug, sequence, human_gate, blocker in steps:
