@@ -302,3 +302,21 @@ class InterviewHostMessage(Base):
     model_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     generation_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InterviewEngineReview(Base):
+    __tablename__ = "interview_engine_reviews"
+    __table_args__ = (Index("ix_interview_engine_reviews_engine", "engine_slug", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    engine_slug: Mapped[str] = mapped_column(ForeignKey("interview_engine_candidates.slug", ondelete="CASCADE"))
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    code_license_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    weights_license_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    training_data_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    privacy_security_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    original_character_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    quality_audition_passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
