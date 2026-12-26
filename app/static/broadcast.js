@@ -44,7 +44,7 @@ $("wa-generate").addEventListener("click",async()=>{
  const title=$("wa-title").value.trim(),summary=$("wa-summary").value.trim();
  if(!title||!summary){$("wa-status").textContent="Add a headline and a short update first.";return;}
  const related=[];
- for(const line of $("wa-related").value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean)){
+ for(const line of $("wa-related").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){
   const parts=line.split("|");
   if(parts.length<2){$("wa-status").textContent="Each related link must use: Label | https://...";return;}
   related.push({label:parts.shift().trim(),url:parts.join("|").trim()});
