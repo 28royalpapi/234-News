@@ -27,7 +27,7 @@ The Social Distribution Agent is gated by named release approval, platform accou
 - Endpoint: `POST /{page-id}/feed` on the configured Meta Graph API version.
 - Requires a Page access token and the Page `CREATE_CONTENT` task, with `pages_manage_posts`, `pages_read_engagement` and `pages_show_list` permissions.
 - Server-side variables: `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN`.
-- The adapter publishes a Page link post pointing to the public 234 News video URL. It does not publish to personal timelines or groups.
+- The adapter publishes the approved MP4 as a native Page video through `/{page-id}/videos` using Meta's `file_url` parameter. The source media URL must be publicly fetchable over HTTPS. It does not publish to personal timelines or groups.
 
 ### Instagram
 
