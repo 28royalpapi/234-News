@@ -151,7 +151,7 @@ AGENTS = (
         "execution_mode": "health_monitor_and_limited_recovery",
         "autonomy_scope": ["health_checks", "detect_stale_heartbeats", "restart_allowlisted_app_container", "record_incident"],
         "mandatory_human_gates": ["database_recovery", "schema_changes", "secret_rotation", "data_repair"],
-    },,
+    },
     {
         "slug": "newsroom-director",
         "department": "Newsroom leadership",
