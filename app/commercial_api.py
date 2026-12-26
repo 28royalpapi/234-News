@@ -350,8 +350,7 @@ def review_deal(deal_id: str, payload: DealReview, db: Session = Depends(get_db)
         row.approved_by = payload.reviewer_name.strip()
         row.approved_at = utcnow()
     if payload.review_note.strip():
-        row.notes = (row.notes + "
-" + f"Review: {payload.review_note.strip()}").strip()
+        row.notes = (row.notes + "\n" + f"Review: {payload.review_note.strip()}").strip()
     row.updated_at = utcnow()
     db.commit()
     return {"reviewed": True, "reference": row.reference, "status": row.status}
@@ -373,8 +372,7 @@ def activate_deal(deal_id: str, payload: DealActivation, db: Session = Depends(g
     row.activated_at = utcnow()
     row.updated_at = utcnow()
     if payload.note.strip():
-        row.notes = (row.notes + "
-" + f"Activation: {payload.note.strip()}").strip()
+        row.notes = (row.notes + "\n" + f"Activation: {payload.note.strip()}").strip()
     db.commit()
     return {"activated": True, "reference": row.reference, "status": row.status, "agreed_amount": str(row.agreed_amount)}
 
@@ -456,8 +454,7 @@ def review_placement(placement_id: str, payload: PlacementReview, db: Session = 
         row.approved_by = payload.reviewer_name.strip()
         row.approved_at = utcnow()
     if payload.review_note.strip():
-        row.notes = (row.notes + "
-" + f"Review: {payload.review_note.strip()}").strip()
+        row.notes = (row.notes + "\n" + f"Review: {payload.review_note.strip()}").strip()
     row.updated_at = utcnow()
     db.commit()
     return {"reviewed": True, "placement_id": row.id, "status": row.status}
