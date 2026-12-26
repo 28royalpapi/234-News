@@ -526,7 +526,7 @@ class WhatsAppChannelDraftRequest(BaseModel):
     related_links: list[WhatsAppRelatedLink] = Field(default_factory=list, max_length=6)
 
 
-@router.get("/whatsapp/channel-status", dependencies=[Depends(require_broadcast_operator)])
+@router.get("/whatsapp/channel-status")
 def whatsapp_channel_status():
     return {
         "configured": bool(WHATSAPP_CHANNEL_URL),
