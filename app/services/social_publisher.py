@@ -19,12 +19,6 @@ def _value(name: str) -> str:
 def social_channel_readiness() -> dict[str, dict[str, Any]]:
     """Report configuration only; a configured token is not proof of a successful post."""
     return {
-        "x": {
-            "configured": bool(_value("X_USER_ACCESS_TOKEN")),
-            "required": ["X_USER_ACCESS_TOKEN"],
-            "account": _value("X_ACCOUNT_LABEL") or None,
-            "note": "OAuth 2.0 user-context token with tweet.write scope. X API is pay-per-use.",
-        },
         "facebook": {
             "configured": bool(_value("FACEBOOK_PAGE_ID") and _value("FACEBOOK_PAGE_ACCESS_TOKEN")),
             "required": ["FACEBOOK_PAGE_ID", "FACEBOOK_PAGE_ACCESS_TOKEN"],
@@ -62,7 +56,7 @@ def _response_json(response: httpx.Response, provider: str) -> dict[str, Any]:
         except (ValueError, AttributeError):
             message = response.text[:1000]
         for secret_name in (
-            "X_USER_ACCESS_TOKEN", "FACEBOOK_PAGE_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN",
+            "FACEBOOK_PAGE_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN",
         ):
             secret = _value(secret_name)
             if secret:
@@ -77,44 +71,6 @@ def _response_json(response: httpx.Response, provider: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SocialPublishingError(f"{provider} returned an unexpected response")
     return payload
-
-
-def publish_x_post(
-    *,
-    title: str,
-    description: str,
-    public_url: str,
-    client: httpx.Client | None = None,
-) -> dict[str, Any]:
-    token = _value("X_USER_ACCESS_TOKEN")
-    if not token:
-        raise SocialPublishingError("X is not connected. Configure X_USER_ACCESS_TOKEN from the authorised 234 News developer app.")
-    url = _require_https_media_url(public_url)
-    detail = " ".join((description or "").split())
-    # Leave room for the link and line break. X applies its own URL weighting.
-    text = title.strip()
-    if detail:
-        text += "\n\n" + detail[: max(0, 220 - len(text))]
-    text += "\n" + url
-    if len(text) > 280:
-        text = text[: max(0, 279 - len(url))].rstrip() + " " + url
-    payload = {"text": text}
-    own_client = client is None
-    api = client or httpx.Client(timeout=30.0)
-    try:
-        response = api.post(
-            "https://api.x.com/2/tweets",
-            json=payload,
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        )
-        result = _response_json(response, "X")
-    finally:
-        if own_client:
-            api.close()
-    post_id = (result.get("data") or {}).get("id")
-    if not post_id:
-        raise SocialPublishingError("X accepted no post ID in its response")
-    return {"destination": "x", "external_id": str(post_id), "url": f"https://x.com/i/web/status/{post_id}"}
 
 
 def publish_facebook_page_post(
@@ -247,8 +203,6 @@ def publish_release_to_social(
     description: str,
     public_url: str,
 ) -> dict[str, Any]:
-    if destination == "x":
-        return publish_x_post(title=title, description=description, public_url=public_url)
     if destination == "facebook":
         return publish_facebook_page_post(title=title, description=description, public_url=public_url)
     if destination == "instagram":
