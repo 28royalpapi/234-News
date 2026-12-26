@@ -18,7 +18,7 @@ from sqlalchemy import case, func, or_, text
 from sqlalchemy.orm import Session
 
 from app.config import (
-    APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ,
+    APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ, PUBLIC_MEDIA_DIR,
     OLLAMA_BASE_URL, OLLAMA_MODEL, REDIS_URL,
 )
 from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
@@ -47,8 +47,12 @@ from app.services.visual_rights import validate_visual_clearance
 from app.guest_relations import router as guest_relations_router
 from app import presenter_models as _presenter_models  # register presenter tables before create_all
 from app import commercial_models as _commercial_models  # register commercial tables before create_all
+from app import orchestration_models as _orchestration_models  # register agent and broadcast tables before create_all
 from app.commercial_api import router as commercial_router
 from app.commercial_seed import seed_commercial_packages
+from app.orchestration_seed import seed_agent_registry
+from app.orchestration_api import router as orchestration_router
+from app.broadcast_api import router as broadcast_router
 from app.presenter_api import router as presenter_router
 from app.presenter_seed import seed_presenter_foundation, ensure_default_playout_channel
 from app.services.scheduler import (
@@ -135,6 +139,7 @@ async def lifespan(app: FastAPI):
         seed_presenter_foundation(db)
         ensure_default_playout_channel(db)
         seed_commercial_packages(db)
+        seed_agent_registry(db)
         sync_upcoming_occurrences(db)
     if ENABLE_SCHEDULER:
         start_scheduler()
@@ -150,9 +155,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/media", StaticFiles(directory=PUBLIC_MEDIA_DIR, check_dir=False), name="media")
 app.include_router(guest_relations_router)
 app.include_router(presenter_router)
 app.include_router(commercial_router)
+app.include_router(orchestration_router)
+app.include_router(broadcast_router)
 
 
 @app.get("/")
@@ -168,6 +176,21 @@ def presenter_workspace():
 @app.get("/operator/commercial")
 def commercial_workspace():
     return FileResponse(STATIC_DIR / "commercial.html")
+
+
+@app.get("/operator/orchestration")
+def orchestration_workspace():
+    return FileResponse(STATIC_DIR / "orchestration.html")
+
+
+@app.get("/operator/broadcast")
+def broadcast_workspace():
+    return FileResponse(STATIC_DIR / "broadcast.html")
+
+
+@app.get("/watch")
+def public_watch_page():
+    return FileResponse(STATIC_DIR / "watch.html")
 
 
 @app.get("/api/health")
