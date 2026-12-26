@@ -10,10 +10,22 @@ function renderStories(rows){
  if(!rows.length){target.innerHTML='<div class="empty-editorial"><div class="symbol">✓</div><strong>No approved stories in this view yet</strong><p>Recent material may be in the newsroom research archive, but only corroborated and editorially approved stories appear on the public site. We will not fill this space with unverified headlines.</p></div>';return;}
  target.innerHTML=rows.map(s=>'<article class="story-card"><div class="story-art '+artClass(s.category)+'"><span class="art-label">'+esc(s.category||"News")+'</span></div><div class="story-body"><div class="story-meta"><span class="story-category">'+esc(s.category||"News")+'</span><span>·</span><span>'+esc(s.publisher)+'</span></div><h3>'+esc(s.headline)+'</h3><p>'+esc(s.excerpt||"")+'</p><div class="story-foot"><span>Published '+esc(dateLabel(s.published_at))+'</span><a href="/article/'+encodeURIComponent(s.story_id)+'">Read story ↗</a></div></div></article>').join("");
 }
+function renderHeadlineTicker(rows){
+ const target=$("headline-ticker");
+ if(!target)return;
+ if(!rows.length){target.innerHTML="<span>No recent approved headlines are available.</span>";return;}
+ target.innerHTML=rows.slice(0,6).map(row=>'<a href="/article/'+encodeURIComponent(row.story_id)+'">'+esc(row.headline)+'</a>').join("");
+}
 async function loadStories(category=""){
  const p=new URLSearchParams({limit:"9"});if(category)p.set("category",category);
- try{renderStories(await getJson("/api/public/news?"+p));}
- catch(e){$("home-story-grid").innerHTML='<div class="empty-editorial"><strong>News feed unavailable</strong><p>'+esc(e.message)+'</p></div>';}
+ try{
+  const rows=await getJson("/api/public/news?"+p);
+  renderStories(rows);
+  if(!category)renderHeadlineTicker(rows);
+ }catch(e){
+  $("home-story-grid").innerHTML='<div class="empty-editorial"><strong>News feed unavailable</strong><p>'+esc(e.message)+'</p></div>';
+  if(!category)renderHeadlineTicker([]);
+ }
 }
 function stopPlayer(){if(homeHls){homeHls.destroy();homeHls=null;}const v=$("home-live-video");v.pause();v.removeAttribute("src");v.load();}
 function playStream(url){
