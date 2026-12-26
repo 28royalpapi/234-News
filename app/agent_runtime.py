@@ -850,8 +850,8 @@ async def _process_agent_job_inner(job_id: str) -> None:
                 else:
                     job.status = "retry"
                     job.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=min(30, 2 ** job.attempts))
-                    if job.job_type in {"publish_release_website", "publish_release_youtube"}:
-                        destination = "website" if job.job_type.endswith("website") else "youtube"
+                    if job.job_type in PUBLISH_JOB_DESTINATIONS:
+                        destination = PUBLISH_JOB_DESTINATIONS[job.job_type]
                         publication = db.query(BroadcastPublication).filter(
                             BroadcastPublication.release_id == job.target_id,
                             BroadcastPublication.destination == destination,
