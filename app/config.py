@@ -36,3 +36,10 @@ LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY", "")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
 MEETING_PROVIDER = os.getenv("MEETING_PROVIDER", "none").strip().lower()
 APP_PUBLIC_URL = os.getenv("APP_PUBLIC_URL", "").rstrip("/")
+
+# Self-hosted presenter rendering services. Keep both worker URLs private to the newsroom network.
+PRESENTER_TTS_URL=
+PRESENTER_TTS_TOKEN=
+PRESENTER_AVATAR_URL=
+PRESENTER_MEDIA_DIR=/var/lib/234-newsroom/presenters
+PRESENTER_FFMPEG_PATH=/usr/bin/ffmpeg
