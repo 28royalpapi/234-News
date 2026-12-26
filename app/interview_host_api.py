@@ -22,7 +22,7 @@ from app.models import (
     RundownSegment, Source, Story,
 )
 from app.orchestration_models import (
-    InterviewEngineCandidate, InterviewHostMessage, InterviewHostSession,
+    InterviewEngineCandidate, InterviewEngineReview, InterviewHostMessage, InterviewHostSession,
 )
 
 router = APIRouter(prefix="/api/interview-host", tags=["synthetic interview host"])
@@ -33,6 +33,18 @@ def require_interview_operator(x_newsroom_key: str | None = Header(default=None)
         raise HTTPException(503, "Interview host operator access is not configured")
     if NEWSROOM_API_KEY and not secrets.compare_digest(x_newsroom_key or "", NEWSROOM_API_KEY):
         raise HTTPException(401, "Valid X-Newsroom-Key header required")
+
+
+class InterviewEngineReviewRequest(BaseModel):
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    decision: str = Field(pattern=r"^(approve|reject|hold)$")
+    code_license_checked: bool = False
+    weights_license_checked: bool = False
+    training_data_rights_checked: bool = False
+    privacy_security_checked: bool = False
+    original_character_rights_checked: bool = False
+    quality_audition_passed: bool = False
+    review_note: str = Field(default="", max_length=4000)
 
 
 class StartSessionRequest(BaseModel):
@@ -394,6 +406,129 @@ def interview_engine_candidates(db: Session = Depends(get_db)):
         "commercial_status": row.commercial_status, "supported_languages": row.supported_languages,
         "capabilities": row.capabilities, "enabled": row.enabled, "notes": row.notes,
     } for row in rows]
+
+
+@router.get("/eligible-interviews", dependencies=[Depends(require_interview_operator)])
+def list_eligible_interviews(db: Session = Depends(get_db)):
+    rows = db.execute(text("""
+        select i.id as interview_id,i.topic,i.status,i.attendance_status,
+               i.confirmed_start_at,i.format,g.id as guest_id,g.full_name,
+               g.professional_title,g.current_organisation,ig.role
+        from public.interviews i
+        join public.interview_guests ig on ig.interview_id=i.id
+        join public.guests g on g.id=ig.guest_id
+        join lateral (
+            select rc.id,rc.consent_status,rc.withdrawn_at
+            from public.recording_consents rc
+            where rc.interview_id=i.id and rc.guest_id=g.id
+            order by rc.created_at desc limit 1
+        ) consent on consent.consent_status='granted' and consent.withdrawn_at is null
+        where i.status in ('guest_joined','in_progress')
+          and i.attendance_status in ('joined','in_progress')
+          and i.editorial_approved is true
+          and i.technical_ready is true
+          and i.confirmed_start_at is not null
+          and i.recording_consent_status='granted'
+          and ig.confirmation_status='confirmed'
+          and not exists (
+              select 1
+              from public.interview_guests other_guest
+              left join lateral (
+                  select rc.id,rc.consent_status,rc.withdrawn_at
+                  from public.recording_consents rc
+                  where rc.interview_id=other_guest.interview_id
+                    and rc.guest_id=other_guest.guest_id
+                  order by rc.created_at desc limit 1
+              ) other_consent on true
+              where other_guest.interview_id=i.id
+                and other_guest.confirmation_status='confirmed'
+                and (other_consent.id is null or other_consent.consent_status <> 'granted' or other_consent.withdrawn_at is not null)
+          )
+        order by i.confirmed_start_at desc
+        limit 100
+    """)).mappings().all()
+    return [{
+        "interview_id": row["interview_id"], "topic": row["topic"],
+        "status": row["status"], "attendance_status": row["attendance_status"],
+        "confirmed_start_at": row["confirmed_start_at"].isoformat() if row["confirmed_start_at"] else None,
+        "format": row["format"], "guest_id": row["guest_id"], "guest_name": row["full_name"],
+        "professional_title": row["professional_title"], "organisation": row["current_organisation"],
+        "guest_role": row["role"],
+    } for row in rows]
+
+
+@router.get("/sessions", dependencies=[Depends(require_interview_operator)])
+def list_interview_host_sessions(
+    status: str | None = Query(default=None, pattern=r"^(active|ended|needs_human|consent_revoked|model_unavailable|failed)$"),
+    limit: int = Query(default=100, ge=1, le=300),
+    db: Session = Depends(get_db),
+):
+    query = db.query(InterviewHostSession)
+    if status:
+        query = query.filter(InterviewHostSession.status == status)
+    rows = query.order_by(InterviewHostSession.created_at.desc()).limit(limit).all()
+    return [{
+        "id": row.id, "interview_id": row.interview_id, "guest_id": row.guest_id,
+        "guest_name": row.guest_name, "status": row.status, "model_slug": row.model_slug,
+        "message_count": row.message_count, "started_by": row.started_by,
+        "created_at": row.created_at.isoformat(),
+        "last_activity_at": row.last_activity_at.isoformat(),
+        "ended_at": row.ended_at.isoformat() if row.ended_at else None,
+        "end_reason": row.end_reason,
+    } for row in rows]
+
+
+@router.post("/engines/{engine_slug}/review", dependencies=[Depends(require_interview_operator)])
+def review_interview_engine(
+    engine_slug: str,
+    payload: InterviewEngineReviewRequest,
+    db: Session = Depends(get_db),
+):
+    engine = db.query(InterviewEngineCandidate).filter(
+        InterviewEngineCandidate.slug == engine_slug
+    ).first()
+    if engine is None:
+        raise HTTPException(404, "Interview engine candidate not found.")
+    if payload.decision == "approve":
+        required = {
+            "code licence": payload.code_license_checked,
+            "model weights/checkpoint licence": payload.weights_license_checked,
+            "training data and performer rights": payload.training_data_rights_checked,
+            "privacy and security review": payload.privacy_security_checked,
+            "real quality audition": payload.quality_audition_passed,
+        }
+        if engine.engine_type in {"avatar", "lip_sync"}:
+            required["original synthetic character and asset rights"] = payload.original_character_rights_checked
+        missing = [name for name, checked in required.items() if not checked]
+        if missing:
+            raise HTTPException(422, "Approval requires these checks: " + ", ".join(missing))
+    review = InterviewEngineReview(
+        engine_slug=engine.slug,
+        reviewer_name=payload.reviewer_name.strip(),
+        decision=payload.decision,
+        code_license_checked=payload.code_license_checked,
+        weights_license_checked=payload.weights_license_checked,
+        training_data_rights_checked=payload.training_data_rights_checked,
+        privacy_security_checked=payload.privacy_security_checked,
+        original_character_rights_checked=payload.original_character_rights_checked,
+        quality_audition_passed=payload.quality_audition_passed,
+        review_note=payload.review_note.strip(),
+    )
+    db.add(review)
+    if payload.decision == "approve":
+        engine.enabled = True
+        engine.commercial_status = "approved"
+    elif payload.decision == "reject":
+        engine.enabled = False
+        engine.commercial_status = "rejected"
+    else:
+        engine.enabled = False
+        engine.commercial_status = "review_required"
+    db.commit()
+    return {
+        "reviewed": True, "engine_slug": engine.slug, "decision": payload.decision,
+        "enabled": engine.enabled, "commercial_status": engine.commercial_status,
+    }
 
 
 @router.post("/sessions", dependencies=[Depends(require_interview_operator)], status_code=201)
