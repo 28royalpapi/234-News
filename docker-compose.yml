@@ -41,16 +41,63 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  yarngpt-tts:
+    build:
+      context: ./presenter_engine/yarngpt
+    profiles: ["presenter"]
+    environment:
+      YARNGPT_MODEL_ID: ${YARNGPT_MODEL_ID:-saheedniyi/YarnGPT2}
+      PRESENTER_TTS_TOKEN: ${PRESENTER_TTS_TOKEN-}
+      YARNGPT_MAX_TEXT_CHARS: ${YARNGPT_MAX_TEXT_CHARS:-5000}
+    volumes:
+      - yarngpt-hf-cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8110/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+
+  sadtalker-avatar:
+    build:
+      context: ./presenter_engine/sadtalker
+    profiles: ["presenter"]
+    environment:
+      PRESENTER_AVATAR_TOKEN: ${PRESENTER_AVATAR_TOKEN-}
+      PRESENTER_MEDIA_DIR: /var/lib/234-newsroom/presenters
+      SADTALKER_CHECKPOINT_DIR: /opt/SadTalker/checkpoints
+      SADTALKER_RENDER_TIMEOUT_SECONDS: ${SADTALKER_RENDER_TIMEOUT_SECONDS:-1200}
+      SADTALKER_MAX_AUDIO_BYTES: ${SADTALKER_MAX_AUDIO_BYTES:-83886080}
+    volumes:
+      - presenter-media:/var/lib/234-newsroom/presenters
+      - sadtalker-checkpoints:/opt/SadTalker/checkpoints
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8120/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+    restart: unless-stopped
+
   newsroom:
     build: .
     env_file:
       - .env
+    volumes:
+      - presenter-media:/var/lib/234-newsroom/presenters
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://newsroom:newsroom_local_only@db:5432/newsroom}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-120}
+      PRESENTER_TTS_URL: ${PRESENTER_TTS_URL-}
+      PRESENTER_TTS_TOKEN: ${PRESENTER_TTS_TOKEN-}
+      PRESENTER_AVATAR_URL: ${PRESENTER_AVATAR_URL-}
+      PRESENTER_AVATAR_TOKEN: ${PRESENTER_AVATAR_TOKEN-}
+      PRESENTER_MEDIA_DIR: ${PRESENTER_MEDIA_DIR:-/var/lib/234-newsroom/presenters}
+      PRESENTER_FFMPEG_PATH: ${PRESENTER_FFMPEG_PATH:-/usr/bin/ffmpeg}
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -70,3 +117,6 @@ volumes:
   newsroom-postgres:
   newsroom-redis:
   ollama-data:
+  yarngpt-hf-cache:
+  presenter-media:
+  sadtalker-checkpoints:

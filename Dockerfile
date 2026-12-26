@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /srv/234-newsroom
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential curl libxml2 libxslt1.1 libgomp1 \
+    build-essential curl libxml2 libxslt1.1 libgomp1 ffmpeg fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml ./

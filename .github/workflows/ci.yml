@@ -41,6 +41,7 @@ jobs:
           node --check app/static/guest-meeting.js
           node --check app/static/meeting-producer.js
           node --check app/static/story-link-review.js
+          node --check app/static/presenters.js
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
@@ -95,6 +96,18 @@ jobs:
           assert "/api/observations/{observation_id}/review-history" in paths
           assert "/api/story-link-candidates/{candidate_id}/review" in paths
           assert "/api/story-link-candidates" in paths
+          assert "/api/presenters/readiness" in paths
+          assert "/api/presenters" in paths
+          assert "/api/presenters/slots" in paths
+          assert "/api/presenters/engines" in paths
+          assert "/api/presenters/pronunciations" in paths
+          assert "/api/presenters/jobs" in paths
+          assert "/api/presenters/{presenter_slug}/voice-review" in paths
+          assert "/api/presenters/{presenter_slug}/avatar" in paths
+          assert "/api/presenters/{presenter_slug}/avatar-review" in paths
+          assert "/api/presenters/channels" in paths
+          assert "/api/presenters/playout" in paths
+          assert "/operator/presenters" in paths
           assert "/api/guest-relations/summary" in paths
           assert "/api/guest-relations/discover" in paths
           assert "/api/guest-relations/guests/{guest_id}/research" in paths
