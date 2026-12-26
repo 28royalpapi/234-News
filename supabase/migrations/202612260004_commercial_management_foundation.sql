@@ -138,7 +138,7 @@ create table if not exists public.commercial_payments (
 insert into public.sponsorship_packages
  (id,slug,programme_id,package_type,name,description,deliverables,base_price,currency,quote_required,status,editorial_review_required)
 select
- '234-pack-' || p.slug || '-' || v.package_type,
+ gen_random_uuid()::text,
  p.slug || '-' || v.package_type,
  p.id,
  v.package_type,
