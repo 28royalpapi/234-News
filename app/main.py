@@ -45,6 +45,9 @@ from app.services.rundown import generate_draft_rundown
 from app.services.rundown_review import assess_rundown_readiness
 from app.services.visual_rights import validate_visual_clearance
 from app.guest_relations import router as guest_relations_router
+from app import presenter_models as _presenter_models  # register presenter tables before create_all
+from app.presenter_api import router as presenter_router
+from app.presenter_seed import seed_presenter_foundation, ensure_default_playout_channel
 from app.services.scheduler import (
     SCHEDULER_HEARTBEAT_KEY, start_scheduler, stop_scheduler, sync_upcoming_occurrences, scheduler,
 )
@@ -126,6 +129,8 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         seed_database(db)
+        seed_presenter_foundation(db)
+        ensure_default_playout_channel(db)
         sync_upcoming_occurrences(db)
     if ENABLE_SCHEDULER:
         start_scheduler()
@@ -142,11 +147,17 @@ app = FastAPI(
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(guest_relations_router)
+app.include_router(presenter_router)
 
 
 @app.get("/")
 def dashboard():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/operator/presenters")
+def presenter_workspace():
+    return FileResponse(STATIC_DIR / "presenters.html")
 
 
 @app.get("/api/health")
