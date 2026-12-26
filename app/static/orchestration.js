@@ -60,17 +60,61 @@ function renderMetrics() {
   ).join("");
 }
 
+function departmentGroup(department) {
+  const value = String(department || "");
+  if (/News gathering|Research|Verification|Data verification|Visual journalism/i.test(value)) {
+    return "Editorial & intelligence";
+  }
+  if (/Programme production|Presenter studio|Broadcast operations/i.test(value)) {
+    return "Broadcast & presenter studio";
+  }
+  if (/Guest Relations|Live interviews/i.test(value)) {
+    return "Relations & interviews";
+  }
+  if (/Digital publishing|Social and video distribution|Social media/i.test(value)) {
+    return "Distribution & publishing";
+  }
+  if (/Audience and analytics|Community/i.test(value)) {
+    return "Audience & community";
+  }
+  if (/Commercial/i.test(value)) return "Commercial";
+  if (/Engineering/i.test(value)) return "Engineering & reliability";
+  return "Other specialist work";
+}
+
 function renderAgents() {
-  $("agents").innerHTML = state.agents.map((agent) =>
-    '<article class="agent"><strong>' + esc(agent.display_name) + "</strong>" +
-    "<small>" + esc(agent.department) + " · " +
-    esc((agent.execution_mode || "").replaceAll("_", " ")) + "</small>" +
-    "<small>" + esc(agent.responsibility) + "</small>" +
-    "<small><b>Autonomy:</b> " + esc((agent.autonomy_scope || []).join(", ")) + "</small>" +
-    "<small><b>Human gates:</b> " + esc((agent.mandatory_human_gates || []).join(", ")) + "</small>" +
-    '<div class="agent-foot">' + badge(agent.enabled ? "enabled" : "disabled") +
-    " " + badge(agent.available ? "working" : "standby") + "</div></article>"
-  ).join("");
+  const groups = new Map();
+  state.agents.forEach((agent) => {
+    const department = departmentGroup(agent.department);
+    if (!groups.has(department)) groups.set(department, []);
+    groups.get(department).push(agent);
+  });
+  const order = [
+    "Editorial & intelligence",
+    "Broadcast & presenter studio",
+    "Distribution & publishing",
+    "Relations & interviews",
+    "Audience & community",
+    "Commercial",
+    "Engineering & reliability",
+    "Other specialist work",
+  ];
+  $("agents").innerHTML = order.filter((name) => groups.has(name)).map((name) => {
+    const members = groups.get(name);
+    const cards = members.map((agent) =>
+      '<article class="agent"><strong>' + esc(agent.display_name) + "</strong>" +
+      "<small>" + esc(agent.department) + " · " +
+      esc((agent.execution_mode || "").replaceAll("_", " ")) + "</small>" +
+      "<small>" + esc(agent.responsibility) + "</small>" +
+      "<small><b>Autonomy:</b> " + esc((agent.autonomy_scope || []).join(", ")) + "</small>" +
+      "<small><b>Human gates:</b> " + esc((agent.mandatory_human_gates || []).join(", ")) + "</small>" +
+      '<div class="agent-foot">' + badge(agent.enabled ? "enabled" : "disabled") +
+      " " + badge(agent.available ? "working" : "standby") + "</div></article>"
+    ).join("");
+    return '<section class="department-group"><div class="department-head"><strong>' +
+      esc(name) + '</strong><span>' + members.length + ' specialist agents</span></div>' +
+      '<div class="department-agents">' + cards + "</div></section>";
+  }).join("");
 }
 
 function renderOccurrences() {
