@@ -169,6 +169,9 @@ async def presenter_readiness(db: Session = Depends(get_db)):
     avatar_url = os.getenv("PRESENTER_AVATAR_URL", "").strip().rstrip("/")
     tts_worker_reachable = False
     tts_worker_model_loaded = False
+    avatar_worker_reachable = False
+    avatar_worker_cuda = False
+    avatar_worker_checkpoints_ready = False
     if tts_url:
         try:
             async with httpx.AsyncClient(timeout=2.5) as client:
@@ -176,6 +179,16 @@ async def presenter_readiness(db: Session = Depends(get_db)):
                 if health.status_code == 200:
                     tts_worker_reachable = True
                     tts_worker_model_loaded = bool(health.json().get("model_loaded"))
+        except (httpx.HTTPError, ValueError):
+            pass
+    if avatar_url:
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                avatar_health = await client.get(f"{avatar_url}/health")
+                if avatar_health.status_code == 200:
+                    avatar_worker_reachable = True
+                    avatar_worker_cuda = bool(avatar_health.json().get("cuda_available"))
+                    avatar_worker_checkpoints_ready = bool(avatar_health.json().get("checkpoints_ready"))
         except (httpx.HTTPError, ValueError):
             pass
     ffmpeg_value = os.getenv("PRESENTER_FFMPEG_PATH", "").strip()
@@ -194,6 +207,9 @@ async def presenter_readiness(db: Session = Depends(get_db)):
         "tts_worker_reachable": tts_worker_reachable,
         "tts_worker_model_loaded": tts_worker_model_loaded,
         "avatar_runtime_configured": bool(avatar_url),
+        "avatar_worker_reachable": avatar_worker_reachable,
+        "avatar_worker_cuda": avatar_worker_cuda,
+        "avatar_worker_checkpoints_ready": avatar_worker_checkpoints_ready,
         "original_avatars_approved": approved_avatars == 3,
         "ffmpeg_available": ffmpeg_available,
         "preview_channel_connected": bool(channel and channel.enabled and channel.playback_url),
