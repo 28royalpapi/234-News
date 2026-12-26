@@ -113,7 +113,10 @@ jobs:
           assert "/api/commercial/advertisers" in paths
           assert "/api/commercial/packages" in paths
           assert "/api/commercial/deals" in paths
+          assert "/api/commercial/occurrences" in paths
           assert "/api/commercial/placements" in paths
+          assert "/api/commercial/deals/{deal_id}/reviews" in paths
+          assert "/api/commercial/placements/{placement_id}/reviews" in paths
           assert "/api/commercial/invoices" in paths
           assert "/operator/commercial" in paths
           assert "/api/guest-relations/summary" in paths
