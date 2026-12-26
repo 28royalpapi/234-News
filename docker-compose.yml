@@ -80,12 +80,38 @@ services:
       start_period: 180s
     restart: unless-stopped
 
+  mediamtx:
+    image: bluenviron/mediamtx:1
+    profiles: ["broadcast"]
+    volumes:
+      - ./config/mediamtx.yml:/mediamtx.yml:ro
+    ports:
+      - "127.0.0.1:1935:1935"
+      - "127.0.0.1:8888:8888"
+    restart: unless-stopped
+
+  broadcast-playout:
+    build:
+      context: ./presenter_engine/playout
+    profiles: ["broadcast"]
+    environment:
+      PLAYOUT_API_TOKEN: ${PLAYOUT_API_TOKEN-}
+      PRESENTER_MEDIA_DIR: /var/lib/234-newsroom/presenters
+      MEDIAMTX_PUBLISH_URL: ${MEDIAMTX_PUBLISH_URL:-rtmp://mediamtx:1935/234-news/live}
+      PLAYOUT_MAX_DURATION_SECONDS: ${PLAYOUT_MAX_DURATION_SECONDS:-14400}
+    volumes:
+      - presenter-media:/var/lib/234-newsroom/presenters:ro
+    depends_on:
+      - mediamtx
+    restart: unless-stopped
+
   newsroom:
     build: .
     env_file:
       - .env
     volumes:
       - presenter-media:/var/lib/234-newsroom/presenters
+      - public-media:/var/lib/234-newsroom/public-media
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://newsroom:newsroom_local_only@db:5432/newsroom}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -98,6 +124,18 @@ services:
       PRESENTER_AVATAR_TOKEN: ${PRESENTER_AVATAR_TOKEN-}
       PRESENTER_MEDIA_DIR: ${PRESENTER_MEDIA_DIR:-/var/lib/234-newsroom/presenters}
       PRESENTER_FFMPEG_PATH: ${PRESENTER_FFMPEG_PATH:-/usr/bin/ffmpeg}
+      PUBLIC_MEDIA_DIR: ${PUBLIC_MEDIA_DIR:-/var/lib/234-newsroom/public-media}
+      PUBLIC_HLS_BASE_URL: ${PUBLIC_HLS_BASE_URL-}
+      PLAYOUT_SERVICE_URL: ${PLAYOUT_SERVICE_URL:-http://broadcast-playout:8125}
+      PLAYOUT_API_TOKEN: ${PLAYOUT_API_TOKEN-}
+      MEDIAMTX_PUBLISH_URL: ${MEDIAMTX_PUBLISH_URL:-rtmp://mediamtx:1935/234-news/live}
+      MEDIAMTX_HEALTH_URL: ${MEDIAMTX_HEALTH_URL:-http://mediamtx:9997/v3/paths/list}
+      BROADCAST_SECRETS_KEY: ${BROADCAST_SECRETS_KEY-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET-}
+      YOUTUBE_REFRESH_TOKEN: ${YOUTUBE_REFRESH_TOKEN-}
+      YOUTUBE_CHANNEL_ID: ${YOUTUBE_CHANNEL_ID-}
+      YOUTUBE_NOTIFY_SUBSCRIBERS: ${YOUTUBE_NOTIFY_SUBSCRIBERS:-false}
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -119,4 +157,5 @@ volumes:
   ollama-data:
   yarngpt-hf-cache:
   presenter-media:
+  public-media:
   sadtalker-checkpoints:
