@@ -102,3 +102,60 @@ docker compose --profile presenter run --rm --entrypoint bash sadtalker-avatar -
 ```
 
 Configure `PRESENTER_AVATAR_URL=http://sadtalker-avatar:8120` in the newsroom service. The avatar worker uses the shared private presenter-media volume and has no public port mapping. A CUDA GPU is required; the readiness API reports whether the worker responds and whether the required checkpoints are present.
+
+
+## Amara's voice and the renderer decision
+
+The generated Amara portrait is an image asset only. It did **not** produce a voice recording, a voice embedding or a trained speech model. The speaking voice is a separate licensed TTS decision. We will design an original synthetic voice for Amara and audition it; we will not clone a journalist, celebrity or other real person's voice without explicit permission.
+
+### TTS candidates to audition
+
+| Candidate | What it may add | Known limitation | Current status |
+|---|---|---|---|
+| YarnGPT2 | Nigerian-accented English is the most directly relevant existing candidate; its public model card describes Nigerian-language speech work. | We still need to verify the code licence, underlying training/performer rights, and raw audition quality. Do not infer that every listed language is equally good. | Registered; disabled; not auditioned. |
+| Qwen3-TTS 1.7B VoiceDesign | Apache-2.0 project/model; supports English voice design from a text description and explicit emotion/prosody instructions. This is a strong candidate for creating an original, expressive studio voice without copying a real speaker. | It supports English but does not promise Nigerian-English accent fidelity; Yoruba, Igbo and Hausa are not in the published ten-language list. The 1.7B VoiceDesign model is a larger GPU workload than a small local TTS. | Registered in this branch as a candidate; disabled; not auditioned. |
+| Nigeria Multilanguage TTS / OmniVoice | A candidate for testing Nigerian-language coverage. | Public evaluation is small; language accuracy, naturalness and speaker/data rights require separate native-speaker review. | Registered; disabled; not auditioned. |
+
+Qwen3-TTS reference: https://github.com/QwenLM/Qwen3-TTS and https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign. The official project describes instruction-controlled voice design and emotion/prosody controls, but support for English is not proof of a convincing Nigerian accent. YarnGPT2 reference: https://huggingface.co/saheedniyi/YarnGPT2.
+
+### Talking-head and lip-sync decision
+
+**SadTalker is a baseline, not a confirmed best-in-class choice.** It generates a talking-head animation from one portrait and an audio track. MuseTalk is principally an audio-driven lip-synchronisation stage; it is not a complete human-performance engine and cannot by itself guarantee convincing eyes, emotion, breathing, gestures or editorial delivery.
+
+We should compare three render paths using the exact same approved original Amara artwork and the exact same WAV:
+1. SadTalker alone: portrait + clean generated audio.
+2. MuseTalk on a separately generated base talking-head clip with the same audio.
+3. SadTalker output followed by MuseTalk as a lip-sync refinement pass.
+
+The combined path is a hypothesis to test, not an assumption that stacking models automatically improves quality. It may improve mouth synchronisation or it may introduce identity drift, mouth artefacts and frame jitter. Keep the best output only after visual review.
+
+SadTalker project: https://github.com/OpenTalker/SadTalker. Its current code licence is Apache-2.0; each checkpoint, dependency and original portrait right must still be checked. MuseTalk project: https://github.com/TMElyralab/MuseTalk. Its code is MIT-licensed; pretrained weights, training-data provenance and third-party model/checkpoint terms must be checked independently before commercial production.
+
+### Standardised presenter audition and benchmark
+
+Do not choose a model from a promotional demo. Use one 60–90 second original newsroom script, one 24 kHz/48 kHz audio mastering profile, one portrait, one framing and identical output settings. The script must exercise:
+- Nigerian place and personal names checked against an editor-approved pronunciation list;
+- figures, dates, percentages, currency and abbreviations;
+- a serious breaking-news paragraph, a measured transition and a warmer human introduction;
+- natural pauses, sentence stress and changes of emotional register without theatrical overacting.
+
+Score the audio and video separately, then as a whole:
+
+| Dimension | What reviewers check |
+|---|---|
+| Voice naturalness | Human rhythm, connected speech, breath/pause timing, intonation and absence of robotic cadence. |
+| Nigerian-English delivery | Local pronunciation, vowel/consonant quality, names, cadence and intelligibility; native-editor score required. |
+| Emotional control | Seriousness for grave stories, warmth for interviews and restrained emphasis; no fake excitement or inappropriate emotion. |
+| Lip sync | Plosive closure, vowel mouth shapes, onset/offset alignment and stability through fast speech. |
+| Identity consistency | Face shape, teeth, skin, age presentation and mouth geometry do not drift between frames. |
+| Human expression | Eye contact, blinks, small head motion and facial changes remain natural rather than frozen or exaggerated. |
+| Temporal stability | No flicker, waxy skin, mouth tearing or sudden expression jumps over 90 seconds and a longer 3–5 minute sample. |
+| Production performance | GPU memory, render time per finished minute, recoverability, output resolution and repeatability. |
+
+Each reviewer records a 1–5 score and a timestamped defect note. A Nigerian editor and a second independent reviewer must both approve speech and pronunciation. A technical operator reviews lip-sync defects. Do not select an engine on a high average if any critical pronunciation, identity, disclosure or rights check fails.
+
+### Human-like presentation requirements
+
+A polished presenter is more than a moving mouth. The target is clear newsroom delivery with natural pause structure, subtle blinking, controlled eye line, restrained head movement and expression appropriate to the script. We will use separate solo shots for Amara, Zara and Tunde; only one presenter appears on screen at a time. Presenter changes are programme edits, not simultaneous multi-host shots.
+
+No production benchmark has yet been run because no persistent GPU host is connected to the 234 News project. The current compose profiles are code definitions, not evidence that SadTalker or MuseTalk is running. Do not enable either engine until a reproducible GPU audition, checkpoint-rights review and native-editor acceptance have been recorded.
