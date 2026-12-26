@@ -348,6 +348,8 @@ def review_deal(deal_id: str, payload: DealReview, db: Session = Depends(get_db)
         raise HTTPException(404, "Campaign deal not found")
     if row.status != "proposed":
         raise HTTPException(409, "Only a proposed deal can be reviewed")
+    row.reviewed_by = payload.reviewer_name.strip()
+    row.reviewed_at = utcnow()
     if payload.approve:
         if not payload.editorial_independence_acknowledged:
             raise HTTPException(422, "Reviewer must acknowledge that sponsorship cannot influence editorial coverage")
@@ -357,8 +359,8 @@ def review_deal(deal_id: str, payload: DealReview, db: Session = Depends(get_db)
         row.approved_at = utcnow()
     else:
         row.status = "rejected"
-        row.approved_by = payload.reviewer_name.strip()
-        row.approved_at = utcnow()
+        row.approved_by = None
+        row.approved_at = None
     db.add(CampaignDealReview(
         deal_id=row.id, reviewer_name=payload.reviewer_name.strip(),
         decision="approve" if payload.approve else "reject",
@@ -490,6 +492,8 @@ def review_placement(placement_id: str, payload: PlacementReview, db: Session = 
         raise HTTPException(404, "Campaign placement not found")
     if row.status not in {"creative_review", "reserved"}:
         raise HTTPException(409, "Placement is not awaiting creative review")
+    row.reviewed_by = payload.reviewer_name.strip()
+    row.reviewed_at = utcnow()
     if payload.decision == "approve":
         missing = [
             name for name, ok in (
@@ -508,8 +512,8 @@ def review_placement(placement_id: str, payload: PlacementReview, db: Session = 
     elif payload.decision == "reject":
         row.creative_rights_status = "rejected"
         row.status = "cancelled"
-        row.approved_by = payload.reviewer_name.strip()
-        row.approved_at = utcnow()
+        row.approved_by = None
+        row.approved_at = None
     db.add(CampaignPlacementReview(
         placement_id=row.id, reviewer_name=payload.reviewer_name.strip(),
         decision=payload.decision, creative_rights_checked=payload.creative_rights_checked,
