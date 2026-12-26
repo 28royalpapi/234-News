@@ -54,6 +54,7 @@ def _live_session(row: LiveBroadcastSession) -> dict:
         "youtube_video_id": row.youtube_video_id,
         "youtube_watch_url": f"https://www.youtube.com/watch?v={row.youtube_video_id}" if row.youtube_video_id else None,
         "youtube_privacy_status": row.youtube_privacy_status,
+        "youtube_lifecycle_status": row.youtube_lifecycle_status,
         "approved_by": row.approved_by,
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "ended_at": row.ended_at.isoformat() if row.ended_at else None,
@@ -278,6 +279,7 @@ def prepare_live_session(payload: LiveSessionCreate, db: Session = Depends(get_d
         approved_by=payload.approved_by.strip(),
         approved_at=datetime.now(timezone.utc),
         youtube_privacy_status=payload.youtube_privacy_status,
+        youtube_lifecycle_status="prepared" if youtube_oauth_configured() else "not_configured",
     )
     if youtube_oauth_configured():
         if not secret_store_ready():
@@ -295,7 +297,9 @@ def prepare_live_session(payload: LiveSessionCreate, db: Session = Depends(get_d
         session.youtube_video_id = live["video_id"]
         session.youtube_stream_target_ciphertext = encrypt_secret(live["ingest_target"])
         session.youtube_privacy_status = live["privacy_status"]
+        session.youtube_lifecycle_status = "created"
     else:
+        session.youtube_lifecycle_status = "not_configured"
         session.last_error = "YouTube OAuth is not connected; this session can only be prepared for the website output."
     db.add(session)
     db.flush()
@@ -313,7 +317,7 @@ async def start_live_session(session_id: str, started_by: str = Query(min_length
     session = db.query(LiveBroadcastSession).filter(LiveBroadcastSession.id == session_id).first()
     if not session:
         raise HTTPException(404, "Live broadcast session not found")
-    if session.status in {"live", "starting"}:
+    if session.status in {"live", "live_web_only", "starting"}:
         return {"started": False, "already_started": True, **_live_session(session)}
     if session.status != "prepared":
         raise HTTPException(409, f"Session cannot be started from status {session.status}")
@@ -379,9 +383,8 @@ async def start_live_session(session_id: str, started_by: str = Query(min_length
         except YouTubeAPIError as exc:
             youtube_state = "error"
             session.last_error = "YouTube stream is not yet live: " + str(exc)[:600]
-    session.status = "live" if youtube_state == "live" else (
-        "live_web_only" if youtube_state == "not_configured" else "starting"
-    )
+    session.status = "live" if youtube_state == "live" else "live_web_only"
+    session.youtube_lifecycle_status = youtube_state
     session.started_at = datetime.now(timezone.utc)
     session.last_health_at = session.started_at
     db.add(BroadcastEvent(
@@ -394,6 +397,53 @@ async def start_live_session(session_id: str, started_by: str = Query(min_length
         "website_stream": "started",
         "youtube_stream": youtube_state,
     }
+
+
+@router.post("/live/sessions/{session_id}/check-youtube", dependencies=[Depends(require_broadcast_operator)])
+async def check_youtube_live_session(session_id: str, checked_by: str = Query(min_length=2, max_length=180), db: Session = Depends(get_db)):
+    session = db.query(LiveBroadcastSession).filter(LiveBroadcastSession.id == session_id).first()
+    if not session:
+        raise HTTPException(404, "Live broadcast session not found")
+    if session.status not in {"live", "live_web_only", "starting"}:
+        raise HTTPException(409, "Only a prepared or active live session can be checked")
+    if not session.youtube_stream_id or not session.youtube_broadcast_id:
+        session.youtube_lifecycle_status = "not_configured"
+        session.status = "live_web_only"
+        db.commit()
+        return {"website_stream": "live", "youtube_stream": "not_configured", **_live_session(session)}
+    try:
+        state = await asyncio.to_thread(get_live_stream_status, session.youtube_stream_id)
+        stream_status = state.get("stream_status") or "inactive"
+        if stream_status == "active" and session.youtube_lifecycle_status != "live":
+            await asyncio.to_thread(transition_live_event, session.youtube_broadcast_id, "testing")
+            await asyncio.to_thread(transition_live_event, session.youtube_broadcast_id, "live")
+            session.youtube_lifecycle_status = "live"
+            session.status = "live"
+        elif stream_status == "active":
+            session.youtube_lifecycle_status = "live"
+            session.status = "live"
+        else:
+            session.youtube_lifecycle_status = "connecting"
+            session.status = "live_web_only"
+        session.last_error = None if stream_status == "active" else "Website stream is live; YouTube ingestion has not become active yet."
+        session.last_health_at = datetime.now(timezone.utc)
+        db.add(BroadcastEvent(
+            session_id=session.id, actor=checked_by.strip(),
+            event_type="youtube_stream_health_checked",
+            detail={"stream_status": stream_status, "youtube_state": session.youtube_lifecycle_status},
+        ))
+        db.commit()
+        return {
+            "website_stream": "live", "youtube_stream": session.youtube_lifecycle_status,
+            "stream_status": stream_status, **_live_session(session),
+        }
+    except YouTubeAPIError as exc:
+        session.youtube_lifecycle_status = "error"
+        session.status = "live_web_only"
+        session.last_error = "YouTube check failed: " + str(exc)[:600]
+        session.last_health_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(502, session.last_error) from exc
 
 
 @router.post("/live/sessions/{session_id}/stop", dependencies=[Depends(require_broadcast_operator)])
@@ -414,6 +464,7 @@ async def stop_live_session(session_id: str, stopped_by: str = Query(min_length=
     if session.youtube_broadcast_id and youtube_oauth_configured():
         try:
             await asyncio.to_thread(transition_live_event, session.youtube_broadcast_id, "complete")
+            session.youtube_lifecycle_status = "complete"
         except YouTubeAPIError as exc:
             session.last_error = "Website playout stopped; YouTube completion transition failed: " + str(exc)[:600]
     session.status = "ended"
