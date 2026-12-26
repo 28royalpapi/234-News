@@ -125,3 +125,11 @@
 .correction-editor label,.rundown-segment-body label{display:grid;gap:4px;font-size:10px;color:var(--muted,#74808c)}
 .segment-narration{min-height:100px;resize:vertical}
 .segment-transition{min-height:55px;resize:vertical}
+
+.editorial-draft-panel{margin:14px 0;padding:15px;border:1px solid #c8d9ce;border-left:4px solid #087443;border-radius:8px;background:#f3f8f4}
+.editorial-draft-label{font-size:9px;font-weight:900;letter-spacing:.09em;color:#a31d32;margin-bottom:10px}
+.editorial-draft-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.72 "DM Sans",Arial,sans-serif;color:#23382a;margin:0 0 12px}
+.editorial-draft-panel .article-meta{padding-top:10px;border-top:1px solid #dce8df}
+
+.nf-operator-urgent{display:inline-flex;align-items:center;margin:0 0 7px;padding:6px 9px;background:#a9162d;color:#fff;border-radius:4px;font-size:9px;font-weight:900;letter-spacing:.07em}
+.nf-operator-urgent+.article-meta{margin-top:2px}
