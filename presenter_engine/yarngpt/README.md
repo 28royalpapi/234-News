@@ -38,3 +38,10 @@ These are provisional voice preset assignments. They are **not voice approvals**
 ## Current boundary
 
 This service creates speech audio only. It does not create an avatar, synchronise lips, add studio backgrounds or graphics, produce a broadcast master, or stream a channel. The FastAPI presenter API deliberately requires an enabled/cleared TTS engine before calling the worker. Avatar rendering, FFmpeg branding, media review and authorised playout remain separate stages.
+
+
+## Approved pronunciation overrides
+
+The service accepts an optional `pronunciations` array in each synthesis request. The newsroom API sends only entries whose review status is `approved` for that language. Each entry contains the authoritative term and the editor-approved readable speaking form. Longer phrases are substituted before shorter terms and whole-word matching avoids changing substrings. The editorial script snapshot remains unchanged; only the spoken TTS text is adjusted.
+
+Use a readable speech spelling that the English TTS tokenizer can pronounce. Do not paste IPA or untested romanisations into the dictionary. A reviewer must listen to the generated audio and confirm the result before the pronunciation entry is approved.
