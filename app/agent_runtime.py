@@ -352,6 +352,10 @@ async def _process_agent_job_inner(job_id: str) -> None:
                 job.lease_expires_at = None
                 job.locked_by = None
                 job.last_error = None
+                agent = db.query(NewsroomAgent).filter(NewsroomAgent.slug == job.agent_slug).first()
+                if agent:
+                    agent.available = False
+                    agent.last_heartbeat_at = datetime.now(timezone.utc)
                 db.add(AgentJobEvent(
                     job_id=job.id, event_type="completed", actor=WORKER_ID,
                     details={"result_summary": result},
@@ -373,6 +377,10 @@ async def _process_agent_job_inner(job_id: str) -> None:
                 job.lease_expires_at = None
                 job.locked_by = None
                 job.completed_at = datetime.now(timezone.utc)
+                agent = db.query(NewsroomAgent).filter(NewsroomAgent.slug == job.agent_slug).first()
+                if agent:
+                    agent.available = False
+                    agent.last_heartbeat_at = datetime.now(timezone.utc)
                 if job.job_type in {"publish_release_website", "publish_release_youtube"}:
                     destination = "website" if job.job_type.endswith("website") else "youtube"
                     publication = db.query(BroadcastPublication).filter(
@@ -397,6 +405,10 @@ async def _process_agent_job_inner(job_id: str) -> None:
                 job.last_error = f"{type(exc).__name__}: {exc}"[:2500]
                 job.lease_expires_at = None
                 job.locked_by = None
+                agent = db.query(NewsroomAgent).filter(NewsroomAgent.slug == job.agent_slug).first()
+                if agent:
+                    agent.available = False
+                    agent.last_heartbeat_at = datetime.now(timezone.utc)
                 if job.attempts >= job.max_attempts:
                     job.status = "failed"
                     job.completed_at = datetime.now(timezone.utc)
