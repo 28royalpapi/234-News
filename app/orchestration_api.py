@@ -98,12 +98,36 @@ def _sync_workflow(db: Session, run: AgentWorkflowRun) -> None:
             step.status = child_job.status
             step.blocker = "Department job is queued or running."
 
-    if "story_verification" in step_map:
-        step_map["story_verification"].status = "human_review_required"
-        step_map["story_verification"].blocker = "Story-level corroboration and contradictions require editorial verification; the AI agent cannot approve a story."
-    if "source_data_verification" in step_map:
-        step_map["source_data_verification"].status = "human_review_required"
-        step_map["source_data_verification"].blocker = "Structured numeric observations must pass the registered source, unit, period and corroboration checklist."
+    for step_key, description in (
+        ("story_verification", "Story-level corroboration and contradictions require a named editor; the AI agent cannot approve a story."),
+        ("source_data_verification", "Structured numeric observations require source, metric, unit, period and independent corroboration checks by an editor."),
+    ):
+        review_step = step_map.get(step_key)
+        if not review_step:
+            continue
+        packet_ids = (review_step.result or {}).get("packet_job_ids", [])
+        packet_jobs = db.query(AgentJob).filter(AgentJob.id.in_(packet_ids)).all() if packet_ids else []
+        packet_status = {job.id: job.status for job in packet_jobs}
+        packets_complete = bool(packet_ids) and all(packet_status.get(job_id) == "completed" for job_id in packet_ids)
+        packets_failed = any(packet_status.get(job_id) in {"failed", "blocked"} for job_id in packet_ids)
+        if packets_failed:
+            review_step.status = "packet_generation_blocked"
+            review_step.blocker = "One or more review packets could not be generated. Retry the job; editorial verification is still required."
+        elif packet_ids and not packets_complete:
+            review_step.status = "generating_review_packets"
+            review_step.blocker = "The AI department is assembling evidence packets; a named editor must still review them."
+        else:
+            review_step.status = "human_review_required"
+            review_step.blocker = description
+        review_step.result = {
+            **(review_step.result or {}),
+            "packet_jobs": [
+                {"job_id": job_id, "status": packet_status.get(job_id, "missing")}
+                for job_id in packet_ids
+            ],
+            "all_packets_ready": packets_complete,
+            "automatic_approval": False,
+        }
     if "visual_rights" in step_map:
         cue_ids = {
             str(cue.get("asset_id"))
