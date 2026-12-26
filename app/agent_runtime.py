@@ -17,8 +17,9 @@ from app.config import (
 )
 from app.db import SessionLocal
 from app.models import (
-    Article, ProgrammeOccurrence, ResearchAssignment, ResearchBrief, ResearchFinding,
-    Rundown, RundownSegment,
+    Article, Evidence, EditorialDecision, ProgrammeOccurrence, ResearchAssignment,
+    ResearchBrief, ResearchFinding, Rundown, RundownSegment, Source, SourceObservation,
+    Story, VisualAsset, StoryLinkCandidate,
 )
 from app.orchestration_models import (
     AgentJob, AgentJobEvent, AgentWorkflowRun, AgentWorkflowStep, NewsroomAgent,
@@ -30,12 +31,24 @@ from app.services.ollama import generate_occurrence_briefs, generate_rundown_nar
 from app.services.research import process_occurrence_assignments
 from app.services.rundown import generate_draft_rundown
 from app.services.visual_pipeline import research_occurrence_visuals
+from app.services.verification import (
+    independent_article_groups, has_primary_source_evidence,
+    shares_reporting_group, canonical_publisher_host,
+)
+from app.services.observation_review import (
+    normalized_observation_value, normalized_host, observation_url_matches_source,
+)
 from app.orchestration_models import BroadcastMaster, BroadcastPublication, BroadcastRelease
 
 logger = logging.getLogger(__name__)
 
 JOB_AGENT_MAP = {
     "occurrence_research_refresh": "news-discovery",
+    "desk_research_occurrence": "desk-research",
+    "visual_research_occurrence": "visual-rights",
+    "draft_occurrence_rundown": "rundown-producer",
+    "story_verification_packet": "story-verification",
+    "source_data_review_packet": "source-data",
     "assemble_broadcast_master": "broadcast-director",
     "publish_release_website": "web-publisher",
     "publish_release_youtube": "youtube-publisher",
@@ -108,7 +121,41 @@ def enqueue_agent_job(
     return row
 
 
-async def _refresh_occurrence(occurrence_id: str) -> dict:
+def _workflow_step_id(db, workflow_run_id: str | None, step_key: str) -> str | None:
+    if not workflow_run_id:
+        return None
+    step = db.query(AgentWorkflowStep).filter(
+        AgentWorkflowStep.workflow_run_id == workflow_run_id,
+        AgentWorkflowStep.step_key == step_key,
+    ).first()
+    return step.id if step else None
+
+
+def _queue_occurrence_child(db, *, job_type: str, occurrence_id: str, workflow_run_id: str | None, step_key: str, priority: int) -> str:
+    step_id = _workflow_step_id(db, workflow_run_id, step_key)
+    job = enqueue_agent_job(
+        db,
+        job_type=job_type,
+        target_type="programme_occurrence",
+        target_id=occurrence_id,
+        payload={
+            "workflow_run_id": workflow_run_id,
+            "workflow_step_id": step_id,
+        },
+        idempotency_key=f"{job_type}:{occurrence_id}",
+        priority=priority,
+    )
+    if step_id:
+        step = db.query(AgentWorkflowStep).filter(AgentWorkflowStep.id == step_id).first()
+        if step:
+            step.agent_job_id = job.id
+            step.status = job.status
+    return job.id
+
+
+async def _run_news_discovery(occurrence_id: str, payload: dict | None = None) -> dict:
+    payload = payload or {}
+    workflow_run_id = payload.get("workflow_run_id")
     with SessionLocal() as db:
         occurrence = db.query(ProgrammeOccurrence).filter(
             ProgrammeOccurrence.id == occurrence_id
@@ -116,27 +163,261 @@ async def _refresh_occurrence(occurrence_id: str) -> dict:
         if occurrence is None:
             raise PermanentJobError("Programme occurrence not found")
         before_articles = db.query(Article).count()
-        before_findings = db.query(ResearchFinding).count()
-        before_briefs = db.query(ResearchBrief).count()
-        before_rundowns = db.query(Rundown).filter(Rundown.occurrence_id == occurrence.id).count()
+        before_assignments = db.query(ResearchAssignment).filter(
+            ResearchAssignment.occurrence_id == occurrence.id
+        ).count()
         await run_ingestion(db, limit_sources=12, force=True)
-        process_occurrence_assignments(db, occurrence.id)
-        await research_occurrence_visuals(db, occurrence.id)
-        await generate_occurrence_briefs(db, occurrence.id)
-        generate_draft_rundown(db, occurrence)
-        await generate_rundown_narration(db, occurrence.id)
         assign_occurrence_desks(db, occurrence)
+        db.flush()
+        desk_job = _queue_occurrence_child(
+            db, job_type="desk_research_occurrence",
+            occurrence_id=occurrence.id, workflow_run_id=workflow_run_id,
+            step_key="desk_research", priority=15,
+        )
+        visual_job = _queue_occurrence_child(
+            db, job_type="visual_research_occurrence",
+            occurrence_id=occurrence.id, workflow_run_id=workflow_run_id,
+            step_key="visual_research", priority=20,
+        )
         db.commit()
         return {
+            "department": "news-discovery",
             "occurrence_id": occurrence.id,
             "articles_added": max(0, db.query(Article).count() - before_articles),
-            "findings_added": max(0, db.query(ResearchFinding).count() - before_findings),
-            "briefs_added": max(0, db.query(ResearchBrief).count() - before_briefs),
-            "rundown_created": before_rundowns == 0 and db.query(Rundown).filter(Rundown.occurrence_id == occurrence.id).count() > 0,
-            "assignment_count": db.query(ResearchAssignment).filter(ResearchAssignment.occurrence_id == occurrence.id).count(),
-            "segment_count": db.query(RundownSegment).join(
-                Rundown, Rundown.id == RundownSegment.rundown_id
-            ).filter(Rundown.occurrence_id == occurrence.id).count(),
+            "assignments_created_or_present": db.query(ResearchAssignment).filter(
+                ResearchAssignment.occurrence_id == occurrence.id
+            ).count(),
+            "assignments_before": before_assignments,
+            "downstream_jobs": {
+                "desk_research": desk_job,
+                "visual_research": visual_job,
+            },
+            "editorial_claim": "Discovery and assignment only; no story was verified or published by this job.",
+        }
+
+
+async def _run_desk_research(occurrence_id: str, payload: dict | None = None) -> dict:
+    payload = payload or {}
+    workflow_run_id = payload.get("workflow_run_id")
+    with SessionLocal() as db:
+        occurrence = db.query(ProgrammeOccurrence).filter(
+            ProgrammeOccurrence.id == occurrence_id
+        ).first()
+        if occurrence is None:
+            raise PermanentJobError("Programme occurrence not found")
+        before_findings = db.query(ResearchFinding).join(
+            ResearchAssignment, ResearchAssignment.id == ResearchFinding.assignment_id
+        ).filter(ResearchAssignment.occurrence_id == occurrence.id).count()
+        before_briefs = db.query(ResearchBrief).filter(
+            ResearchBrief.occurrence_id == occurrence.id
+        ).count()
+        finding_result = process_occurrence_assignments(db, occurrence.id)
+        brief_result = await generate_occurrence_briefs(db, occurrence.id)
+        db.flush()
+        rundown_job = _queue_occurrence_child(
+            db, job_type="draft_occurrence_rundown",
+            occurrence_id=occurrence.id, workflow_run_id=workflow_run_id,
+            step_key="rundown_generation", priority=25,
+        )
+        db.commit()
+        after_findings = db.query(ResearchFinding).join(
+            ResearchAssignment, ResearchAssignment.id == ResearchFinding.assignment_id
+        ).filter(ResearchAssignment.occurrence_id == occurrence.id).count()
+        after_briefs = db.query(ResearchBrief).filter(
+            ResearchBrief.occurrence_id == occurrence.id
+        ).count()
+        return {
+            "department": "desk-research",
+            "occurrence_id": occurrence.id,
+            "finding_result": finding_result,
+            "brief_result": brief_result,
+            "findings_added": max(0, after_findings - before_findings),
+            "briefs_added": max(0, after_briefs - before_briefs),
+            "downstream_jobs": {"rundown_generation": rundown_job},
+            "editorial_claim": "Research briefs remain draft evidence products and require editorial review.",
+        }
+
+
+async def _run_visual_research(occurrence_id: str) -> dict:
+    with SessionLocal() as db:
+        occurrence = db.query(ProgrammeOccurrence).filter(
+            ProgrammeOccurrence.id == occurrence_id
+        ).first()
+        if occurrence is None:
+            raise PermanentJobError("Programme occurrence not found")
+        result = await research_occurrence_visuals(db, occurrence.id)
+        db.commit()
+        return {
+            "department": "visual-rights",
+            "occurrence_id": occurrence.id,
+            **result,
+            "editorial_claim": "Every saved candidate remains uncleared until an authorised reviewer checks its licence and event relevance.",
+        }
+
+
+async def _run_rundown_production(occurrence_id: str) -> dict:
+    with SessionLocal() as db:
+        occurrence = db.query(ProgrammeOccurrence).filter(
+            ProgrammeOccurrence.id == occurrence_id
+        ).first()
+        if occurrence is None:
+            raise PermanentJobError("Programme occurrence not found")
+        briefs = db.query(ResearchBrief).filter(
+            ResearchBrief.occurrence_id == occurrence.id
+        ).all()
+        if not briefs:
+            raise PermanentJobError("Desk Research has not produced any programme research briefs yet.")
+        generated = generate_draft_rundown(db, occurrence)
+        narration = await generate_rundown_narration(db, occurrence.id)
+        db.flush()
+        rundown = db.query(Rundown).filter(Rundown.occurrence_id == occurrence.id).first()
+        segments = db.query(RundownSegment).filter(
+            RundownSegment.rundown_id == rundown.id
+        ).order_by(RundownSegment.position).all() if rundown else []
+        db.commit()
+        return {
+            "department": "rundown-producer",
+            "occurrence_id": occurrence.id,
+            "draft_rundown": generated,
+            "narration": narration,
+            "rundown_id": rundown.id if rundown else None,
+            "segment_count": len(segments),
+            "segments_with_draft_narration": sum(bool((segment.narration or "").strip()) for segment in segments),
+            "editorial_approval_required": True,
+        }
+
+
+def _build_story_verification_packet(story_id: str) -> dict:
+    with SessionLocal() as db:
+        story = db.query(Story).filter(Story.id == story_id).first()
+        if story is None:
+            raise PermanentJobError("Story not found")
+        rows = db.query(Evidence, Article, Source).join(
+            Article, Article.id == Evidence.article_id
+        ).join(
+            Source, Source.id == Article.source_id
+        ).filter(Evidence.story_id == story.id).order_by(
+            Article.published_at.desc().nullslast(), Article.retrieved_at.desc()
+        ).all()
+        evidence = [row[0] for row in rows]
+        articles_by_id = {str(article.id): article for _evidence, article, _source in rows}
+        sources_by_id = {str(source.id): source for _evidence, _article, source in rows}
+        groups = independent_article_groups(evidence, articles_by_id)
+        primary = has_primary_source_evidence(evidence, articles_by_id, sources_by_id)
+        details = []
+        for item, article, source in rows:
+            independent_of = [
+                str(other.id) for _other_ev, other, _other_source in rows
+                if other.id != article.id and shares_reporting_group(article, other)
+            ]
+            details.append({
+                "evidence_id": item.id,
+                "article_id": article.id,
+                "headline": article.title,
+                "publisher": article.publisher or source.name,
+                "publisher_host": canonical_publisher_host(article),
+                "source_name": source.name,
+                "source_authority": source.authority_level,
+                "source_type": source.source_type,
+                "published_at": article.published_at.isoformat() if article.published_at else None,
+                "retrieved_at": article.retrieved_at.isoformat() if article.retrieved_at else None,
+                "full_text_word_count": len((article.text or "").split()),
+                "feed_summary_only": bool(article.feed_summary),
+                "syndication_group": article.syndication_group,
+                "evidence_role": item.evidence_role,
+                "shares_reporting_group_with_article_ids": independent_of,
+            })
+        conflicts = [
+            row for row in details if row["evidence_role"] == "contradictory"
+        ]
+        return {
+            "agent": "story-verification",
+            "story_id": story.id,
+            "headline": story.headline,
+            "existing_verification_status": story.verification_status,
+            "editorial_status": story.editorial_status,
+            "independent_reporting_groups": len(groups),
+            "primary_source_evidence_present": bool(primary),
+            "evidence_count": len(details),
+            "contradictory_evidence_count": len(conflicts),
+            "evidence": details[:40],
+            "review_checklist": [
+                "Read the original article/source page.",
+                "Confirm the outlet is independent original reporting, not syndicated or copied.",
+                "Check event date/time and the distinction between newly published and newly occurred.",
+                "Compare exact claim, number, quote and geographic scope.",
+                "Review contradictory evidence and unresolved gaps.",
+                "Only a named editor can accept evidence or change the story verification state.",
+            ],
+            "decision": "human_editor_review_required",
+            "automatic_verification": False,
+        }
+
+
+def _build_source_data_packet(observation_id: str) -> dict:
+    with SessionLocal() as db:
+        row = db.query(SourceObservation).filter(SourceObservation.id == observation_id).first()
+        if row is None:
+            raise PermanentJobError("Source data observation not found")
+        source = db.query(Source).filter(Source.id == row.source_id).first()
+        if source is None:
+            raise PermanentJobError("The observation's registered source no longer exists")
+        numeric = normalized_observation_value(row.value_text)
+        url_matches = observation_url_matches_source(row, source)
+        host = normalized_host(row.source_url)
+        comparable = db.query(SourceObservation).filter(
+            SourceObservation.id != row.id,
+            SourceObservation.metric_name == row.metric_name,
+            SourceObservation.unit == row.unit,
+            SourceObservation.reference_period == row.reference_period,
+        ).order_by(SourceObservation.published_at.desc().nullslast()).limit(100).all()
+        independent = []
+        for other in comparable:
+            other_source = db.query(Source).filter(Source.id == other.source_id).first()
+            if other_source and other.source_id != row.source_id and normalized_host(other.source_url) != host:
+                independent.append({
+                    "observation_id": other.id,
+                    "source_name": other_source.name,
+                    "publisher_host": normalized_host(other.source_url),
+                    "value": other.value_text,
+                    "unit": other.unit,
+                    "reference_period": other.reference_period,
+                    "published_at": other.published_at.isoformat() if other.published_at else None,
+                    "verified": bool(other.verified_at),
+                })
+        return {
+            "agent": "source-data",
+            "observation_id": row.id,
+            "source": {
+                "id": source.id, "name": source.name,
+                "authority_level": source.authority_level,
+                "source_type": source.source_type,
+                "registered_domain": source.domain,
+                "observed_domain": host,
+                "url_matches_registered_source": bool(url_matches),
+                "is_primary": source.authority_level in {"primary", "regulator"} or source.source_type in {"primary_institution", "regulator"},
+            },
+            "observation": {
+                "metric_name": row.metric_name, "value_text": row.value_text,
+                "normalized_numeric_value": str(numeric) if numeric is not None else None,
+                "unit": row.unit, "reference_period": row.reference_period,
+                "published_at": row.published_at.isoformat() if row.published_at else None,
+                "retrieved_at": row.retrieved_at.isoformat() if row.retrieved_at else None,
+                "freshness_window_minutes": row.freshness_window_minutes,
+                "reported_delay_minutes": row.reported_delay_minutes,
+                "freshness_classification": row.freshness_classification,
+                "already_verified": bool(row.verified_at),
+            },
+            "independent_comparable_observations": independent[:20],
+            "review_checklist": [
+                "Open the original source page and confirm the source URL.",
+                "Check the exact metric label and what is being measured.",
+                "Check the numeric value, unit/currency and signs/scale.",
+                "Check the reference period and geographic scope.",
+                "For non-primary sources, compare a matching independently registered publisher.",
+                "Only a named editor can mark the observation verified.",
+            ],
+            "automatic_verification": False,
         }
 
 
@@ -311,7 +592,17 @@ def _publish_youtube(release_id: str) -> dict:
 
 async def _execute_job(job: AgentJob) -> dict:
     if job.job_type == "occurrence_research_refresh":
-        return await _refresh_occurrence(str(job.target_id))
+        return await _run_news_discovery(str(job.target_id), job.payload or {})
+    if job.job_type == "desk_research_occurrence":
+        return await _run_desk_research(str(job.target_id), job.payload or {})
+    if job.job_type == "visual_research_occurrence":
+        return await _run_visual_research(str(job.target_id))
+    if job.job_type == "draft_occurrence_rundown":
+        return await _run_rundown_production(str(job.target_id))
+    if job.job_type == "story_verification_packet":
+        return _build_story_verification_packet(str(job.target_id))
+    if job.job_type == "source_data_review_packet":
+        return _build_source_data_packet(str(job.target_id))
     if job.job_type == "assemble_broadcast_master":
         with SessionLocal() as db:
             return assemble_programme_master(db, str(job.target_id))
