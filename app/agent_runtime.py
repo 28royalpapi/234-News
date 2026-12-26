@@ -70,6 +70,22 @@ def enqueue_agent_job(
         raise ValueError(f"The {agent_slug} agent is disabled or not registered")
     existing = db.query(AgentJob).filter(AgentJob.idempotency_key == idempotency_key).first()
     if existing:
+        if existing.status in {"blocked", "failed"}:
+            previous_status = existing.status
+            existing.status = "queued"
+            existing.attempts = 0
+            existing.scheduled_at = datetime.now(timezone.utc)
+            existing.locked_by = None
+            existing.locked_at = None
+            existing.lease_expires_at = None
+            existing.started_at = None
+            existing.completed_at = None
+            existing.last_error = None
+            db.add(AgentJobEvent(
+                job_id=existing.id, event_type="manually_requeued",
+                actor="operator-orchestrator",
+                details={"previous_status": previous_status},
+            ))
         return existing
     row = AgentJob(
         agent_slug=agent_slug,
@@ -165,6 +181,21 @@ async def _operations_health_check() -> dict:
     }
 
 
+def _sync_release_status(db, release: BroadcastRelease) -> None:
+    publications = db.query(BroadcastPublication).filter(
+        BroadcastPublication.release_id == release.id
+    ).all()
+    successful = {row.destination for row in publications if row.status == "published"}
+    failures = {row.destination for row in publications if row.status in {"failed", "blocked_configuration"}}
+    if {"website", "youtube"}.issubset(successful):
+        release.status = "published"
+        release.published_at = datetime.now(timezone.utc)
+    elif successful or failures:
+        release.status = "partial"
+        if successful and release.published_at is None:
+            release.published_at = datetime.now(timezone.utc)
+
+
 def _publish_website(release_id: str) -> dict:
     with SessionLocal() as db:
         publication = db.query(BroadcastPublication).filter(
@@ -197,8 +228,12 @@ def _publish_website(release_id: str) -> dict:
             raise PermanentJobError("APP_PUBLIC_URL must be configured before public website media can be published")
         url = f"{base}/media/broadcasts/{release.id}.mp4"
         if publication is None:
-            publication = BroadcastPublication(release_id=release.id, destination="website")
+            publication = BroadcastPublication(
+                release_id=release.id, destination="website", attempts=0
+            )
             db.add(publication)
+            db.flush()
+        publication.attempts = (publication.attempts or 0) + 1
         publication.status = "published"
         publication.public_url = url
         publication.external_id = release.id
@@ -206,6 +241,7 @@ def _publish_website(release_id: str) -> dict:
         publication.published_at = datetime.now(timezone.utc)
         publication.last_error = None
         publication.result_metadata = {"storage": "self_hosted_public_media", "bytes": target.stat().st_size}
+        _sync_release_status(db, release)
         db.commit()
         return {"destination": "website", "status": "published", "public_url": url, "bytes": target.stat().st_size}
 
@@ -268,6 +304,7 @@ def _publish_youtube(release_id: str) -> dict:
         publication.published_at = datetime.now(timezone.utc)
         publication.last_error = None
         publication.result_metadata = result
+        _sync_release_status(db, release)
         db.commit()
     return {"destination": "youtube", **result, "status": "published"}
 
@@ -287,7 +324,7 @@ async def _execute_job(job: AgentJob) -> dict:
     raise PermanentJobError("No executor is registered for this job type")
 
 
-async def _process_agent_job(job_id: str) -> None:
+async def _process_agent_job_inner(job_id: str) -> None:
     with SessionLocal() as db:
         job = db.query(AgentJob).filter(AgentJob.id == job_id).first()
         if job is None or job.status != "running":
@@ -336,6 +373,20 @@ async def _process_agent_job(job_id: str) -> None:
                 job.lease_expires_at = None
                 job.locked_by = None
                 job.completed_at = datetime.now(timezone.utc)
+                if job.job_type in {"publish_release_website", "publish_release_youtube"}:
+                    destination = "website" if job.job_type.endswith("website") else "youtube"
+                    publication = db.query(BroadcastPublication).filter(
+                        BroadcastPublication.release_id == job.target_id,
+                        BroadcastPublication.destination == destination,
+                    ).first()
+                    if publication:
+                        publication.status = "blocked_configuration"
+                        publication.last_error = str(exc)[:1200]
+                        release = db.query(BroadcastRelease).filter(
+                            BroadcastRelease.id == job.target_id
+                        ).first()
+                        if release:
+                            _sync_release_status(db, release)
                 db.add(AgentJobEvent(job_id=job.id, event_type="blocked", actor=WORKER_ID, details={"reason": str(exc)[:1200]}))
                 db.commit()
     except Exception as exc:
@@ -349,14 +400,74 @@ async def _process_agent_job(job_id: str) -> None:
                 if job.attempts >= job.max_attempts:
                     job.status = "failed"
                     job.completed_at = datetime.now(timezone.utc)
+                    if job.job_type in {"publish_release_website", "publish_release_youtube"}:
+                        destination = "website" if job.job_type.endswith("website") else "youtube"
+                        publication = db.query(BroadcastPublication).filter(
+                            BroadcastPublication.release_id == job.target_id,
+                            BroadcastPublication.destination == destination,
+                        ).first()
+                        if publication:
+                            publication.status = "failed"
+                            publication.last_error = job.last_error[:1200]
+                            release = db.query(BroadcastRelease).filter(
+                                BroadcastRelease.id == job.target_id
+                            ).first()
+                            if release:
+                                _sync_release_status(db, release)
                 else:
                     job.status = "retry"
                     job.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=min(30, 2 ** job.attempts))
+                    if job.job_type in {"publish_release_website", "publish_release_youtube"}:
+                        destination = "website" if job.job_type.endswith("website") else "youtube"
+                        publication = db.query(BroadcastPublication).filter(
+                            BroadcastPublication.release_id == job.target_id,
+                            BroadcastPublication.destination == destination,
+                        ).first()
+                        if publication:
+                            publication.status = "retrying"
+                            publication.last_error = job.last_error[:1200]
                 db.add(AgentJobEvent(
                     job_id=job.id, event_type=job.status, actor=WORKER_ID,
                     details={"error_type": type(exc).__name__, "attempt": job.attempts},
                 ))
                 db.commit()
+
+
+async def _renew_agent_job_lease(job_id: str) -> None:
+    while True:
+        await asyncio.sleep(240)
+        with SessionLocal() as db:
+            job = db.query(AgentJob).filter(
+                AgentJob.id == job_id,
+                AgentJob.status == "running",
+                AgentJob.locked_by == WORKER_ID,
+            ).first()
+            if job is None:
+                return
+            now = datetime.now(timezone.utc)
+            job.lease_expires_at = now + timedelta(minutes=JOB_LEASE_MINUTES)
+            job.locked_at = now
+            agent = db.query(NewsroomAgent).filter(
+                NewsroomAgent.slug == job.agent_slug
+            ).first()
+            if agent:
+                agent.available = True
+                agent.last_heartbeat_at = now
+            db.commit()
+
+
+async def _process_agent_job(job_id: str) -> None:
+    renewal = asyncio.create_task(_renew_agent_job_lease(job_id))
+    try:
+        await _process_agent_job_inner(job_id)
+    finally:
+        renewal.cancel()
+        try:
+            await renewal
+        except asyncio.CancelledError:
+            pass
+
+
 
 
 async def run_agent_jobs(limit: int = 3) -> int:
