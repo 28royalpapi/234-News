@@ -1,6 +1,7 @@
 from app.presenter_models import (
     PresenterEngine,
     PresenterEngineReview,
+    PresenterAvatarReview,
     PresenterMediaReview,
     PresenterPlayoutChannel,
     PresenterPlayoutItem,
@@ -17,6 +18,7 @@ def test_presenter_tables_are_registered_with_distinct_review_layers():
         "presenter_profiles",
         "presenter_engines",
         "presenter_engine_reviews",
+        "presenter_avatar_reviews",
         "presenter_voice_reviews",
         "presenter_pronunciations",
         "presenter_pronunciation_reviews",
@@ -29,6 +31,7 @@ def test_presenter_tables_are_registered_with_distinct_review_layers():
         PresenterProfile.__tablename__,
         PresenterEngine.__tablename__,
         PresenterEngineReview.__tablename__,
+        PresenterAvatarReview.__tablename__,
         PresenterVoiceReview.__tablename__,
         PresenterPronunciation.__tablename__,
         PresenterPronunciationReview.__tablename__,
