@@ -16,6 +16,7 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 APP_ENV = os.getenv("APP_ENV", "development")
 NEWSROOM_API_KEY = os.getenv("NEWSROOM_API_KEY", "")
 ENABLE_SCHEDULER = os.getenv("ENABLE_SCHEDULER", "true").lower() == "true"
+ENABLE_AGENT_WORKER_TICK = os.getenv("ENABLE_AGENT_WORKER_TICK", "false").lower() == "true"
 ENABLE_BROWSER_CRAWLER = os.getenv("ENABLE_BROWSER_CRAWLER", "true").lower() == "true"
 CRAWL_USER_AGENT = os.getenv(
     "CRAWL_USER_AGENT",
