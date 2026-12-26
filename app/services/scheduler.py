@@ -9,7 +9,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 
-from app.config import NEWSROOM_TZ, REDIS_URL, SCHEDULER_INTERVAL_SECONDS
+from app.config import ENABLE_AGENT_WORKER_TICK, NEWSROOM_TZ, REDIS_URL, SCHEDULER_INTERVAL_SECONDS
 from app.db import SessionLocal
 from app.models import ProgrammeOccurrence, ProgrammeSlot, ResearchTask
 from app.services.ingestion import run_ingestion
@@ -365,15 +365,16 @@ def start_scheduler() -> None:
         coalesce=True,
         replace_existing=True,
     )
-    scheduler.add_job(
-        agent_jobs_tick,
-        "interval",
-        seconds=10,
-        id="newsroom-agent-jobs-tick",
-        max_instances=1,
-        coalesce=True,
-        replace_existing=True,
-    )
+    if ENABLE_AGENT_WORKER_TICK:
+        scheduler.add_job(
+            agent_jobs_tick,
+            "interval",
+            seconds=10,
+            id="newsroom-agent-jobs-tick",
+            max_instances=1,
+            coalesce=True,
+            replace_existing=True,
+        )
     scheduler.start()
 
 
