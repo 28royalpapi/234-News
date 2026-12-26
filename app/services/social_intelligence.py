@@ -13,14 +13,14 @@ from zoneinfo import ZoneInfo
 
 WAT = ZoneInfo("Africa/Lagos")
 SOCIAL_MONITOR_TARGETS = (
-    {"outlet": "NTA Network", "platform": "twitter", "action": "tweets", "account": "NTANewsNow"},
-    {"outlet": "ARISE News", "platform": "twitter", "action": "tweets", "account": "ARISEtv"},
-    {"outlet": "NTA News24", "platform": "instagram", "action": "posts", "account": "nta.news24"},
-    {"outlet": "ARISE News", "platform": "instagram", "action": "posts", "account": "arisenewsofficial"},
-    {"outlet": "ARISE News", "platform": "youtube", "action": "search", "account": "ARISE News"},
-    {"outlet": "NTA News24", "platform": "youtube", "action": "search", "account": "NTA News24"},
-    {"outlet": "ARISE News", "platform": "facebook", "action": "search", "account": "ARISE News"},
-    {"outlet": "NTA News24", "platform": "facebook", "action": "search", "account": "NTA News24"},
+    {"outlet": "NTA Network", "platform": "twitter", "action": "tweets", "account": "NTANewsNow", "profile_url": "https://x.com/NTANewsNow"},
+    {"outlet": "ARISE News", "platform": "twitter", "action": "tweets", "account": "ARISEtv", "profile_url": "https://x.com/ARISEtv"},
+    {"outlet": "NTA News24", "platform": "instagram", "action": "posts", "account": "nta.news24", "profile_url": "https://www.instagram.com/nta.news24/"},
+    {"outlet": "ARISE News", "platform": "instagram", "action": "posts", "account": "arisenewsofficial", "profile_url": "https://www.instagram.com/arisenewsofficial/"},
+    {"outlet": "ARISE News", "platform": "youtube", "action": "search", "account": "ARISE News", "profile_url": "https://www.youtube.com/@AriseNewsChannel"},
+    {"outlet": "NTA News24", "platform": "youtube", "action": "search", "account": "NTA News24", "profile_url": "https://www.youtube.com/@NTANEWS24HUB2"},
+    {"outlet": "ARISE News", "platform": "facebook", "action": "search", "account": "ARISE News", "profile_url": "https://www.facebook.com/AriseTVNews/"},
+    {"outlet": "NTA News24", "platform": "facebook", "action": "search", "account": "NTA News24", "profile_url": "https://www.facebook.com/Ntanews24hub/"},
 )
 TOPIC_RULES = {
     "politics": ("president", "minister", "governor", "senate", "assembly", "election", "party", "government", "policy"),
@@ -70,6 +70,7 @@ def social_intelligence_readiness() -> dict[str, Any]:
                 "outlet": item["outlet"],
                 "platform": item["platform"],
                 "account": item["account"],
+                "profile_url": item["profile_url"],
                 "mode": "read_only_observation",
                 "experimental": item["platform"] in {"twitter", "facebook", "instagram"},
             }
@@ -258,6 +259,7 @@ def collect_social_observations(
             "posting_hours_wat": dict(item["hours_wat"]),
             "engagement_totals": dict(item["engagement_totals"]),
             "source_links": item["source_links"],
+            "reference_account": next((t["profile_url"] for t in SOCIAL_MONITOR_TARGETS if t["outlet"] == item["outlet"] and t["platform"] == item["platform"]), None),
         })
     successful = sum(x["samples"] for x in output)
     if successful == 0:
