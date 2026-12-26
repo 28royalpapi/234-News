@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.orchestration_models import AgentJob, NewsroomAgent
-from app.orchestration_seed import AGENTS, seed_agent_registry
+from app.orchestration_seed import AGENTS, refresh_agent_availability, seed_agent_registry
 
 
 @pytest.fixture
@@ -66,3 +66,42 @@ def test_seed_recomputes_availability_from_only_unexpired_running_leases(db):
     assert availability["web-publisher"] is True
     assert availability["youtube-publisher"] is False
     assert sum(availability.values()) == 1
+
+
+
+def test_availability_refresh_reconciles_only_the_requested_agents(db):
+    seed_agent_registry(db)
+    now = datetime.now(timezone.utc)
+    db.add_all([
+        AgentJob(
+            agent_slug="web-publisher",
+            job_type="publish_release_website",
+            idempotency_key="active-web-job",
+            status="running",
+            lease_expires_at=now + timedelta(minutes=5),
+        ),
+        AgentJob(
+            agent_slug="youtube-publisher",
+            job_type="publish_release_youtube",
+            idempotency_key="expired-youtube-job",
+            status="running",
+            lease_expires_at=now - timedelta(minutes=2),
+        ),
+    ])
+    db.commit()
+
+    # An unrelated agent keeps its state; the two touched agents are reconciled.
+    desk = db.query(NewsroomAgent).filter_by(slug="desk-research").one()
+    desk.available = True
+    db.commit()
+
+    refresh_agent_availability(
+        db,
+        {"web-publisher", "youtube-publisher"},
+        now=now,
+    )
+
+    state = {row.slug: row.available for row in db.query(NewsroomAgent).all()}
+    assert state["web-publisher"] is True
+    assert state["youtube-publisher"] is False
+    assert state["desk-research"] is True
