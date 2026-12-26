@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import secrets
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -207,17 +207,28 @@ def commercial_summary(db: Session = Depends(get_db)):
     active_deals = db.query(func.count(CampaignDeal.id)).filter(CampaignDeal.status == "active").scalar() or 0
     reserved = db.query(func.count(CampaignPlacement.id)).filter(CampaignPlacement.status.in_(("reserved", "creative_review", "approved"))).scalar() or 0
     delivered = db.query(func.count(CampaignDelivery.id)).scalar() or 0
-    invoices_total = db.query(func.coalesce(func.sum(CommercialInvoice.total_amount), 0)).filter(
-        CommercialInvoice.status != "cancelled"
-    ).scalar()
-    payments_total = db.query(func.coalesce(func.sum(CommercialPayment.amount), 0)).scalar()
+    invoice_rows = db.query(
+        CommercialInvoice.currency,
+        func.coalesce(func.sum(CommercialInvoice.total_amount), 0).label("invoiced"),
+    ).filter(CommercialInvoice.status != "cancelled").group_by(CommercialInvoice.currency).all()
+    payment_rows = db.query(
+        CommercialPayment.currency,
+        func.coalesce(func.sum(CommercialPayment.amount), 0).label("paid"),
+    ).group_by(CommercialPayment.currency).all()
+    invoices_by_currency = {row.currency: Decimal(row.invoiced) for row in invoice_rows}
+    payments_by_currency = {row.currency: Decimal(row.paid) for row in payment_rows}
+    currencies = sorted(set(invoices_by_currency) | set(payments_by_currency))
+    financial_totals = [{
+        "currency": currency,
+        "invoiced": str(invoices_by_currency.get(currency, Decimal("0"))),
+        "payments_reconciled": str(payments_by_currency.get(currency, Decimal("0"))),
+        "outstanding": str(invoices_by_currency.get(currency, Decimal("0")) - payments_by_currency.get(currency, Decimal("0"))),
+    } for currency in currencies]
     return {
         "advertisers": int(advertisers), "active_sponsorship_packages": int(packages),
         "active_campaigns": int(active_deals), "reserved_placements": int(reserved),
         "verified_deliveries": int(delivered),
-        "invoiced_total": str(invoices_total), "payments_reconciled": str(payments_total),
-        "outstanding_balance": str(Decimal(invoices_total) - Decimal(payments_total)),
-        "currency": "NGN",
+        "financial_totals": financial_totals,
         "pricing_note": "Programme packages are quote-based. No fixed price or audience guarantee is assumed.",
     }
 
@@ -389,7 +400,7 @@ def list_bookable_occurrences(
         Programme, Programme.id == ProgrammeSlot.programme_id
     ).filter(
         ProgrammeOccurrence.start_at >= now,
-        ProgrammeOccurrence.start_at <= now + __import__("datetime").timedelta(days=days),
+        ProgrammeOccurrence.start_at <= now + timedelta(days=days),
         ProgrammeOccurrence.status.notin_(("cancelled", "archived")),
         Programme.active.is_(True),
     ).order_by(ProgrammeOccurrence.start_at).limit(500).all()
@@ -433,6 +444,8 @@ def create_placement(payload: PlacementCreate, db: Session = Depends(get_db)):
         raise HTTPException(409, "Sponsorship package does not belong to the selected programme")
     if not deal.start_date <= payload.scheduled_at.date() <= deal.end_date:
         raise HTTPException(409, "Placement time is outside the contracted campaign dates")
+    if payload.scheduled_at.tzinfo is None or payload.scheduled_at.utcoffset() is None:
+        raise HTTPException(422, "Placement time must include an explicit timezone")
     if payload.scheduled_at < occurrence[0].start_at or payload.scheduled_at > occurrence[0].end_at:
         raise HTTPException(409, "Placement time must fall inside the selected programme occurrence")
     if db.query(CampaignPlacement).filter(
@@ -495,6 +508,8 @@ def record_delivery(placement_id: str, payload: DeliveryCreate, db: Session = De
         raise HTTPException(404, "Campaign placement not found")
     if row.status != "approved":
         raise HTTPException(409, "Only an approved placement can be recorded as delivered")
+    if payload.delivered_at.tzinfo is None or payload.delivered_at.utcoffset() is None:
+        raise HTTPException(422, "Delivery timestamp must include an explicit timezone")
     if db.query(CampaignDelivery).filter(CampaignDelivery.placement_id == row.id).first():
         raise HTTPException(409, "Delivery evidence already exists for this placement")
     delivery = CampaignDelivery(placement_id=row.id, **payload.model_dump())
@@ -565,6 +580,8 @@ def record_payment(invoice_id: str, payload: PaymentCreate, db: Session = Depend
         raise HTTPException(404, "Invoice not found")
     if invoice.status == "cancelled":
         raise HTTPException(409, "A cancelled invoice cannot receive payments")
+    if payload.paid_at.tzinfo is None or payload.paid_at.utcoffset() is None:
+        raise HTTPException(422, "Payment timestamp must include an explicit timezone")
     if payload.currency != invoice.currency:
         raise HTTPException(409, "Payment currency must match invoice currency")
     if db.query(CommercialPayment).filter(CommercialPayment.payment_reference == payload.payment_reference).first():
