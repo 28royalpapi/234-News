@@ -6,6 +6,8 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import text
 
 from app.db import SessionLocal
+from app.config import PUBLIC_DATA_PROVIDER
+from app.services.public_data import call_public_rpc
 
 router = APIRouter(prefix="/api/public", tags=["public newsroom website"])
 
@@ -32,6 +34,11 @@ def public_news(
     search_text = search.strip() if isinstance(search, str) else ""
     category_value = category_text or None
     search_value = search_text or None
+    if PUBLIC_DATA_PROVIDER == "supabase_rpc":
+        result = call_public_rpc("api_public_news", {
+            "p_limit": limit, "p_category": category_value, "p_search": search_value,
+        })
+        return result if isinstance(result, list) else []
     with _session() as db:
         rows = db.execute(text("""
             with eligible as (
@@ -86,6 +93,9 @@ def public_news(
 @router.get("/schedule")
 def public_schedule():
     """Return the active Monday-to-Sunday programme grid in Africa/Lagos time."""
+    if PUBLIC_DATA_PROVIDER == "supabase_rpc":
+        result = call_public_rpc("api_public_schedule", {})
+        return result if isinstance(result, list) else []
     with _session() as db:
         rows = db.execute(text("""
             select p.name as programme,p.slug,p.description,
@@ -112,6 +122,11 @@ def public_schedule():
 
 @router.get("/news/{story_id}")
 def public_news_detail(story_id: str):
+    if PUBLIC_DATA_PROVIDER == "supabase_rpc":
+        result = call_public_rpc("api_public_news_detail", {"p_story_id": story_id})
+        if not isinstance(result, dict):
+            raise HTTPException(404, "Approved news story with recent source evidence not found.")
+        return result
     with _session() as db:
         story=db.execute(text("""
             select id,headline,category,verification_status,updated_at
