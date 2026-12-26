@@ -331,7 +331,7 @@ def create_production_job(payload: ProductionJobCreate, db: Session = Depends(ge
     latest_review = db.query(RundownEditorialReview).filter(
         RundownEditorialReview.rundown_id == segment.rundown_id
     ).order_by(RundownEditorialReview.created_at.desc()).first()
-    if not latest_review or latest_review.decision != "approve":
+    if not latest_review or latest_review.decision != "approved":
         raise HTTPException(409, "The containing rundown has no approved editorial review")
     review_checks = (
         latest_review.timing_checked and latest_review.script_checked
