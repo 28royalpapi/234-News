@@ -26,7 +26,7 @@ from app.services.youtube import (
 )
 from app.services.social_publisher import social_channel_readiness, configured_social_destinations
 from app.services.public_data import call_public_rpc
-from app.services.whatsapp_channel import build_channel_post
+from app.services.whatsapp_channel import build_channel_post, WhatsAppChannelDraftError
 
 router = APIRouter(prefix="/api/broadcast", tags=["broadcast control and distribution"])
 
@@ -510,6 +510,49 @@ async def stop_live_session(session_id: str, stopped_by: str = Query(min_length=
     ))
     db.commit()
     return {"stopped": True, **_live_session(session)}
+
+
+class WhatsAppRelatedLink(BaseModel):
+    label: str = Field(min_length=2, max_length=70)
+    url: str = Field(min_length=8, max_length=2048)
+
+
+class WhatsAppChannelDraftRequest(BaseModel):
+    title: str = Field(min_length=4, max_length=220)
+    summary: str = Field(min_length=10, max_length=900)
+    category: str | None = Field(default=None, max_length=48)
+    article_url: str | None = Field(default=None, max_length=2048)
+    video_url: str | None = Field(default=None, max_length=2048)
+    related_links: list[WhatsAppRelatedLink] = Field(default_factory=list, max_length=6)
+
+
+@router.get("/whatsapp/channel-status", dependencies=[Depends(require_broadcast_operator)])
+def whatsapp_channel_status():
+    return {
+        "configured": bool(WHATSAPP_CHANNEL_URL),
+        "channel_url": WHATSAPP_CHANNEL_URL or None,
+        "delivery_mode": "manual_channel_admin",
+        "automatic_channel_posting_supported": False,
+        "note": (
+            "The official WhatsApp Business Platform does not expose a public Channels publishing API. "
+            "234 News prepares the channel-specific update; an authorised Channel admin posts it."
+        ),
+    }
+
+
+@router.post("/whatsapp/channel-draft", dependencies=[Depends(require_broadcast_operator)])
+def create_whatsapp_channel_draft(payload: WhatsAppChannelDraftRequest):
+    try:
+        return build_channel_post(
+            title=payload.title,
+            summary=payload.summary,
+            category=payload.category,
+            article_url=payload.article_url,
+            video_url=payload.video_url,
+            related_links=[item.model_dump() for item in payload.related_links],
+        )
+    except WhatsAppChannelDraftError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/public/live")
