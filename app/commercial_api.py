@@ -15,6 +15,7 @@ from app.db import get_db
 from app.models import Programme, ProgrammeOccurrence, ProgrammeSlot
 from app.commercial_models import (
     Advertiser, AdvertiserContact, AdvertisingAgency, SponsorshipPackage,
+    CampaignDealReview, CampaignPlacementReview,
     CampaignDeal, CampaignPlacement, CampaignDelivery, CommercialInvoice,
     CommercialPayment,
 )
@@ -360,6 +361,12 @@ def review_deal(deal_id: str, payload: DealReview, db: Session = Depends(get_db)
         row.status = "rejected"
         row.approved_by = payload.reviewer_name.strip()
         row.approved_at = utcnow()
+    db.add(CampaignDealReview(
+        deal_id=row.id, reviewer_name=payload.reviewer_name.strip(),
+        decision="approve" if payload.approve else "reject",
+        editorial_independence_acknowledged=payload.editorial_independence_acknowledged,
+        review_note=payload.review_note.strip(),
+    ))
     if payload.review_note.strip():
         row.notes = (row.notes + "\n" + f"Review: {payload.review_note.strip()}").strip()
     row.updated_at = utcnow()
@@ -494,6 +501,12 @@ def review_placement(placement_id: str, payload: PlacementReview, db: Session = 
         row.status = "cancelled"
         row.approved_by = payload.reviewer_name.strip()
         row.approved_at = utcnow()
+    db.add(CampaignPlacementReview(
+        placement_id=row.id, reviewer_name=payload.reviewer_name.strip(),
+        decision=payload.decision, creative_rights_checked=payload.creative_rights_checked,
+        sponsor_label_checked=payload.sponsor_label_checked, brand_safety_checked=payload.brand_safety_checked,
+        review_note=payload.review_note.strip(),
+    ))
     if payload.review_note.strip():
         row.notes = (row.notes + "\n" + f"Review: {payload.review_note.strip()}").strip()
     row.updated_at = utcnow()
