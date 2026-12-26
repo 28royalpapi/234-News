@@ -200,6 +200,10 @@ def _build_approved_context(db: Session, interview: dict, guest: dict) -> dict:
         where interview_id=:interview_id and requires_editorial_review=false
     """), {"interview_id": interview["id"]}).mappings().first()
 
+    approved_briefing = dict(briefing) if briefing else None
+    if approved_briefing and approved_briefing.get("prepared_at"):
+        approved_briefing["prepared_at"] = approved_briefing["prepared_at"].isoformat()
+
     context = {
         "programme_topic": interview["topic"],
         "interview_format": interview["format"],
@@ -219,7 +223,7 @@ def _build_approved_context(db: Session, interview: dict, guest: dict) -> dict:
         "approved_rundown_segments": rundown_context,
         "approved_sources": list(sources.values()),
         "approved_guest_sources": [dict(row) for row in verified_guest_sources],
-        "approved_guest_briefing": dict(briefing) if briefing else None,
+        "approved_guest_briefing": approved_briefing,
         "rules": [
             "Only assert factual claims supported by the approved source list or approved rundown.",
             "Do not turn a guest's statement into independently verified fact.",
