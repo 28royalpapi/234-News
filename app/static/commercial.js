@@ -32,7 +32,7 @@ function renderMetrics(summary) {
     ["Active packages",summary.active_sponsorship_packages],
     ["Active campaigns",summary.active_campaigns],
     ["Verified deliveries",summary.verified_deliveries],
-    ["Outstanding (NGN)",money(summary.outstanding_balance)]
+    ["Outstanding (NGN)",money((summary.financial_totals||[]).find(x=>x.currency==="NGN")?.outstanding ?? "0")]
   ].map(([label,value])=>'<div class="metric"><span>'+esc(label)+'</span><strong>'+esc(value)+'</strong></div>').join("");
 }
 function renderAdvertisers() {
