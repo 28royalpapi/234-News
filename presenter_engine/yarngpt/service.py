@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import os
-import re
 import threading
 from typing import Literal
 
@@ -19,6 +18,7 @@ from transformers import AutoModelForCausalLM
 import sys
 sys.path.insert(0, "/opt/yarngpt")
 from audiotokenizer import AudioTokenizerV2  # noqa: E402
+from pronunciation import apply_pronunciation_overrides
 
 
 MODEL_ID = os.getenv("YARNGPT_MODEL_ID", "saheedniyi/YarnGPT2")
@@ -49,23 +49,6 @@ class SpeechRequest(BaseModel):
     synthetic_disclosure: bool = True
     pronunciations: list[PronunciationRule] = Field(default_factory=list, max_length=500)
 
-
-def apply_pronunciation_overrides(text: str, rules: list[PronunciationRule]) -> str:
-    """Apply editor-approved pronunciation spellings to spoken audio only.
-
-    The stored editorial script remains unchanged. Long phrases are applied before
-    short terms, and Unicode word boundaries prevent accidental substring edits.
-    """
-    spoken = text
-    for rule in sorted(rules, key=lambda item: len(item.term), reverse=True):
-        pattern = r"(?<!\\w)" + re.escape(rule.term) + r"(?!\\w)"
-        spoken = re.sub(
-            pattern,
-            lambda _match, value=rule.pronunciation_text: value,
-            spoken,
-            flags=re.IGNORECASE,
-        )
-    return spoken
 
 
 def _authorize(authorization: str | None) -> None:
