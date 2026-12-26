@@ -152,6 +152,33 @@ AGENTS = (
         "autonomy_scope": ["health_checks", "detect_stale_heartbeats", "restart_allowlisted_app_container", "record_incident"],
         "mandatory_human_gates": ["database_recovery", "schema_changes", "secret_rotation", "data_repair"],
     },
+    {
+        "slug": "newsroom-director",
+        "department": "Newsroom leadership",
+        "display_name": "AI Newsroom Director",
+        "responsibility": "Coordinate department handoffs, programme deadlines, breaking-news priority queues and stale-work escalation. It cannot verify facts, approve editorial releases or override an editor hold.",
+        "execution_mode": "cross_department_coordinator",
+        "autonomy_scope": ["monitor_department_queues", "assign_approved_workflows", "escalate_freshness_risks", "prepare_shift_handover"],
+        "mandatory_human_gates": ["story_verification", "editorial_decision", "programme_release_approval", "political_and_high_risk_content"],
+    },
+    {
+        "slug": "social-intelligence",
+        "department": "Social intelligence",
+        "display_name": "Social Intelligence Agent",
+        "responsibility": "Monitor permitted public web, Reddit and public YouTube signals for emerging topics and audience questions, preserve links and timestamps, then send leads to editorial research. It does not publish, message or treat popularity as evidence of truth.",
+        "execution_mode": "public_signal_monitor",
+        "autonomy_scope": ["monitor_public_sources", "identify_topic_velocity", "classify_audience_questions", "prepare_provenance_brief"],
+        "mandatory_human_gates": ["story_corroboration", "source_rights_review", "editorial_publication"],
+    },
+    {
+        "slug": "community-feedback",
+        "department": "Audience and community",
+        "display_name": "Audience and Community Agent",
+        "responsibility": "Collect consented public feedback, classify corrections and audience questions, flag harmful content for human moderation and prepare periodic community reports. It never posts replies or removes criticism autonomously.",
+        "execution_mode": "community_feedback_assistant",
+        "autonomy_scope": ["classify_public_feedback", "route_correction_requests", "summarise_audience_questions", "flag_safety_concerns"],
+        "mandatory_human_gates": ["public_reply", "content_moderation", "correction_decision", "user_data_export"],
+    },
 )
 
 

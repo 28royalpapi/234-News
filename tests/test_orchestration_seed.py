@@ -105,3 +105,15 @@ def test_availability_refresh_reconciles_only_the_requested_agents(db):
     assert state["web-publisher"] is True
     assert state["youtube-publisher"] is False
     assert state["desk-research"] is True
+
+
+def test_registry_includes_director_social_intelligence_and_community_feedback(db):
+    seed_agent_registry(db)
+    agents = {row.slug: row for row in db.query(NewsroomAgent).all()}
+
+    assert {"newsroom-director", "social-intelligence", "community-feedback"} <= set(agents)
+    assert agents["newsroom-director"].department == "Newsroom leadership"
+    assert "editorial_decision" in agents["newsroom-director"].mandatory_human_gates
+    assert "prepare_provenance_brief" in agents["social-intelligence"].autonomy_scope
+    assert "publish" not in " ".join(agents["social-intelligence"].autonomy_scope)
+    assert "correction_decision" in agents["community-feedback"].mandatory_human_gates

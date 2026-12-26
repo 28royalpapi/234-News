@@ -55,7 +55,6 @@ JOB_AGENT_MAP = {
     "assemble_broadcast_master": "broadcast-director",
     "publish_release_website": "web-publisher",
     "publish_release_youtube": "youtube-publisher",
-    "publish_release_x": "social-distribution",
     "publish_release_facebook": "social-distribution",
     "publish_release_instagram": "social-distribution",
     "operations_health_check": "engineering-operations",
@@ -65,7 +64,6 @@ WORKER_ID = os.getenv("AGENT_WORKER_ID", f"newsroom-agent-{uuid4().hex[:8]}")
 PUBLISH_JOB_DESTINATIONS = {
     "publish_release_website": "website",
     "publish_release_youtube": "youtube",
-    "publish_release_x": "x",
     "publish_release_facebook": "facebook",
     "publish_release_instagram": "instagram",
 }

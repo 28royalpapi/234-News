@@ -16,6 +16,13 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 APP_ENV = os.getenv("APP_ENV", "development")
 NEWSROOM_API_KEY = os.getenv("NEWSROOM_API_KEY", "")
 ENABLE_SCHEDULER = os.getenv("ENABLE_SCHEDULER", "true").lower() == "true"
+ENABLE_AGENT_WORKER_TICK = os.getenv("ENABLE_AGENT_WORKER_TICK", "false").lower() == "true"
+ENABLE_AGENT_WORKER = os.getenv("ENABLE_AGENT_WORKER", "false").lower() == "true"
+DB_INIT_ON_STARTUP = os.getenv("DB_INIT_ON_STARTUP", "true").lower() == "true"
+PUBLIC_DATA_PROVIDER = os.getenv("PUBLIC_DATA_PROVIDER", "database").strip().lower()
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
+WHATSAPP_CHANNEL_URL = os.getenv("WHATSAPP_CHANNEL_URL", "").strip()
 ENABLE_BROWSER_CRAWLER = os.getenv("ENABLE_BROWSER_CRAWLER", "true").lower() == "true"
 CRAWL_USER_AGENT = os.getenv(
     "CRAWL_USER_AGENT",

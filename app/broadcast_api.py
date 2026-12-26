@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.config import APP_ENV, NEWSROOM_API_KEY
+from app.config import APP_ENV, NEWSROOM_API_KEY, PUBLIC_DATA_PROVIDER, WHATSAPP_CHANNEL_URL
 from app.db import get_db
 from app.models import Programme, ProgrammeOccurrence
 from app.orchestration_models import (
@@ -25,6 +25,8 @@ from app.services.youtube import (
     transition_live_event, verify_authorised_channel, youtube_oauth_configured,
 )
 from app.services.social_publisher import social_channel_readiness, configured_social_destinations
+from app.services.public_data import call_public_rpc
+from app.services.whatsapp_channel import build_channel_post, WhatsAppChannelDraftError
 
 router = APIRouter(prefix="/api/broadcast", tags=["broadcast control and distribution"])
 
@@ -85,6 +87,11 @@ class LiveSessionCreate(BaseModel):
 
 @router.get("/readiness", dependencies=[Depends(require_broadcast_operator)])
 def broadcast_readiness():
+    whatsapp_config = {
+        "channel_url_configured": bool(WHATSAPP_CHANNEL_URL),
+        "delivery_mode": "manual_channel_admin",
+        "automatic_channel_posting_supported": False,
+    }
     return {
         "public_media_directory_configured": bool(os.getenv("PUBLIC_MEDIA_DIR", "").strip()),
         "app_public_url_configured": bool(os.getenv("APP_PUBLIC_URL", "").strip()),
@@ -101,6 +108,7 @@ def broadcast_readiness():
         ),
         "youtube_live_ready": bool(youtube_oauth_configured() and secret_store_ready()),
         "social_channels": social_channel_readiness(),
+        "whatsapp_channel": whatsapp_config,
         "note": "A live broadcast remains disabled until the operator has an approved programme release and has authorised the live start.",
     }
 
@@ -504,8 +512,60 @@ async def stop_live_session(session_id: str, stopped_by: str = Query(min_length=
     return {"stopped": True, **_live_session(session)}
 
 
+class WhatsAppRelatedLink(BaseModel):
+    label: str = Field(min_length=2, max_length=70)
+    url: str = Field(min_length=8, max_length=2048)
+
+
+class WhatsAppChannelDraftRequest(BaseModel):
+    title: str = Field(min_length=4, max_length=220)
+    summary: str = Field(min_length=10, max_length=900)
+    category: str | None = Field(default=None, max_length=48)
+    article_url: str | None = Field(default=None, max_length=2048)
+    video_url: str | None = Field(default=None, max_length=2048)
+    related_links: list[WhatsAppRelatedLink] = Field(default_factory=list, max_length=6)
+
+
+@router.get("/whatsapp/channel-status")
+def whatsapp_channel_status():
+    return {
+        "configured": bool(WHATSAPP_CHANNEL_URL),
+        "channel_url": WHATSAPP_CHANNEL_URL or None,
+        "delivery_mode": "manual_channel_admin",
+        "automatic_channel_posting_supported": False,
+        "note": (
+            "The official WhatsApp Business Platform does not expose a public Channels publishing API. "
+            "234 News prepares the channel-specific update; an authorised Channel admin posts it."
+        ),
+    }
+
+
+@router.post("/whatsapp/channel-draft", dependencies=[Depends(require_broadcast_operator)])
+def create_whatsapp_channel_draft(payload: WhatsAppChannelDraftRequest):
+    try:
+        return build_channel_post(
+            title=payload.title,
+            summary=payload.summary,
+            category=payload.category,
+            article_url=payload.article_url,
+            video_url=payload.video_url,
+            related_links=[item.model_dump() for item in payload.related_links],
+        )
+    except WhatsAppChannelDraftError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.get("/public/live")
 def public_live_status(db: Session = Depends(get_db)):
+    if PUBLIC_DATA_PROVIDER == "supabase_rpc":
+        try:
+            result = call_public_rpc("api_public_broadcast_live", {})
+        except Exception as exc:
+            raise HTTPException(503, "Public broadcast status is temporarily unavailable.") from exc
+        return result if isinstance(result, dict) else {
+            "live": False, "status": "offline", "title": "234 News Live",
+            "web_hls_url": None, "youtube_watch_url": None,
+        }
     session = db.query(LiveBroadcastSession).filter(
         LiveBroadcastSession.status.in_(("live", "live_web_only", "starting"))
     ).order_by(LiveBroadcastSession.started_at.desc()).first()
@@ -523,6 +583,12 @@ def public_live_status(db: Session = Depends(get_db)):
 
 @router.get("/public/releases")
 def public_releases(limit: int = Query(default=20, ge=1, le=100), db: Session = Depends(get_db)):
+    if PUBLIC_DATA_PROVIDER == "supabase_rpc":
+        try:
+            result = call_public_rpc("api_public_broadcast_releases", {"p_limit": limit})
+        except Exception as exc:
+            raise HTTPException(503, "Public programme archive is temporarily unavailable.") from exc
+        return result if isinstance(result, list) else []
     rows = db.query(BroadcastRelease).filter(
         BroadcastRelease.status.in_(("published", "partial"))
     ).order_by(BroadcastRelease.published_at.desc()).limit(limit * 2).all()

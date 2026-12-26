@@ -2,6 +2,18 @@ const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const dateLabel = (value) => value ? new Date(value).toLocaleString("en-NG",{timeZone:"Africa/Lagos",dateStyle:"medium",timeStyle:"short"}) : "Time not supplied";
 let homeHls = null;
+async function loadWhatsAppChannelStatus(){
+ const chip=$("whatsapp-channel-chip");
+ if(!chip)return;
+ try{
+  const status=await getJson("/api/broadcast/whatsapp/channel-status");
+  if(status.channel_url){
+   chip.innerHTML='<a href="'+esc(status.channel_url)+'" target="_blank" rel="noopener">WhatsApp Channel ↗</a>';
+  }else{
+   chip.textContent="WhatsApp Channel · link pending";
+  }
+ }catch{chip.textContent="WhatsApp Channel · status unavailable";}
+}
 function updateClock(){ if($("lagos-clock")) $("lagos-clock").textContent = new Date().toLocaleString("en-NG",{timeZone:"Africa/Lagos",weekday:"short",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",hour12:false})+" WAT"; }
 function artClass(category){const v=String(category||"").toLowerCase();if(/politic|government|election/.test(v))return "red";if(/business|econom|finance/.test(v))return "gold";if(/sport/.test(v))return "blue";if(/security|crime/.test(v))return "dark";return "";}
 async function getJson(url){const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw new Error("Request unavailable ("+r.status+")");return r.json();}
@@ -66,4 +78,4 @@ async function loadSchedule(){
 }
 $("home-category-chips").addEventListener("click",e=>{const b=e.target.closest("[data-category]");if(!b)return;document.querySelectorAll("#home-category-chips [data-category]").forEach(x=>x.classList.toggle("active",x===b));loadStories(b.dataset.category||"");});
 $("mobile-menu").addEventListener("click",()=>{const nav=document.querySelector(".main-nav");nav.style.display=nav.style.display==="flex"?"":"flex";nav.style.flexWrap="wrap";nav.style.padding=nav.style.display==="flex"?"12px 0":"";});
-updateClock();setInterval(updateClock,30000);Promise.all([loadStories(),loadLive(),loadVideos(),loadSchedule()]);setInterval(loadLive,15000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadLive();});
+updateClock();setInterval(updateClock,30000);Promise.all([loadStories(),loadLive(),loadVideos(),loadSchedule(),loadWhatsAppChannelStatus()]);setInterval(loadLive,15000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadLive();});

@@ -156,3 +156,42 @@ def test_public_schedule_returns_all_seven_days_and_keeps_presenters_separate(mo
     assert result[6]["slots"][0]["presenter"] == "tunde"
     assert all(len(day["slots"]) <= 1 for day in result)
     assert "order by ps.weekday,ps.start_time,p.name" in fake.statements[0].lower()
+
+
+def test_public_news_uses_supabase_rpc_when_configured(monkeypatch):
+    calls = []
+    monkeypatch.setattr(public_site_api, "PUBLIC_DATA_PROVIDER", "supabase_rpc")
+
+    def fake_rpc(name, payload):
+        calls.append((name, payload))
+        return [{"story_id": "fresh-story"}]
+
+    monkeypatch.setattr(public_site_api, "call_public_rpc", fake_rpc)
+    result = public_site_api.public_news(limit=8, category="Politics", search="budget")
+
+    assert result == [{"story_id": "fresh-story"}]
+    assert calls == [(
+        "api_public_news",
+        {"p_limit": 8, "p_category": "Politics", "p_search": "budget"},
+    )]
+
+
+def test_public_schedule_uses_supabase_rpc_when_configured(monkeypatch):
+    monkeypatch.setattr(public_site_api, "PUBLIC_DATA_PROVIDER", "supabase_rpc")
+    monkeypatch.setattr(
+        public_site_api, "call_public_rpc",
+        lambda name, payload: [{"weekday": i} for i in range(7)],
+    )
+
+    result = public_site_api.public_schedule()
+    assert len(result) == 7
+
+
+def test_public_detail_hides_rows_not_returned_by_supabase_rpc(monkeypatch):
+    monkeypatch.setattr(public_site_api, "PUBLIC_DATA_PROVIDER", "supabase_rpc")
+    monkeypatch.setattr(public_site_api, "call_public_rpc", lambda *_args: None)
+
+    with pytest.raises(HTTPException) as error:
+        public_site_api.public_news_detail("not-approved")
+
+    assert error.value.status_code == 404

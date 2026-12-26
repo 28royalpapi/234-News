@@ -167,6 +167,8 @@ services:
       YOUTUBE_CHANNEL_ID: ${YOUTUBE_CHANNEL_ID-}
       YOUTUBE_NOTIFY_SUBSCRIBERS: ${YOUTUBE_NOTIFY_SUBSCRIBERS:-false}
       OPS_WATCHDOG_TOKEN: ${OPS_WATCHDOG_TOKEN-}
+      ENABLE_AGENT_WORKER_TICK: "false"
+      ENABLE_AGENT_WORKER: "true"
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -180,6 +182,49 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    restart: unless-stopped
+
+  agent-worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://newsroom:newsroom_local_only@db:5432/newsroom}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      AGENT_WORKER_INTERVAL_SECONDS: ${AGENT_WORKER_INTERVAL_SECONDS:-3}
+      AGENT_WORKER_CONCURRENCY: ${AGENT_WORKER_CONCURRENCY:-3}
+      AGENT_WORKER_HEARTBEAT_SECONDS: ${AGENT_WORKER_HEARTBEAT_SECONDS:-20}
+      PRESENTER_MEDIA_DIR: ${PRESENTER_MEDIA_DIR:-/var/lib/234-newsroom/presenters}
+      PUBLIC_MEDIA_DIR: ${PUBLIC_MEDIA_DIR:-/var/lib/234-newsroom/public-media}
+      PRESENTER_FFMPEG_PATH: ${PRESENTER_FFMPEG_PATH:-/usr/bin/ffmpeg}
+      PRESENTER_TTS_URL: ${PRESENTER_TTS_URL-}
+      PRESENTER_TTS_TOKEN: ${PRESENTER_TTS_TOKEN-}
+      PRESENTER_AVATAR_URL: ${PRESENTER_AVATAR_URL-}
+      PRESENTER_AVATAR_TOKEN: ${PRESENTER_AVATAR_TOKEN-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET-}
+      YOUTUBE_REFRESH_TOKEN: ${YOUTUBE_REFRESH_TOKEN-}
+      YOUTUBE_CHANNEL_ID: ${YOUTUBE_CHANNEL_ID-}
+      FACEBOOK_PAGE_ID: ${FACEBOOK_PAGE_ID-}
+      FACEBOOK_PAGE_ACCESS_TOKEN: ${FACEBOOK_PAGE_ACCESS_TOKEN-}
+      INSTAGRAM_USER_ID: ${INSTAGRAM_USER_ID-}
+      INSTAGRAM_ACCESS_TOKEN: ${INSTAGRAM_ACCESS_TOKEN-}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v27.0}
+    volumes:
+      - presenter-media:/var/lib/234-newsroom/presenters
+      - public-media:/var/lib/234-newsroom/public-media
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,redis; r=redis.Redis.from_url(os.getenv('REDIS_URL','redis://redis:6379/0')); assert r.exists('234-newsroom:agent-worker-heartbeat')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
 
 volumes:

@@ -18,7 +18,7 @@ from sqlalchemy import case, func, or_, text
 from sqlalchemy.orm import Session
 
 from app.config import (
-    APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ, PUBLIC_MEDIA_DIR,
+    APP_ENV, ENABLE_SCHEDULER, ENABLE_AGENT_WORKER, DB_INIT_ON_STARTUP, PUBLIC_DATA_PROVIDER, NEWSROOM_API_KEY, NEWSROOM_TZ, PUBLIC_MEDIA_DIR,
     OLLAMA_BASE_URL, OLLAMA_MODEL, REDIS_URL,
 )
 from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
@@ -28,6 +28,7 @@ from app.models import (
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
     VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationFeedState, SourceObservationReview, StoryLinkCandidate, RundownEditorialReview,
 )
+from app.services.public_data import call_public_rpc, PublicDataError
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
 from app.services.evidence import article_evidence_matches
@@ -136,15 +137,19 @@ def seed_database(db: Session) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    with SessionLocal() as db:
-        seed_database(db)
-        seed_presenter_foundation(db)
-        ensure_default_playout_channel(db)
-        seed_commercial_packages(db)
-        seed_agent_registry(db)
-        seed_interview_engine_candidates(db)
-        sync_upcoming_occurrences(db)
+    # Vercel is a stateless serverless runtime. In that environment, public data
+    # is read through narrowly scoped Supabase RPCs; do not create a second,
+    # ephemeral SQLite copy of the newsroom schema on every cold start.
+    if DB_INIT_ON_STARTUP:
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            seed_database(db)
+            seed_presenter_foundation(db)
+            ensure_default_playout_channel(db)
+            seed_commercial_packages(db)
+            seed_agent_registry(db)
+            seed_interview_engine_candidates(db)
+            sync_upcoming_occurrences(db)
     if ENABLE_SCHEDULER:
         start_scheduler()
     yield
@@ -190,10 +195,6 @@ def public_article_page(story_id: str):
 @app.get("/operator")
 def dashboard():
     return FileResponse(STATIC_DIR / "index.html")
-@app.get("/category/{category}")
-def public_category_page(category: str):
-    return FileResponse(STATIC_DIR / "public-news.html")
-
 @app.get("/operator/presenters")
 def presenter_workspace():
     return FileResponse(STATIC_DIR / "presenters.html")
@@ -214,6 +215,11 @@ def broadcast_workspace():
     return FileResponse(STATIC_DIR / "broadcast.html")
 
 
+@app.get("/operator/whatsapp")
+def whatsapp_channel_workspace():
+    return FileResponse(STATIC_DIR / "whatsapp-channel.html")
+
+
 @app.get("/operator/interview-host")
 def interview_host_workspace():
     return FileResponse(STATIC_DIR / "interview-host.html")
@@ -231,7 +237,8 @@ def public_schedule_page():
 
 @app.get("/api/health")
 async def health(db: Session = Depends(get_db)):
-    db.execute(text("SELECT 1"))
+    if PUBLIC_DATA_PROVIDER != "supabase_rpc":
+        db.execute(text("SELECT 1"))
     worker = {
         "enabled": ENABLE_SCHEDULER,
         "scheduler_running": bool(scheduler.running) if ENABLE_SCHEDULER else False,
@@ -264,6 +271,33 @@ async def health(db: Session = Depends(get_db)):
             worker["state"] = "unavailable"
         finally:
             await redis.aclose()
+    agent_worker = {
+        "enabled": ENABLE_AGENT_WORKER,
+        "state": "starting" if ENABLE_AGENT_WORKER else "disabled",
+        "heartbeat_at": None,
+        "heartbeat_age_seconds": None,
+    }
+    if ENABLE_AGENT_WORKER:
+        agent_redis = Redis.from_url(REDIS_URL, decode_responses=True)
+        try:
+            await agent_redis.ping()
+            heartbeat = await agent_redis.get("234-newsroom:agent-worker-heartbeat")
+            if heartbeat and "|" in heartbeat:
+                _worker_id, heartbeat_value = heartbeat.split("|", 1)
+                agent_worker["heartbeat_at"] = heartbeat_value
+                heartbeat_time = datetime.fromisoformat(heartbeat_value)
+                if heartbeat_time.tzinfo is None:
+                    heartbeat_time = heartbeat_time.replace(tzinfo=timezone.utc)
+                heartbeat_age = max(0, int((datetime.now(timezone.utc) - heartbeat_time).total_seconds()))
+                agent_worker["heartbeat_age_seconds"] = heartbeat_age
+                agent_worker["state"] = "healthy" if heartbeat_age <= 60 else "stale"
+            else:
+                agent_worker["state"] = "not_running"
+        except Exception:
+            agent_worker["state"] = "unavailable"
+        finally:
+            await agent_redis.aclose()
+
     autonomous_worker = {
         "enabled": False,
         "scheduled": False,
@@ -339,13 +373,24 @@ async def health(db: Session = Depends(get_db)):
         # Local test/dev databases may not have the cloud worker migration installed.
         autonomous_worker["state"] = "not_configured"
 
+    public_data_status = "local_database"
+    if PUBLIC_DATA_PROVIDER == "supabase_rpc":
+        try:
+            schedule_check = call_public_rpc("api_public_schedule", {})
+            if not isinstance(schedule_check, list) or len(schedule_check) != 7:
+                raise PublicDataError("Public schedule RPC returned an invalid shape.")
+            public_data_status = "healthy"
+        except PublicDataError as exc:
+            raise HTTPException(503, "Public newsroom data service is unavailable.") from exc
     return {
         "status": "ok",
-        "database": "connected",
+        "database": "supabase_rpc" if PUBLIC_DATA_PROVIDER == "supabase_rpc" else "connected",
+        "public_data": public_data_status,
         "timezone": "Africa/Lagos",
         "local_time": datetime.now(NEWSROOM_TZ).isoformat(),
         "scheduler_enabled": ENABLE_SCHEDULER,
         "worker": worker,
+        "agent_worker": agent_worker,
         "autonomous_worker": autonomous_worker,
     }
 
