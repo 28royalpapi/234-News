@@ -38,8 +38,11 @@ def render_234_branding(
         label_file = temp / "label.txt"
         headline_file.write_text(headline.replace("\n", " ").strip()[:180], encoding="utf-8")
         presenter_file.write_text(presenter_name.replace("\n", " ").strip()[:100], encoding="utf-8")
-        programme_label = programme_name.replace("
-", " ").strip()[:70]\n        label_file.write_text(f"234 NEWS | {programme_label} | AI-GENERATED PRESENTER", encoding="utf-8")
+        programme_label = programme_name.replace("\n", " ").strip()[:70]
+        label_file.write_text(
+            f"234 NEWS | {programme_label} | AI-GENERATED PRESENTER",
+            encoding="utf-8",
+        )
         font_arg = _filter_path(font)
         headline_arg = _filter_path(headline_file)
         presenter_arg = _filter_path(presenter_file)
