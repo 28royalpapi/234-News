@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.config import APP_ENV, NEWSROOM_API_KEY
+from app.db import get_db
+from app.models import (
+    Programme, ProgrammeOccurrence, Rundown, RundownEditorialReview, RundownSegment,
+    VisualAsset, VisualAssetRightsReview,
+)
+from app.orchestration_models import (
+    AgentJob, AgentWorkflowRun, AgentWorkflowStep, NewsroomAgent, BroadcastMaster,
+)
+from app.presenter_models import PresenterProductionJob
+from app.agent_runtime import enqueue_agent_job
+
+router = APIRouter(prefix="/api/orchestration", tags=["multi-agent newsroom orchestration"])
+
+
+def require_orchestration_operator(x_newsroom_key: str | None = Header(default=None)) -> None:
+    if APP_ENV == "production" and not NEWSROOM_API_KEY:
+        raise HTTPException(503, "Newsroom operator access is not configured")
+    if NEWSROOM_API_KEY and not secrets.compare_digest(x_newsroom_key or "", NEWSROOM_API_KEY):
+        raise HTTPException(401, "Valid X-Newsroom-Key header required")
+
+
+def _agent(row: NewsroomAgent) -> dict:
+    return {
+        "slug": row.slug, "department": row.department, "display_name": row.display_name,
+        "responsibility": row.responsibility, "execution_mode": row.execution_mode,
+        "autonomy_scope": row.autonomy_scope, "mandatory_human_gates": row.mandatory_human_gates,
+        "enabled": row.enabled, "available": row.available,
+        "last_heartbeat_at": row.last_heartbeat_at.isoformat() if row.last_heartbeat_at else None,
+        "last_error": row.last_error,
+    }
+
+
+def _sync_workflow(db: Session, run: AgentWorkflowRun) -> None:
+    occurrence = db.query(ProgrammeOccurrence).filter(
+        ProgrammeOccurrence.id == run.occurrence_id
+    ).first()
+    if occurrence is None:
+        run.status = "blocked"
+        return
+    rundown = db.query(Rundown).filter(
+        Rundown.occurrence_id == occurrence.id
+    ).first()
+    segments = db.query(RundownSegment).filter(
+        RundownSegment.rundown_id == rundown.id
+    ).order_by(RundownSegment.position).all() if rundown else []
+    latest_review = db.query(RundownEditorialReview).filter(
+        RundownEditorialReview.rundown_id == rundown.id
+    ).order_by(RundownEditorialReview.created_at.desc()).first() if rundown else None
+
+    step_map = {step.step_key: step for step in db.query(AgentWorkflowStep).filter(
+        AgentWorkflowStep.workflow_run_id == run.id
+    ).all()}
+
+    research_step = step_map.get("freshness_research")
+    if research_step and research_step.agent_job_id:
+        job = db.query(AgentJob).filter(AgentJob.id == research_step.agent_job_id).first()
+        if job and job.status == "completed":
+            research_step.status = "completed"
+            research_step.result = job.result or {}
+            research_step.completed_at = job.completed_at
+        elif job and job.status in {"failed", "blocked"}:
+            research_step.status = job.status
+            research_step.blocker = job.last_error or "Research agent could not complete the refresh."
+        else:
+            research_step.status = job.status if job else "queued"
+
+    if "story_verification" in step_map:
+        step_map["story_verification"].status = "human_review_required"
+        step_map["story_verification"].blocker = "Story-level corroboration and contradictions require editorial verification; the AI agent cannot approve a story."
+    if "source_data_verification" in step_map:
+        step_map["source_data_verification"].status = "human_review_required"
+        step_map["source_data_verification"].blocker = "Structured numeric observations must pass the registered source, unit, period and corroboration checklist."
+    if "visual_rights" in step_map:
+        cue_ids = {
+            str(cue.get("asset_id"))
+            for segment in segments
+            for cue in (segment.visual_cues or [])
+            if isinstance(cue, dict) and cue.get("asset_id")
+        }
+        if not cue_ids:
+            step_map["visual_rights"].status = "no_visuals_attached"
+            step_map["visual_rights"].blocker = "No visual assets have been attached to the rundown."
+        else:
+            cleared = db.query(VisualAssetRightsReview.visual_asset_id).join(
+                VisualAsset, VisualAsset.id == VisualAssetRightsReview.visual_asset_id
+            ).filter(
+                VisualAsset.id.in_(cue_ids), VisualAsset.reuse_approved.is_(True),
+                VisualAssetRightsReview.decision == "cleared",
+                VisualAssetRightsReview.source_page_checked.is_(True),
+                VisualAssetRightsReview.licence_checked.is_(True),
+                VisualAssetRightsReview.attribution_checked.is_(True),
+                VisualAssetRightsReview.event_relevance_checked.is_(True),
+                VisualAssetRightsReview.event_date_checked_or_unavailable.is_(True),
+            ).distinct().all()
+            cleared_ids = {str(row[0]) for row in cleared if row[0]}
+            step_map["visual_rights"].status = "completed" if cleared_ids == cue_ids else "human_review_required"
+            step_map["visual_rights"].blocker = "" if cleared_ids == cue_ids else f"{len(cue_ids - cleared_ids)} visual asset(s) still need rights clearance."
+
+    rundown_step = step_map.get("rundown_approval")
+    if rundown_step:
+        if not rundown:
+            rundown_step.status = "waiting_for_research"
+            rundown_step.blocker = "The programme rundown has not been generated."
+        elif latest_review and latest_review.decision == "approved" and all((
+            latest_review.timing_checked, latest_review.script_checked,
+            latest_review.source_evidence_checked, latest_review.visual_rights_checked,
+            latest_review.guest_booking_checked,
+        )):
+            rundown_step.status = "completed"
+            rundown_step.blocker = ""
+            rundown_step.result = {"rundown_id": rundown.id, "segment_count": len(segments), "reviewer": latest_review.reviewer_name}
+        else:
+            rundown_step.status = "awaiting_editorial_approval"
+            rundown_step.blocker = "Rundown must pass the complete editorial timing, script, evidence, visuals and guest checklist."
+
+    guest_step = step_map.get("guest_relations")
+    if guest_step:
+        needs_guest = any(
+            any(term in (segment.title or "").casefold() for term in ("interview", "guest discussion", "panel discussion"))
+            for segment in segments
+        )
+        if not needs_guest:
+            guest_step.status = "not_required"
+            guest_step.blocker = ""
+        else:
+            guest_step.status = "human_booking_and_consent_required"
+            guest_step.blocker = "Confirm the guest, meeting time, technical readiness and explicit recording consent."
+
+    presenter_step = step_map.get("presenter_production")
+    if presenter_step:
+        if not segments:
+            presenter_step.status = "waiting_for_rundown"
+            presenter_step.blocker = "No rundown segments exist yet."
+        else:
+            segment_ids = [segment.id for segment in segments]
+            rendered = db.query(PresenterProductionJob.rundown_segment_id).filter(
+                PresenterProductionJob.rundown_segment_id.in_(segment_ids),
+                PresenterProductionJob.status == "approved_for_playout",
+                PresenterProductionJob.video_asset_uri.is_not(None),
+            ).distinct().all()
+            rendered_ids = {str(row[0]) for row in rendered}
+            presenter_step.status = "completed" if rendered_ids == set(segment_ids) else "presenter_media_pending"
+            presenter_step.blocker = "" if rendered_ids == set(segment_ids) else f"{len(set(segment_ids) - rendered_ids)} segment(s) need an approved presenter video."
+
+    master_step = step_map.get("broadcast_master")
+    master = db.query(BroadcastMaster).filter(BroadcastMaster.occurrence_id == occurrence.id).first()
+    if master_step:
+        if master and master.status == "ready":
+            master_step.status = "completed"
+            master_step.result = {"master_id": master.id, "asset_uri": master.asset_uri, "duration_seconds": master.duration_seconds}
+            master_step.blocker = ""
+        else:
+            master_step.status = "waiting_for_presenter_media"
+            master_step.blocker = "The approved rundown and all approved presenter videos are required before master assembly."
+
+    run.status = "completed" if all(
+        step.status in {"completed", "not_required"}
+        for step in step_map.values()
+    ) else "active"
+    if run.status == "completed" and run.completed_at is None:
+        run.completed_at = datetime.now(timezone.utc)
+
+
+class WorkflowCreate(BaseModel):
+    requested_by: str = Field(min_length=2, max_length=180)
+
+
+@router.get("/agents", dependencies=[Depends(require_orchestration_operator)])
+def list_agents(db: Session = Depends(get_db)):
+    return [_agent(row) for row in db.query(NewsroomAgent).order_by(NewsroomAgent.department, NewsroomAgent.display_name).all()]
+
+
+@router.get("/jobs", dependencies=[Depends(require_orchestration_operator)])
+def list_agent_jobs(
+    status: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = db.query(AgentJob)
+    if status:
+        query = query.filter(AgentJob.status == status)
+    rows = query.order_by(AgentJob.created_at.desc()).limit(limit).all()
+    return [{
+        "id": row.id, "agent_slug": row.agent_slug, "job_type": row.job_type,
+        "target_type": row.target_type, "target_id": row.target_id, "status": row.status,
+        "attempts": row.attempts, "max_attempts": row.max_attempts,
+        "scheduled_at": row.scheduled_at.isoformat(),
+        "created_at": row.created_at.isoformat(),
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        "last_error": row.last_error, "result": row.result,
+    } for row in rows]
+
+
+@router.post("/occurrences/{occurrence_id}/research-refresh", dependencies=[Depends(require_orchestration_operator)], status_code=202)
+def request_occurrence_research_refresh(
+    occurrence_id: str,
+    requested_by: str = Query(min_length=2, max_length=180),
+    db: Session = Depends(get_db),
+):
+    occurrence = db.query(ProgrammeOccurrence).filter(ProgrammeOccurrence.id == occurrence_id).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    try:
+        job = enqueue_agent_job(
+            db, job_type="occurrence_research_refresh",
+            target_type="programme_occurrence", target_id=occurrence.id,
+            payload={"requested_by": requested_by},
+            idempotency_key=f"occurrence-research-refresh:{occurrence.id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}",
+            priority=10,
+        )
+        db.commit()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"queued": True, "job_id": job.id, "status": job.status, "agent": job.agent_slug}
+
+
+@router.post("/operations/health-check", dependencies=[Depends(require_orchestration_operator)], status_code=202)
+def request_operations_health_check(requested_by: str = Query(min_length=2, max_length=180), db: Session = Depends(get_db)):
+    try:
+        job = enqueue_agent_job(
+            db, job_type="operations_health_check",
+            target_type="newsroom", target_id="234-news",
+            payload={"requested_by": requested_by},
+            idempotency_key=f"ops-health:{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}",
+            priority=1,
+        )
+        db.commit()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"queued": True, "job_id": job.id, "status": job.status, "agent": job.agent_slug}
+
+
+@router.post("/workflows/occurrences/{occurrence_id}", dependencies=[Depends(require_orchestration_operator)], status_code=201)
+def start_occurrence_workflow(
+    occurrence_id: str,
+    payload: WorkflowCreate,
+    db: Session = Depends(get_db),
+):
+    occurrence = db.query(ProgrammeOccurrence).filter(ProgrammeOccurrence.id == occurrence_id).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    existing = db.query(AgentWorkflowRun).filter(
+        AgentWorkflowRun.occurrence_id == occurrence.id,
+        AgentWorkflowRun.status == "active",
+    ).first()
+    if existing:
+        _sync_workflow(db, existing)
+        db.commit()
+        return {"created": False, "workflow_run_id": existing.id, "status": existing.status}
+    run = AgentWorkflowRun(
+        occurrence_id=occurrence.id, requested_by=payload.requested_by.strip(),
+        workflow_slug="daily-programme-production", status="active",
+        context={"programme_occurrence_id": occurrence.id},
+    )
+    db.add(run)
+    db.flush()
+    steps = (
+        ("freshness_research", "news-discovery", 1, False, "Queue current-source ingestion, desk research and a fresh draft rundown."),
+        ("story_verification", "story-verification", 2, True, "Human editor must verify independent evidence and contradictions."),
+        ("source_data_verification", "source-data", 3, True, "Human editor must verify numeric source data, units and reference periods."),
+        ("visual_rights", "visual-rights", 4, True, "Every broadcast visual must pass source, licence, attribution and event relevance checks."),
+        ("rundown_approval", "rundown-producer", 5, True, "A named editor must approve the complete programme rundown."),
+        ("guest_relations", "guest-relations", 6, True, "Guest confirmation and recording consent are required when a segment includes an interview."),
+        ("presenter_production", "presenter-production", 7, True, "Every segment needs an individually approved synthetic voice/avatar and final media review."),
+        ("broadcast_master", "broadcast-director", 8, True, "The master may only be assembled after every segment has an approved presenter video."),
+    )
+    created_steps = {}
+    for key, agent_slug, sequence, human_gate, blocker in steps:
+        step = AgentWorkflowStep(
+            workflow_run_id=run.id, step_key=key, agent_slug=agent_slug,
+            sequence=sequence, status="queued" if key == "freshness_research" else "waiting",
+            requires_human_approval=human_gate, blocker="" if key == "freshness_research" else blocker,
+        )
+        db.add(step)
+        created_steps[key] = step
+    db.flush()
+    try:
+        job = enqueue_agent_job(
+            db, job_type="occurrence_research_refresh",
+            target_type="programme_occurrence", target_id=occurrence.id,
+            payload={"requested_by": payload.requested_by.strip(), "workflow_run_id": run.id,
+                     "workflow_step_id": created_steps["freshness_research"].id},
+            idempotency_key=f"workflow-research:{run.id}",
+            priority=10,
+        )
+        created_steps["freshness_research"].agent_job_id = job.id
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    db.commit()
+    return {
+        "created": True, "workflow_run_id": run.id, "status": run.status,
+        "first_job_id": job.id, "step_count": len(steps),
+    }
+
+
+@router.get("/workflows/{workflow_run_id}", dependencies=[Depends(require_orchestration_operator)])
+def get_workflow(workflow_run_id: str, db: Session = Depends(get_db)):
+    run = db.query(AgentWorkflowRun).filter(AgentWorkflowRun.id == workflow_run_id).first()
+    if not run:
+        raise HTTPException(404, "Workflow run not found")
+    _sync_workflow(db, run)
+    db.commit()
+    steps = db.query(AgentWorkflowStep).filter(
+        AgentWorkflowStep.workflow_run_id == run.id
+    ).order_by(AgentWorkflowStep.sequence).all()
+    return {
+        "id": run.id, "occurrence_id": run.occurrence_id, "workflow_slug": run.workflow_slug,
+        "status": run.status, "requested_by": run.requested_by,
+        "created_at": run.created_at.isoformat(),
+        "steps": [{
+            "id": step.id, "step_key": step.step_key, "agent_slug": step.agent_slug,
+            "sequence": step.sequence, "status": step.status,
+            "requires_human_approval": step.requires_human_approval,
+            "blocker": step.blocker, "agent_job_id": step.agent_job_id, "result": step.result,
+        } for step in steps],
+    }
+
+
+@router.get("/readiness/occurrences/{occurrence_id}", dependencies=[Depends(require_orchestration_operator)])
+def occurrence_readiness(occurrence_id: str, db: Session = Depends(get_db)):
+    occurrence = db.query(ProgrammeOccurrence).filter(ProgrammeOccurrence.id == occurrence_id).first()
+    if not occurrence:
+        raise HTTPException(404, "Programme occurrence not found")
+    rundown = db.query(Rundown).filter(Rundown.occurrence_id == occurrence.id).first()
+    run = db.query(AgentWorkflowRun).filter(
+        AgentWorkflowRun.occurrence_id == occurrence.id
+    ).order_by(AgentWorkflowRun.created_at.desc()).first()
+    if run:
+        _sync_workflow(db, run)
+    db.commit()
+    steps = db.query(AgentWorkflowStep).filter(
+        AgentWorkflowStep.workflow_run_id == run.id
+    ).order_by(AgentWorkflowStep.sequence).all() if run else []
+    master = db.query(BroadcastMaster).filter(BroadcastMaster.occurrence_id == occurrence.id).first()
+    blockers = [step.blocker for step in steps if step.blocker]
+    return {
+        "occurrence_id": occurrence.id, "programme_status": occurrence.status,
+        "workflow_run_id": run.id if run else None,
+        "workflow_status": run.status if run else "not_started",
+        "rundown_id": rundown.id if rundown else None,
+        "segment_count": db.query(RundownSegment).filter(RundownSegment.rundown_id == rundown.id).count() if rundown else 0,
+        "broadcast_master_status": master.status if master else "not_assembled",
+        "ready_for_broadcast": bool(master and master.status == "ready" and run and run.status == "completed"),
+        "blockers": blockers,
+        "steps": [{
+            "key": step.step_key, "agent": step.agent_slug, "status": step.status,
+            "requires_human_approval": step.requires_human_approval,
+        } for step in steps],
+    }
