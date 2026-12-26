@@ -78,7 +78,7 @@ function renderPlacements() {
       const action=(p.status==="creative_review"||p.status==="reserved")?
         '<button class="primary" data-placement-review="'+esc(p.id)+'">Review creative</button>':
         p.status==="approved"?'<button data-placement-deliver="'+esc(p.id)+'">Record delivery</button>':'—';
-      return '<tr><td><strong>'+esc(p.placement_key)+'</strong><br>'+esc(p.sponsor_label)+'</td><td>'+esc(p.programme_id)+'<br>'+esc(dateLabel(p.scheduled_at))+'</td><td>'+esc(p.duration_seconds)+'s</td><td>'+badge(p.creative_rights_status)+'</td><td>'+badge(p.status)+'</td><td>'+action+'</td></tr>';
+      return '<tr><td><strong>'+esc(p.placement_key)+'</strong><br>'+esc(p.sponsor_label)+'</td><td>'+esc(p.programme || p.programme_id)+'<br>'+esc(dateLabel(p.scheduled_at))+'</td><td>'+esc(p.duration_seconds)+'s</td><td>'+badge(p.creative_rights_status)+'</td><td>'+badge(p.status)+'</td><td>'+action+'</td></tr>';
     }).join("")+'</tbody></table>';
 }
 function renderInvoices() {
