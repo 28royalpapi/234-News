@@ -18,7 +18,7 @@ from sqlalchemy import case, func, or_, text
 from sqlalchemy.orm import Session
 
 from app.config import (
-    APP_ENV, ENABLE_SCHEDULER, NEWSROOM_API_KEY, NEWSROOM_TZ, PUBLIC_MEDIA_DIR,
+    APP_ENV, ENABLE_SCHEDULER, ENABLE_AGENT_WORKER, NEWSROOM_API_KEY, NEWSROOM_TZ, PUBLIC_MEDIA_DIR,
     OLLAMA_BASE_URL, OLLAMA_MODEL, REDIS_URL,
 )
 from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
@@ -190,10 +190,6 @@ def public_article_page(story_id: str):
 @app.get("/operator")
 def dashboard():
     return FileResponse(STATIC_DIR / "index.html")
-@app.get("/category/{category}")
-def public_category_page(category: str):
-    return FileResponse(STATIC_DIR / "public-news.html")
-
 @app.get("/operator/presenters")
 def presenter_workspace():
     return FileResponse(STATIC_DIR / "presenters.html")
@@ -264,6 +260,33 @@ async def health(db: Session = Depends(get_db)):
             worker["state"] = "unavailable"
         finally:
             await redis.aclose()
+    agent_worker = {
+        "enabled": ENABLE_AGENT_WORKER,
+        "state": "starting" if ENABLE_AGENT_WORKER else "disabled",
+        "heartbeat_at": None,
+        "heartbeat_age_seconds": None,
+    }
+    if ENABLE_AGENT_WORKER:
+        agent_redis = Redis.from_url(REDIS_URL, decode_responses=True)
+        try:
+            await agent_redis.ping()
+            heartbeat = await agent_redis.get("234-newsroom:agent-worker-heartbeat")
+            if heartbeat and "|" in heartbeat:
+                _worker_id, heartbeat_value = heartbeat.split("|", 1)
+                agent_worker["heartbeat_at"] = heartbeat_value
+                heartbeat_time = datetime.fromisoformat(heartbeat_value)
+                if heartbeat_time.tzinfo is None:
+                    heartbeat_time = heartbeat_time.replace(tzinfo=timezone.utc)
+                heartbeat_age = max(0, int((datetime.now(timezone.utc) - heartbeat_time).total_seconds()))
+                agent_worker["heartbeat_age_seconds"] = heartbeat_age
+                agent_worker["state"] = "healthy" if heartbeat_age <= 60 else "stale"
+            else:
+                agent_worker["state"] = "not_running"
+        except Exception:
+            agent_worker["state"] = "unavailable"
+        finally:
+            await agent_redis.aclose()
+
     autonomous_worker = {
         "enabled": False,
         "scheduled": False,
@@ -346,6 +369,7 @@ async def health(db: Session = Depends(get_db)):
         "local_time": datetime.now(NEWSROOM_TZ).isoformat(),
         "scheduler_enabled": ENABLE_SCHEDULER,
         "worker": worker,
+        "agent_worker": agent_worker,
         "autonomous_worker": autonomous_worker,
     }
 
