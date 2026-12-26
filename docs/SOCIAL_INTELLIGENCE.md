@@ -15,12 +15,13 @@ It does not copy post text, download or reuse another publisher's artwork/video,
 ## Initial reference account list
 
 The initial monitoring list contains:
-- NTA Network on X: `@NTANewsNow`
+- NTA Network on X: `@NTANewsNow`.
+- NTA News24 on X: `@NTA_NEWS24` (a separate News24 account, not the NTA Network account).
 - ARISE News on X: `@ARISEtv`
-- NTA News24 on Instagram, Facebook and YouTube
-- ARISE News on Instagram, Facebook and YouTube
+- NTA News24 on Instagram (`@nta.news24`), Facebook (`Ntanews24hub`) and YouTube (`@NTANews24HUB2`).
+- ARISE News on Instagram (`@arisenewsofficial`), Facebook (`AriseTVNews`) and YouTube (`@AriseNewsChannel`).
 
-These are public reference accounts, not an endorsement of their reporting. Reconfirm account ownership and accuracy in the provider UI before enabling monitoring. NTA's News24 accounts are distinct from the broader NTA Network account.
+These reference handles were cross-checked against NTA News24's published contact directory, NTA Network's X profile, and ARISE's own public profile material. They are monitoring references, not an endorsement of their reporting. Reconfirm account ownership and accuracy before enabling monitoring. NTA's News24 accounts are distinct from the broader NTA Network account.
 
 The Facebook adapter currently uses search, because Agent Reach's Facebook connector is not a reliable feed-history source. The YouTube adapter uses search and filters returned items by the outlet/channel identity where available. Instagram and X collection use account-specific read actions. Each platform is best-effort and may return a partial result.
 
