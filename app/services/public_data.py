@@ -4,7 +4,7 @@ from typing import Any
 
 import httpx
 
-from app.config import SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL
+from app.config import SUPABASE_ANON_KEY, SUPABASE_URL
 
 
 class PublicDataError(RuntimeError):
