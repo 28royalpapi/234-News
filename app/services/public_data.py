@@ -22,10 +22,10 @@ def call_public_rpc(
     The configured key is a public/anon key, never a service-role key. The RPCs
     enforce editorial freshness and expose only explicitly selected fields.
     """
-    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
-        raise PublicDataError("Public Supabase data access is not configured.")
     if not function_name.startswith("api_public_") or not function_name.replace("_", "").isalnum():
         raise ValueError("Unsupported public data function.")
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        raise PublicDataError("Public Supabase data access is not configured.")
 
     own_client = client is None
     api = client or httpx.Client(timeout=httpx.Timeout(15.0, connect=5.0))
