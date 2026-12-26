@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import text
 
@@ -8,8 +9,9 @@ from app.db import SessionLocal
 
 router = APIRouter(prefix="/api/public", tags=["public newsroom website"])
 
-# Public editorial surfaces are intentionally stricter than the internal archive:
-# both the source publication and the newsroom retrieval must be recent.
+# The public news surface is intentionally stricter than the internal archive:
+# both source publication and newsroom retrieval must be recent.
+
 
 @contextmanager
 def _session():
@@ -21,11 +23,17 @@ def _session():
 
 
 @router.get("/news")
-def public_news(limit: int = Query(default=24, ge=1, le=60)):
+def public_news(
+    limit: int = Query(default=24, ge=1, le=60),
+    category: str | None = Query(default=None, max_length=60),
+    search: str | None = Query(default=None, max_length=100),
+):
+    category_value = category.strip() if category and category.strip() else None
+    search_value = search.strip() if search and search.strip() else None
     with _session() as db:
         rows = db.execute(text("""
             with eligible as (
-                select s.id as story_id,s.headline,s.verification_status,
+                select s.id as story_id,s.headline,s.category,s.verification_status,
                        s.updated_at as story_updated_at,a.id as article_id,
                        a.title as article_title,
                        coalesce(nullif(a.publisher,''),src.name) as publisher,
@@ -51,15 +59,18 @@ def public_news(limit: int = Query(default=24, ge=1, le=60)):
                   and a.retrieved_at >= now() - interval '24 hours'
                   and a.retrieved_at <= now() + interval '5 minutes'
                   and coalesce(a.original_url,a.canonical_url) is not null
+                  and (:category is null or lower(s.category)=lower(:category))
+                  and (:search is null or s.headline ilike '%' || :search || '%'
+                       or a.title ilike '%' || :search || '%')
             )
-            select story_id,headline,verification_status,story_updated_at,article_id,
+            select story_id,headline,category,verification_status,story_updated_at,article_id,
                    article_title,publisher,source_url,published_at,retrieved_at,excerpt
             from eligible where position=1
             order by coalesce(published_at,retrieved_at,story_updated_at) desc
             limit :limit
-        """), {"limit": limit}).mappings().all()
+        """), {"limit": limit, "category": category_value, "search": search_value}).mappings().all()
         return [{
-            "story_id":r["story_id"],"headline":r["headline"],
+            "story_id":r["story_id"],"headline":r["headline"],"category":r["category"],
             "verification_status":r["verification_status"],
             "updated_at":r["story_updated_at"].isoformat() if r["story_updated_at"] else None,
             "article_id":r["article_id"],"article_title":r["article_title"],
@@ -70,11 +81,38 @@ def public_news(limit: int = Query(default=24, ge=1, le=60)):
         } for r in rows]
 
 
+@router.get("/schedule")
+def public_schedule():
+    """Return the active Monday-to-Sunday programme grid in Africa/Lagos time."""
+    with _session() as db:
+        rows = db.execute(text("""
+            select p.name as programme,p.slug,p.description,
+                   ps.weekday, to_char(ps.start_time,'HH24:MI') as start_time,
+                   ps.duration_minutes, ps.presenter, ps.format_notes
+            from public.programme_slots ps
+            join public.programmes p on p.id=ps.programme_id
+            where ps.active is true and p.active is true
+            order by ps.weekday,ps.start_time,p.name
+        """)).mappings().all()
+        day_names = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]
+        schedule = {index: {"weekday": index, "day": name, "slots": []}
+                    for index, name in enumerate(day_names)}
+        for row in rows:
+            slot = {
+                "programme": row["programme"], "slug": row["slug"],
+                "description": row["description"], "start_time": row["start_time"],
+                "duration_minutes": row["duration_minutes"],
+                "presenter": row["presenter"], "format_notes": row["format_notes"],
+            }
+            schedule[row["weekday"]]["slots"].append(slot)
+        return [schedule[index] for index in range(7)]
+
+
 @router.get("/news/{story_id}")
 def public_news_detail(story_id: str):
     with _session() as db:
         story=db.execute(text("""
-            select id,headline,verification_status,updated_at
+            select id,headline,category,verification_status,updated_at
             from public.stories
             where id=:story_id
               and verification_status in ('corroborated','confirmed_by_primary_evidence')
@@ -105,7 +143,7 @@ def public_news_detail(story_id: str):
         if not rows:
             raise HTTPException(404,"This story no longer has a source article inside the 24-hour public freshness window.")
         return {
-            "story_id":story["id"],"headline":story["headline"],
+            "story_id":story["id"],"headline":story["headline"],"category":story["category"],
             "verification_status":story["verification_status"],
             "updated_at":story["updated_at"].isoformat() if story["updated_at"] else None,
             "sources":[{
