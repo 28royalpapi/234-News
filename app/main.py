@@ -215,6 +215,11 @@ def broadcast_workspace():
     return FileResponse(STATIC_DIR / "broadcast.html")
 
 
+@app.get("/operator/whatsapp")
+def whatsapp_channel_workspace():
+    return FileResponse(STATIC_DIR / "whatsapp-channel.html")
+
+
 @app.get("/operator/interview-host")
 def interview_host_workspace():
     return FileResponse(STATIC_DIR / "interview-host.html")
