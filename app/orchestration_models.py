@@ -195,6 +195,7 @@ class LiveBroadcastSession(Base):
     youtube_video_id: Mapped[str | None] = mapped_column(String(240), nullable=True)
     youtube_stream_target_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     youtube_privacy_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    youtube_lifecycle_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String(180), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
