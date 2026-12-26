@@ -320,3 +320,44 @@ class InterviewEngineReview(Base):
     quality_audition_passed: Mapped[bool] = mapped_column(Boolean, default=False)
     review_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SocialOAuthState(Base):
+    """Short-lived one-time OAuth state used to prevent callback forgery."""
+
+    __tablename__ = "social_oauth_states"
+    __table_args__ = (
+        Index("ix_social_oauth_states_expires_at", "expires_at"),
+    )
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(24))
+    redirect_uri: Mapped[str] = mapped_column(Text)
+    requested_by: Mapped[str] = mapped_column(String(180))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SocialProviderConnection(Base):
+    """Encrypted OAuth tokens for 234 News channel accounts. Never expose token columns."""
+
+    __tablename__ = "social_provider_connections"
+    __table_args__ = (
+        UniqueConstraint("provider", "account_id", name="uq_social_provider_account"),
+        Index("ix_social_provider_connection_selected", "provider", "status", "selected"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    provider: Mapped[str] = mapped_column(String(24))
+    account_id: Mapped[str] = mapped_column(String(200))
+    account_name: Mapped[str] = mapped_column(String(200), default="")
+    encrypted_access_token: Mapped[str] = mapped_column(Text)
+    encrypted_refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    provider_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(24), default="connected")
+    selected: Mapped[bool] = mapped_column(Boolean, default=False)
+    connected_by: Mapped[str] = mapped_column(String(180), default="234 News administrator")
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
