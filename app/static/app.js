@@ -233,6 +233,7 @@ function renderFindings(rows) {
     const sourceUrl = /^https?:\/\//i.test(row.url || "") ? row.url : "#";
     const matched = (row.matched_terms || []).map(esc).join(" · ");
     return '<article class="article-item">'+
+      (Number(row.urgency_score)>=70 ? '<div class="nf-operator-urgent">URGENT EDITORIAL REVIEW · NOT VERIFIED</div>' : '')+
       '<div class="article-meta">'+esc(row.desk)+' · relevance '+Number(row.relevance_score)+'/100 · '+esc((row.disposition || "").replaceAll("_"," "))+'</div>'+
       '<a href="'+esc(sourceUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(row.title)+'</a>'+
       '<p>'+esc(row.excerpt || "")+'</p>'+
@@ -448,7 +449,9 @@ function renderStoryDossiers(rows) {
     return;
   }
   $("story-list").innerHTML = rows.map(row =>
-    '<article class="article-item"><strong>'+esc(row.headline)+'</strong>'+
+    '<article class="article-item">'+
+    (Number(row.priority_score)>=70 ? '<div class="nf-operator-urgent">PRIORITY DOSSIER · '+esc(row.priority_tier || "high").toUpperCase()+' · NOT VERIFIED</div>' : '')+
+    '<strong>'+esc(row.headline)+'</strong>'+
     '<div class="article-meta">'+esc(row.category)+' · '+esc((row.verification_status || "unverified").replaceAll("_"," "))+
     ' · '+Number(row.evidence_count)+' evidence records · '+(row.requires_editorial_review ? "editorial review required" : "review not required")+'</div>'+
     '<button class="button button-secondary open-dossier" type="button" data-story-id="'+esc(row.id)+'">Inspect dossier and evidence</button></article>'
@@ -549,9 +552,17 @@ function renderBriefs(rows) {
     }).join(" · ");
     const questions = (row.open_questions || []).slice(0,4).map(esc).join(" · ");
     const conflicts = (row.conflicts || []).slice(0,3).map(item => esc(item.issue)).join(" · ");
+    const rewriteSources = (row.rewrite_sources || []).map(source => {
+      const url = /^https?:\/\//i.test(source.url || "") ? source.url : "#";
+      return '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.publisher)+' · '+esc(source.title)+'</a>';
+    }).join(" · ");
+    const editorialDraft = row.editorial_draft
+      ? '<section class="editorial-draft-panel"><div class="editorial-draft-label">ORIGINAL NEWSROOM DRAFT · HUMAN EDITORIAL APPROVAL REQUIRED</div><pre>'+esc(row.editorial_draft)+'</pre><div class="article-meta">Rewrite sources: '+(rewriteSources || "Source list unavailable")+'</div></section>'
+      : '<div class="article-meta">Rewrite stage: '+esc((row.rewrite_status || "not_generated").replaceAll("_"," "))+' · '+(row.rewrite_status === "not_enough_independent_full_text_sources" ? "At least two independent full-text reports are required." : "No validated original draft was produced.")+'</div>';
     return '<article class="article-item">'+
       '<div class="article-meta">'+esc(row.desk)+' · '+esc(row.status.replaceAll("_"," "))+' · '+esc(row.model_name || "Local model")+'</div>'+
       '<p>'+esc(row.summary || row.error || "No summary returned for this desk.")+'</p>'+
+      editorialDraft+
       (points ? '<ul>'+points+'</ul>' : '')+
       (questions ? '<div class="article-meta">Open questions: '+questions+'</div>' : '')+
       (conflicts ? '<div class="article-meta">Reported conflicts: '+conflicts+'</div>' : '')+

@@ -300,6 +300,59 @@ export function routeResearchDesks(programmeSlug: string, themeAware: boolean, w
   return all;
 }
 
+
+export type NewsUrgency = {
+  score:number;
+  tier:"critical"|"high"|"standard";
+  reason:string;
+  matchedTerms:string[];
+};
+
+/** Explainable urgency score for newsroom attention, never a verification verdict. */
+export function scoreNewsUrgency(
+  headline:string,
+  body:string = "",
+  category:string = "",
+): NewsUrgency {
+  const text = `${headline || ""} ${String(body || "").slice(0,6000)} ${category || ""}`;
+  const rules:Array<{score:number;reason:string;pattern:RegExp}> = [
+    {score:100,reason:"Kidnapping or abduction",pattern:/\b(kidnap(?:ped|ping|pers)?|abduct(?:ed|ion|ors)?)\b/i},
+    {score:98,reason:"Terrorism or insurgency",pattern:/\b(boko\s+haram|iswap|terror(?:ist|ism)?|insurgenc(?:y|ies)|suicide\s+bomb(?:er|ing)?)\b/i},
+    {score:96,reason:"Armed attack or bombing",pattern:/\b(bomb(?:ing|ed)?|explosion|gunmen|armed\s+attack|mass\s+shooting|bandit(?:s|ry)?|hostage(?:s)?|ransom)\b/i},
+    {score:92,reason:"Major public-safety incident",pattern:/\b(building\s+collapse|plane\s+crash|train\s+crash|multiple\s+fatalit(?:y|ies)|mass\s+casualt(?:y|ies)|stampede|bridge\s+collapse)\b/i},
+    {score:88,reason:"National emergency or disaster",pattern:/\b(national\s+emergency|state\s+of\s+emergency|evacuation|major\s+flood|cholera\s+outbreak|epidemic|pandemic|disease\s+outbreak)\b/i},
+    {score:78,reason:"Violent unrest or serious conflict",pattern:/\b(violent\s+unrest|riot(?:s|ing)?|communal\s+clash(?:es)?|ethnic\s+clash(?:es)?|insurrection|curfew|civil\s+unrest)\b/i},
+    {score:72,reason:"Security or public-safety desk priority",pattern:/\b(security\s+alert|police\s+operation|military\s+operation|missing\s+children|school\s+attack|school\s+abduction)\b/i},
+  ];
+  const matched = rules.filter(rule=>rule.pattern.test(text)).sort((a,b)=>b.score-a.score);
+  let score = matched[0]?.score || 0;
+  const categoryText = String(category||"").toLowerCase();
+  if (score < 70 && /\b(security|crime|emergency|public safety|disaster)\b/.test(categoryText)) {
+    score = 70;
+    matched.push({score:70,reason:"Security and public-safety desk priority",pattern:/security/});
+  }
+  const reasons = [...new Set(matched.map(item=>item.reason))];
+  return {
+    score,
+    tier:score >= 90 ? "critical" : score >= 70 ? "high" : "standard",
+    reason:reasons.join("; ") || "No emergency-language trigger",
+    matchedTerms:reasons,
+  };
+}
+
+/** Sources that report current events are polled ahead of low-frequency reference sites. */
+export function newsSourcePriority(sourceType:string, authorityLevel:string, url:string): number {
+  const type = String(sourceType||"").toLowerCase();
+  const authority = String(authorityLevel||"").toLowerCase();
+  const host = String(url||"").toLowerCase();
+  const publisherRank = type === "news_publisher" ? 0 : type === "news_agency" ? 1 :
+    type === "specialist_publication" ? 2 : 3;
+  const authorityRank = authority === "primary" || authority === "regulator" ? 0 : 1;
+  const nigeriaPublisher = /\.ng(?:\/|$)|\.com\.ng(?:\/|$)|tvcnews\.tv|arise\.tv|channelstv\.com|punchng\.com|premiumtimesng\.com|vanguardngr\.com|guardian\.ng|dailytrust\.com|thenationonlineng\.net|leadership\.ng|ait\.live/i.test(host);
+  const nigeriaRank = nigeriaPublisher ? 0 : 1;
+  return publisherRank * 10 + nigeriaRank * 2 + authorityRank;
+}
+
 export function segmentDurations(totalMinutes: number): number[] {
   if (!Number.isInteger(totalMinutes) || totalMinutes < 1 || totalMinutes > 240) {
     throw new Error("Programme duration must be an integer between 1 and 240 minutes");

@@ -73,4 +73,7 @@ SOURCES = [
     ("BusinessDay", "https://businessday.ng/", "specialist_publication", "business", "secondary", "Nigerian business and economy publisher."),
     ("Nairametrics", "https://nairametrics.com/", "specialist_publication", "finance", "secondary", "Nigerian financial and business publication."),
     ("TechCabal", "https://techcabal.com/", "specialist_publication", "technology", "secondary", "African technology and startup publication."),
+    ("BBC News Africa", "https://www.bbc.com/news/world/africa", "news_publisher", "general", "secondary", "International public-service publisher with Africa coverage."),
+    ("CNN Africa", "https://edition.cnn.com/africa", "news_publisher", "general", "secondary", "International news publisher with Africa coverage."),
+    ("Nigerian Television Authority", "https://nta.ng/", "news_publisher", "general", "secondary", "Nigerian public television news publisher."),
 ]

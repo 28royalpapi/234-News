@@ -1,81 +1,327 @@
-const $ = (id) => document.getElementById(id);
-const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const dateLabel = (value) => value ? new Date(value).toLocaleString("en-NG",{timeZone:"Africa/Lagos",dateStyle:"medium",timeStyle:"short"}) : "Time not supplied";
-let homeHls = null;
-async function loadWhatsAppChannelStatus(){
- const chip=$("whatsapp-channel-chip");
- if(!chip)return;
- try{
-  const status=await getJson("/api/broadcast/whatsapp/channel-status");
-  if(status.channel_url){
-   chip.innerHTML='<a href="'+esc(status.channel_url)+'" target="_blank" rel="noopener">WhatsApp Channel ↗</a>';
-  }else{
-   chip.textContent="WhatsApp Channel · link pending";
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (value) => String(value ?? "").replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[c]));
+  const dateLabel = value => value
+    ? new Date(value).toLocaleString("en-NG", {
+        timeZone:"Africa/Lagos", day:"2-digit", month:"short", year:"numeric",
+        hour:"2-digit", minute:"2-digit", hour12:false
+      }) + " WAT"
+    : "Time not supplied";
+  const safeUrl = value => {
+    try { const url = new URL(String(value || "")); return url.protocol === "https:" ? url.href : ""; }
+    catch { return ""; }
+  };
+
+  let stories = [];
+  let activeSlide = 0;
+  let slideTimer = null;
+  let hls = null;
+  let lastStreamUrl = "";
+
+  function urgencyScore(story) {
+    if (Number.isFinite(Number(story.priority_score))) return Number(story.priority_score);
+    const text = (story.headline + " " + story.category + " " + (story.excerpt || "")).toLowerCase();
+    const rules = [
+      [100, /\b(kidnap(ped|ping|pers)?|abduct(ed|ion|ors)?)\b/],
+      [98, /\b(boko haram|iswap|terror(ism|ist)?|insurgenc(y|ies)|suicide bomb)/],
+      [96, /\b(bomb(ing|ed)?|explosion|gunmen|armed attack|bandit(s|ry)?|hostage|ransom)/],
+      [92, /\b(building collapse|plane crash|train crash|mass casualty|stampede|bridge collapse)/],
+      [88, /\b(national emergency|state of emergency|evacuation|major flood|cholera outbreak|epidemic|pandemic)/],
+      [78, /\b(violent unrest|riot|communal clash|ethnic clash|insurrection|curfew|civil unrest)/],
+      [72, /\b(security alert|police operation|military operation|school attack|school abduction)/]
+    ];
+    for (const [score, pattern] of rules) if (pattern.test(text)) return score;
+    return /security|crime|emergency|public safety|disaster/.test(String(story.category || "").toLowerCase()) ? 70 : 0;
   }
- }catch{chip.textContent="WhatsApp Channel · status unavailable";}
-}
-function updateClock(){ if($("lagos-clock")) $("lagos-clock").textContent = new Date().toLocaleString("en-NG",{timeZone:"Africa/Lagos",weekday:"short",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",hour12:false})+" WAT"; }
-function artClass(category){const v=String(category||"").toLowerCase();if(/politic|government|election/.test(v))return "red";if(/business|econom|finance/.test(v))return "gold";if(/sport/.test(v))return "blue";if(/security|crime/.test(v))return "dark";return "";}
-async function getJson(url){const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw new Error("Request unavailable ("+r.status+")");return r.json();}
-function renderStories(rows){
- const target=$("home-story-grid");
- if(!rows.length){target.innerHTML='<div class="empty-editorial"><div class="symbol">✓</div><strong>No approved stories in this view yet</strong><p>Recent material may be in the newsroom research archive, but only corroborated and editorially approved stories appear on the public site. We will not fill this space with unverified headlines.</p></div>';return;}
- target.innerHTML=rows.map(s=>'<article class="story-card"><div class="story-art '+artClass(s.category)+'"><span class="art-label">'+esc(s.category||"News")+'</span></div><div class="story-body"><div class="story-meta"><span class="story-category">'+esc(s.category||"News")+'</span><span>·</span><span>'+esc(s.publisher)+'</span></div><h3>'+esc(s.headline)+'</h3><p>'+esc(s.excerpt||"")+'</p><div class="story-foot"><span>Published '+esc(dateLabel(s.published_at))+'</span><a href="/article/'+encodeURIComponent(s.story_id)+'">Read story ↗</a></div></div></article>').join("");
-}
-async function loadStories(category=""){
- const p=new URLSearchParams({limit:"9"});if(category)p.set("category",category);
- try{renderStories(await getJson("/api/public/news?"+p));}
- catch(e){$("home-story-grid").innerHTML='<div class="empty-editorial"><strong>News feed unavailable</strong><p>'+esc(e.message)+'</p></div>';}
-}
-function stopPlayer(){if(homeHls){homeHls.destroy();homeHls=null;}const v=$("home-live-video");v.pause();v.removeAttribute("src");v.load();}
-function playStream(url){
- const v=$("home-live-video");
- if(v.canPlayType("application/vnd.apple.mpegurl")){v.src=url;v.play().catch(()=>{});return;}
- if(window.Hls&&Hls.isSupported()){
-  if(homeHls)homeHls.destroy();
-  homeHls=new Hls({enableWorker:true,lowLatencyMode:true,backBufferLength:30});
-  homeHls.loadSource(url);homeHls.attachMedia(v);homeHls.on(Hls.Events.MANIFEST_PARSED,()=>v.play().catch(()=>{}));
-  homeHls.on(Hls.Events.ERROR,(_e,d)=>{if(d.fatal){$("home-live-state").textContent="STREAM INTERRUPTED";$("home-live-message").textContent="The live player lost its feed. Checking again."; }});
- }else{$("home-live-message").textContent="This browser cannot play HLS. Open the full watch page in a modern browser.";}
-}
-async function loadLive(){
- try{
-  const live=await getJson("/api/broadcast/public/live");
-  $("home-live-title").textContent=live.title||"234 News Live";
-  if(live.live&&live.web_hls_url){
-   $("home-live-overlay").classList.add("hidden");$("home-live-state").textContent="LIVE NOW";
-   $("home-live-description").textContent="An authorised 234 News broadcast is on air.";
-   $("home-live-detail").textContent=live.youtube_watch_url?"Website and YouTube watch link available":"Website stream active";
-   if($("home-live-video").dataset.stream!==live.web_hls_url){$("home-live-video").dataset.stream=live.web_hls_url;playStream(live.web_hls_url);}
-  }else{
-   $("home-live-overlay").classList.remove("hidden");
-   $("home-live-state").textContent=live.status==="starting"?"CONNECTING":"OFF AIR";
-   $("home-live-message").textContent=live.status==="starting"?"The approved encoder is starting. It is not yet confirmed live.":"There is no authorised 234 News live programme at this moment.";
-   $("home-live-description").textContent="When a programme is authorised and on air, the live player will appear here. Published editions are listed below.";
-   $("home-live-detail").textContent=live.status==="starting"?"Broadcast starting":"No live stream connected";
-   if(live.status!=="starting"){$("home-live-video").dataset.stream="";stopPlayer();}
-   else if(live.web_hls_url&&$("home-live-video").dataset.stream!==live.web_hls_url){$("home-live-video").dataset.stream=live.web_hls_url;playStream(live.web_hls_url);}
+
+  function sortedStories(rows) {
+    return [...(rows || [])].sort((a,b) =>
+      urgencyScore(b) - urgencyScore(a) ||
+      new Date(b.published_at || b.retrieved_at || 0) - new Date(a.published_at || a.retrieved_at || 0)
+    );
   }
- }catch{$("home-live-overlay").classList.remove("hidden");$("home-live-state").textContent="STATUS UNAVAILABLE";$("home-live-message").textContent="The live status service could not be reached.";}
-}
-async function loadVideos(){
- const target=$("home-video-grid");
- try{
-  const rows=await getJson("/api/broadcast/public/releases?limit=8");
-  if(!rows.length){target.innerHTML='<div class="empty-editorial"><div class="symbol">▶</div><strong>No programme editions have been published yet</strong><p>Approved recordings will appear after a complete programme master has been reviewed and released.</p></div>';return;}
-  target.innerHTML=rows.map((x,i)=>{const d=x.destinations||[],w=d.find(v=>v.destination==="website"),y=d.find(v=>v.destination==="youtube");return '<article class="video-card"><div class="video-cover '+(i%3===1?"red":"")+'"><span class="play-icon">▶</span><small>234 NEWS · FULL EDITION</small></div><div class="video-body"><strong>'+esc(x.title)+'</strong><small>'+esc(dateLabel(x.published_at))+'</small><div class="video-links">'+(w?'<a href="'+esc(w.url)+'" target="_blank" rel="noopener">Website ↗</a>':"")+(y?'<a href="'+esc(y.url)+'" target="_blank" rel="noopener">YouTube ↗</a>':"")+'</div></div></article>';}).join("");
- }catch(e){target.innerHTML='<div class="empty-editorial"><strong>Programme library unavailable</strong><p>'+esc(e.message)+'</p></div>';}
-}
-async function loadSchedule(){
- const target=$("home-schedule-grid");
- try{
-  const days=await getJson("/api/public/schedule");
-  const dayNames=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
-  const todayName=new Date().toLocaleString("en-US",{timeZone:"Africa/Lagos",weekday:"short"});
-  const today=dayNames.indexOf(todayName);
-  target.innerHTML=days.map(d=>{const first=d.slots[0],second=d.slots[1];return '<article class="day-card '+(d.weekday===today?"today":"")+'"><strong>'+esc(d.day)+'</strong><small>'+d.slots.length+' scheduled programmes</small>'+(first?'<div class="day-first"><b>'+esc(first.programme)+'</b><span>'+esc(first.start_time)+' WAT · '+esc(first.presenter||"Presenter pending")+'</span></div>':'<div class="day-first"><span>No active slots</span></div>')+(second?'<div class="day-first"><b>'+esc(second.programme)+'</b><span>'+esc(second.start_time)+' WAT</span></div>':'')+'<a class="day-more" href="/schedule">View day ↗</a></article>';}).join("");
- }catch(e){target.innerHTML='<div class="empty-editorial"><strong>Programme schedule unavailable</strong><p>'+esc(e.message)+'</p></div>';}
-}
-$("home-category-chips").addEventListener("click",e=>{const b=e.target.closest("[data-category]");if(!b)return;document.querySelectorAll("#home-category-chips [data-category]").forEach(x=>x.classList.toggle("active",x===b));loadStories(b.dataset.category||"");});
-$("mobile-menu").addEventListener("click",()=>{const nav=document.querySelector(".main-nav");nav.style.display=nav.style.display==="flex"?"":"flex";nav.style.flexWrap="wrap";nav.style.padding=nav.style.display==="flex"?"12px 0":"";});
-updateClock();setInterval(updateClock,30000);Promise.all([loadStories(),loadLive(),loadVideos(),loadSchedule(),loadWhatsAppChannelStatus()]);setInterval(loadLive,15000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadLive();});
+
+  async function getJson(url) {
+    const response = await fetch(url, {cache:"no-store", headers:{"Accept":"application/json"}});
+    if (!response.ok) throw new Error("Request unavailable (" + response.status + ")");
+    return response.json();
+  }
+
+  function storyVisual(story) {
+    const url = safeUrl(story.image_url);
+    if (url) return '<img class="nf-slide-image" src="' + esc(url) + '" alt="" loading="lazy" referrerpolicy="no-referrer">';
+    return '<div class="nf-slide-art" aria-hidden="true"><span>234</span><i></i><b></b></div>';
+  }
+
+  function storyCard(story, index) {
+    const score = urgencyScore(story);
+    const priority = score >= 90 ? '<span class="nf-story-priority">PRIORITY</span>' :
+      score >= 70 ? '<span class="nf-story-high">HIGH PRIORITY</span>' : "";
+    const url = "/article/" + encodeURIComponent(story.story_id);
+    return '<a class="nf-slide" href="' + esc(url) + '" data-slide="' + index + '" aria-label="Read ' + esc(story.headline) + '">' +
+      '<div class="nf-slide-visual nf-visual-' + (index % 4) + '">' + storyVisual(story) +
+        '<span class="nf-slide-overline">234 NEWS <i>/</i> ' + esc(story.category || "News") + '</span>' +
+        '<span class="nf-slide-number">0' + String(index + 1).padStart(2,"0") + '</span>' +
+      '</div>' +
+      '<div class="nf-slide-copy"><div class="nf-slide-meta">' + priority + '<span>' + esc(story.publisher || "234 News") + '</span><span>·</span><time>' + esc(dateLabel(story.published_at)) + '</time></div>' +
+      '<h3>' + esc(story.headline) + '</h3><p>' + esc(story.excerpt || "Read the verified report and follow the source evidence.") + '</p>' +
+      '<span class="nf-read-link">READ THE REPORT <b>↗</b></span></div></a>';
+  }
+
+  function renderCarousel() {
+    const stage = $("nf-carousel-stage");
+    const dots = $("nf-carousel-dots");
+    if (!stage || !dots) return;
+    if (!stories.length) {
+      stage.innerHTML = '<div class="nf-radar-empty"><div class="nf-radar-orbit nf-orbit-one"></div><div class="nf-radar-orbit nf-orbit-two"></div><div class="nf-radar-core">234</div><span class="nf-radar-label">THE LIVE NEWS DESK</span><h3>No approved lead<br><em>at this moment.</em></h3><p>The newsroom feed is restricted to recent stories with supporting evidence, independent corroboration or primary confirmation, and editorial approval. We will not manufacture a headline to fill this space.</p><a href="/news">See the publication standard ↗</a></div>';
+      dots.innerHTML = "";
+      $("nf-slide-count").textContent = "AWAITING APPROVED REPORTS";
+      return;
+    }
+    stage.innerHTML = stories.slice(0,8).map(storyCard).join("");
+    dots.innerHTML = stories.slice(0,8).map((_,i) =>
+      '<button type="button" data-slide-to="' + i + '" aria-label="Show story ' + (i+1) + '" class="' + (i===0?"active":"") + '"></button>'
+    ).join("");
+    activeSlide = 0;
+    updateCarouselPosition();
+    $("nf-slide-count").textContent = "01 / " + String(Math.min(stories.length,8)).padStart(2,"0");
+  }
+
+  function updateCarouselPosition() {
+    const cards = [...document.querySelectorAll("#nf-carousel-stage .nf-slide")];
+    if (!cards.length) return;
+    const length = cards.length;
+    cards.forEach((card,index) => {
+      const delta = (index - activeSlide + length) % length;
+      const state = delta === 0 ? "active" : delta === 1 ? "next" : delta === length-1 ? "prev" : "hidden";
+      card.classList.remove("nf-active","nf-next","nf-prev","nf-hidden");
+      card.classList.add("nf-" + state);
+      card.setAttribute("aria-hidden", state === "active" ? "false" : "true");
+      card.tabIndex = state === "active" ? 0 : -1;
+    });
+    document.querySelectorAll("#nf-carousel-dots button").forEach((dot,index) => {
+      dot.classList.toggle("active", index === activeSlide);
+      dot.setAttribute("aria-current", index === activeSlide ? "true" : "false");
+    });
+    $("nf-slide-count").textContent = String(activeSlide+1).padStart(2,"0") + " / " + String(length).padStart(2,"0");
+  }
+
+  function goToSlide(next) {
+    const length = Math.min(stories.length,8);
+    if (length < 2) return;
+    activeSlide = (next + length) % length;
+    updateCarouselPosition();
+  }
+
+  function startCarousel() {
+    stopCarousel();
+    if (stories.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      slideTimer = window.setInterval(() => {
+        if (!document.hidden && !$("nf-carousel").matches(":hover")) goToSlide(activeSlide+1);
+      }, 7600);
+    }
+  }
+  function stopCarousel() { if (slideTimer) window.clearInterval(slideTimer); slideTimer = null; }
+
+  function renderBreaking() {
+    const top = stories.find(row => urgencyScore(row) >= 90);
+    const wrap = $("nf-breaking-wrap");
+    if (!wrap) return;
+    if (!top) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    $("nf-breaking-headline").textContent = top.headline;
+    $("nf-breaking-link").href = "/article/" + encodeURIComponent(top.story_id);
+  }
+
+  function renderTicker() {
+    const label = $("nf-ticker-label");
+    const track = $("nf-ticker-track");
+    if (!track) return;
+    if (!stories.length) {
+      label.textContent = "NEWS DESK";
+      track.innerHTML = '<span>No story has passed the public verification and editorial gate yet. The feed updates as approved reports become available.</span>';
+      return;
+    }
+    const items = stories.slice(0,8);
+    label.textContent = items.some(s=>urgencyScore(s)>=90) ? "PRIORITY" : "LATEST";
+    track.innerHTML = items.map(s =>
+      '<a href="/article/' + encodeURIComponent(s.story_id) + '">' +
+      (urgencyScore(s)>=90 ? '<b>PRIORITY</b> ' : '') + esc(s.headline) + '</a><i>◆</i>'
+    ).join("");
+  }
+
+  function renderLatest() {
+    const target = $("nf-latest-grid");
+    if (!target) return;
+    if (!stories.length) {
+      target.innerHTML = '<div class="nf-empty-card nf-wide-empty"><span>234 / EDITORIAL STANDARD</span><strong>No recent story has cleared publication.</strong><p>Research leads and unverified reports remain inside the newsroom. Only evidence-backed, editor-approved stories are shown to the public.</p><a href="/news">View the news desk ↗</a></div>';
+      return;
+    }
+    target.innerHTML = stories.slice(0,6).map((story,index) => {
+      const priority = urgencyScore(story);
+      const image = safeUrl(story.image_url);
+      const art = image
+        ? '<div class="nf-latest-image"><img src="' + esc(image) + '" alt="" loading="lazy" referrerpolicy="no-referrer"></div>'
+        : '<div class="nf-latest-image nf-latest-art nf-visual-' + (index%4) + '"><span>234</span></div>';
+      return '<article class="nf-latest-card"><a href="/article/' + encodeURIComponent(story.story_id) + '">' +
+        art + '<div class="nf-latest-copy"><div class="nf-latest-meta"><span>' + esc(story.category || "News") + '</span>' +
+        (priority>=90 ? '<b>PRIORITY</b>' : priority>=70 ? '<b class="high">HIGH</b>' : '') +
+        '</div><h3>' + esc(story.headline) + '</h3><p>' + esc(story.excerpt || "") + '</p>' +
+        '<div class="nf-latest-foot"><span>' + esc(story.publisher || "234 News") + '</span><time>' + esc(dateLabel(story.published_at)) + '</time></div></div></a></article>';
+    }).join("");
+  }
+
+  function updateClock() {
+    const clock = $("nf-clock");
+    if (clock) clock.textContent = new Date().toLocaleString("en-NG", {
+      timeZone:"Africa/Lagos", weekday:"short", day:"2-digit", month:"short",
+      hour:"2-digit", minute:"2-digit", hour12:false
+    }) + " · WAT";
+  }
+
+  async function loadStories() {
+    try {
+      const rows = await getJson("/api/public/news?limit=60");
+      stories = sortedStories(rows);
+      renderCarousel(); renderLatest(); renderTicker(); renderBreaking(); startCarousel();
+    } catch (error) {
+      $("nf-carousel-stage").innerHTML = '<div class="nf-radar-empty"><span class="nf-radar-label">NEWS FEED UNAVAILABLE</span><h3>The public news feed<br>could not be reached.</h3><p>' + esc(error.message) + '</p><a href="/news">Open latest news ↗</a></div>';
+      $("nf-latest-grid").innerHTML = '<div class="nf-empty-card nf-wide-empty"><strong>News feed temporarily unavailable.</strong><p>Try the latest news page again shortly.</p></div>';
+    }
+  }
+
+  function stopPlayer() {
+    if (hls) { hls.destroy(); hls = null; }
+    const video = $("nf-live-video");
+    if (!video) return;
+    video.pause(); video.removeAttribute("src"); video.load();
+    lastStreamUrl = "";
+  }
+
+  function playStream(url) {
+    const video = $("nf-live-video");
+    if (!video || !safeUrl(url)) return;
+    if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      video.src = url; video.play().catch(() => {});
+      lastStreamUrl = url; return;
+    }
+    if (window.Hls && Hls.isSupported()) {
+      if (hls) hls.destroy();
+      hls = new Hls({enableWorker:true,lowLatencyMode:true,backBufferLength:30});
+      hls.loadSource(url); hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(()=>{}));
+      hls.on(Hls.Events.ERROR, (_event,data) => {
+        if (data.fatal) {
+          $("nf-live-state").textContent = "SIGNAL INTERRUPTED";
+          $("nf-live-message").textContent = "The player lost its authorised stream.";
+        }
+      });
+      lastStreamUrl = url;
+    }
+  }
+
+  async function loadLive() {
+    try {
+      const live = await getJson("/api/broadcast/public/live");
+      $("nf-live-title").textContent = live.title || "234 News Live";
+      if (live.live && live.web_hls_url) {
+        $("nf-live-overlay").classList.add("hidden");
+        $("nf-live-state").textContent = "LIVE NOW";
+        $("nf-live-description").textContent = "An authorised 234 News programme is on air.";
+        $("nf-live-detail").textContent = live.youtube_watch_url ? "Website and YouTube link available" : "Website stream active";
+        if (lastStreamUrl !== live.web_hls_url) playStream(live.web_hls_url);
+      } else {
+        $("nf-live-overlay").classList.remove("hidden");
+        $("nf-live-state").textContent = live.status === "starting" ? "CONNECTING" : "OFF AIR";
+        $("nf-live-message").textContent = live.status === "starting"
+          ? "The authorised encoder is starting. It is not confirmed live yet."
+          : "There is no authorised 234 News live programme at this moment.";
+        $("nf-live-description").textContent = "When a broadcast is authorised and confirmed on air, the live player appears here.";
+        $("nf-live-detail").textContent = live.status === "starting" ? "Broadcast starting" : "No live stream connected";
+        if (live.status !== "starting") stopPlayer();
+        else if (live.web_hls_url && lastStreamUrl !== live.web_hls_url) playStream(live.web_hls_url);
+      }
+    } catch (error) {
+      $("nf-live-state").textContent = "STATUS UNAVAILABLE";
+      $("nf-live-message").textContent = "The live broadcast status service could not be reached.";
+      $("nf-live-overlay").classList.remove("hidden");
+    }
+  }
+
+  async function loadVideos() {
+    const target = $("nf-video-grid");
+    try {
+      const releases = await getJson("/api/broadcast/public/releases?limit=6");
+      if (!releases.length) {
+        target.innerHTML = '<div class="nf-empty-card nf-wide-empty"><span>234 / VIDEO LIBRARY</span><strong>No programme editions have been released yet.</strong><p>Approved recordings will appear here after production and editorial review.</p></div>';
+        return;
+      }
+      target.innerHTML = releases.map((release,index) => {
+        const destinations = release.destinations || [];
+        const website = destinations.find(d=>d.destination==="website");
+        const youtube = destinations.find(d=>d.destination==="youtube");
+        return '<article class="nf-video-card"><div class="nf-video-art nf-visual-' + (index%4) + '"><span>234</span><i>▶</i><b>FULL EDITION</b></div><div class="nf-video-copy"><h3>' + esc(release.title) + '</h3><time>' + esc(dateLabel(release.published_at)) + '</time><div>' +
+          (website && safeUrl(website.url) ? '<a href="' + esc(website.url) + '" target="_blank" rel="noopener">Watch on 234 ↗</a>' : '') +
+          (youtube && safeUrl(youtube.url) ? '<a href="' + esc(youtube.url) + '" target="_blank" rel="noopener">YouTube ↗</a>' : '') +
+          '</div></div></article>';
+      }).join("");
+    } catch (error) {
+      target.innerHTML = '<div class="nf-empty-card nf-wide-empty"><strong>Programme library unavailable.</strong><p>' + esc(error.message) + '</p></div>';
+    }
+  }
+
+  async function loadSchedule() {
+    const target = $("nf-schedule-grid");
+    try {
+      const days = await getJson("/api/public/schedule");
+      const today = new Date().toLocaleString("en-US",{timeZone:"Africa/Lagos",weekday:"long"});
+      target.innerHTML = days.map(day => {
+        const first = (day.slots || [])[0];
+        const next = (day.slots || [])[1];
+        return '<article class="nf-day-card ' + (day.day===today ? "today" : "") + '"><div><span>' + esc(day.day.slice(0,3).toUpperCase()) + '</span><b>' + String((day.slots||[]).length).padStart(2,"0") + '</b></div>' +
+          (first ? '<strong>' + esc(first.programme) + '</strong><small>' + esc(first.start_time) + ' WAT · ' + esc(first.presenter || "Presenter pending") + '</small>' : '<strong>No published slot</strong><small>Schedule not available</small>') +
+          (next ? '<p>Next: ' + esc(next.start_time) + ' · ' + esc(next.programme) + '</p>' : '') + '</article>';
+      }).join("");
+    } catch (error) {
+      target.innerHTML = '<div class="nf-schedule-empty">The programme guide is unavailable: ' + esc(error.message) + '</div>';
+    }
+  }
+
+  async function loadWhatsAppStatus() {
+    try {
+      const status = await getJson("/api/broadcast/whatsapp/channel-status");
+      const target = $("nf-whatsapp-channel");
+      const url = safeUrl(status.channel_url);
+      if (url) {
+        target.innerHTML = '<b>WA</b><a href="' + esc(url) + '" target="_blank" rel="noopener">WhatsApp Channel ↗</a><i>Channel link added · admin posting manual</i>';
+      } else {
+        target.innerHTML = '<b>WA</b>WhatsApp Channel <i>Not connected</i>';
+      }
+    } catch {
+      $("nf-whatsapp-channel").innerHTML = '<b>WA</b>WhatsApp Channel <i>Not connected</i>';
+    }
+  }
+
+  $("nf-prev").addEventListener("click",()=>{goToSlide(activeSlide-1);startCarousel();});
+  $("nf-next").addEventListener("click",()=>{goToSlide(activeSlide+1);startCarousel();});
+  $("nf-carousel-dots").addEventListener("click",event=>{
+    const button=event.target.closest("[data-slide-to]");
+    if(button){goToSlide(Number(button.dataset.slideTo));startCarousel();}
+  });
+  $("nf-carousel").addEventListener("mouseenter",stopCarousel);
+  $("nf-carousel").addEventListener("mouseleave",startCarousel);
+  $("nf-menu").addEventListener("click",()=>{
+    const nav=$("nf-mobile-nav");
+    const opened=nav.classList.toggle("open");
+    $("nf-menu").setAttribute("aria-expanded",String(opened));
+  });
+
+  updateClock();
+  window.setInterval(updateClock,30000);
+  Promise.all([loadStories(),loadLive(),loadVideos(),loadSchedule(),loadWhatsAppStatus()]);
+  window.setInterval(loadLive,15000);
+  document.addEventListener("visibilitychange",()=>{ if(!document.hidden){loadLive();loadStories();} });
+})();

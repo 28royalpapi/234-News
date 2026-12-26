@@ -29,6 +29,7 @@ from app.models import (
     VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationFeedState, SourceObservationReview, StoryLinkCandidate, RundownEditorialReview,
 )
 from app.services.public_data import call_public_rpc, PublicDataError
+from app.services.news_priority import score_news_urgency
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
 from app.services.evidence import article_evidence_matches
@@ -1282,7 +1283,7 @@ def review_story_link_candidate(
 
 @app.get("/api/stories", dependencies=[Depends(require_operator)])
 def list_stories(db: Session = Depends(get_db)):
-    rows = db.query(Story).order_by(Story.updated_at.desc()).limit(100).all()
+    rows = db.query(Story).order_by(Story.updated_at.desc()).limit(250).all()
     output = []
     for story in rows:
         programme = db.query(Programme).filter(
@@ -1292,8 +1293,12 @@ def list_stories(db: Session = Depends(get_db)):
             ProgrammeSlot.programme_id == story.programme_id,
             ProgrammeSlot.active.is_(True),
         ).order_by(ProgrammeSlot.weekday, ProgrammeSlot.start_time).first() if story.programme_id else None
+        urgency = score_news_urgency(story.headline, story.summary, story.category)
         output.append({
             "id": story.id,
+            "priority_score": urgency["score"],
+            "priority_tier": urgency["tier"],
+            "priority_reason": urgency["reason"],
             "headline": story.headline,
             "summary": story.summary,
             "category": story.category,
@@ -1309,6 +1314,7 @@ def list_stories(db: Session = Depends(get_db)):
             "created_at": story.created_at.isoformat(),
             "evidence_count": db.query(Evidence).filter(Evidence.story_id == story.id).count(),
         })
+    output.sort(key=lambda row: (row["priority_score"], row["created_at"]), reverse=True)
     return output
 
 
@@ -1976,8 +1982,14 @@ def list_findings(
     rows = query.order_by(
         ResearchFinding.relevance_score.desc(), ResearchFinding.created_at.desc()
     ).limit(limit).all()
-    return [{
+    output = []
+    for finding, article, desk in rows:
+        urgency = score_news_urgency(article.title, article.text or "", desk.slug)
+        output.append({
         "id": finding.id,
+        "urgency_score": urgency["score"],
+        "urgency_tier": urgency["tier"],
+        "urgency_reason": urgency["reason"],
         "assignment_id": finding.assignment_id,
         "desk_slug": desk.slug,
         "desk": desk.name,
@@ -1993,7 +2005,9 @@ def list_findings(
         "feed_summary": article.feed_summary,
         "excerpt": (article.text or "")[:420],
         "syndication_group": article.syndication_group,
-    } for finding, article, desk in rows]
+    })
+    output.sort(key=lambda row: (row["urgency_score"], row["relevance_score"], row["retrieved_at"]), reverse=True)
+    return output
 
 
 class AssignmentUpdate(BaseModel):
@@ -2037,14 +2051,14 @@ def list_research_briefs(
     article_ids = {
         article_id
         for brief, _desk in rows
-        for article_id in (brief.source_article_ids or [])
+        for article_id in [*(brief.source_article_ids or []), *(brief.rewrite_source_ids or [])]
     }
     articles = db.query(Article).filter(Article.id.in_(article_ids)).all() if article_ids else []
     article_map = {article.id: article for article in articles}
     output = []
     for brief, desk in rows:
         source_refs = []
-        for article_id in brief.source_article_ids or []:
+        for article_id in dict.fromkeys([*(brief.source_article_ids or []), *(brief.rewrite_source_ids or [])]):
             article = article_map.get(article_id)
             if article is None:
                 continue
@@ -2071,6 +2085,11 @@ def list_research_briefs(
             "conflicts": brief.conflicts,
             "source_article_ids": brief.source_article_ids,
             "sources": source_refs,
+            "editorial_draft": brief.editorial_draft,
+            "rewrite_status": brief.rewrite_status,
+            "rewrite_sources": [
+                source for source in source_refs if source["id"] in set(brief.rewrite_source_ids or [])
+            ],
             "requires_editorial_review": brief.requires_editorial_review,
             "error": brief.error,
             "generated_at": brief.generated_at.isoformat() if brief.generated_at else None,

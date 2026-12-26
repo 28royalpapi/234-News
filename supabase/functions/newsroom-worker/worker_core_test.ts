@@ -20,6 +20,8 @@ import {
   isEligibleStoryLinkArticle, sharesPublisherReportingGroup, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk,
+  scoreNewsUrgency,
+  newsSourcePriority,
   scoreRelatedStoryTitles,
   minimumStoryCandidateScore, isHeadlineBodyConsistent, segmentDurations, stripHtml,
   truncateCodePoints,
@@ -809,4 +811,36 @@ Deno.test("scheduled research cannot complete without desk assignments", () => {
     { desk_slug: "nigerian-politics" },
   ]);
   assertResearchAssignmentsPresent("AFTER_BROADCAST", []);
+});
+
+Deno.test("national-security leads receive urgent research priority without being verified", () => {
+  const kidnapping = scoreNewsUrgency("Gunmen kidnap schoolchildren in northern Nigeria");
+  const attack = scoreNewsUrgency("Boko Haram attack reported in Borno");
+  const routine = scoreNewsUrgency("Technology company launches a new product");
+  if (kidnapping.score !== 100 || kidnapping.tier !== "critical") {
+    throw new Error("Kidnapping did not receive the highest alert score.");
+  }
+  if (attack.tier !== "critical") throw new Error("Terrorism/attack priority was not critical.");
+  if (routine.score >= 70) throw new Error("Routine technology news was incorrectly promoted.");
+  if (/verified|approved|publish/i.test(kidnapping.reason)) {
+    throw new Error("Urgency scoring must not claim verification or approval.");
+  }
+});
+
+Deno.test("emergency, violent unrest and public-safety incidents outrank routine programme topics", () => {
+  const flood = scoreNewsUrgency("State declares emergency after major flood");
+  const unrest = scoreNewsUrgency("Violent unrest leads to curfew");
+  const collapse = scoreNewsUrgency("Building collapse causes multiple casualties");
+  if (flood.score < 85 || unrest.score < 75 || collapse.score < 90) {
+    throw new Error("Public-safety urgency scoring is too low.");
+  }
+});
+
+Deno.test("news radar prefers Nigerian publishers, then global news outlets and reference sources", () => {
+  const local = newsSourcePriority("news_publisher","secondary","https://tvcnews.tv/");
+  const global = newsSourcePriority("news_publisher","secondary","https://www.bbc.com/news");
+  const regulator = newsSourcePriority("regulator","primary","https://www.cbn.gov.ng/");
+  if (!(local < global && global < regulator)) {
+    throw new Error("Source priority does not reflect Nigeria-first live news coverage.");
+  }
 });
