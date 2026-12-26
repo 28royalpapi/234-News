@@ -90,3 +90,15 @@ The Supabase presenter schema, three identity profiles, 91 slot assignments, can
 ## Pronunciation override behaviour
 
 The newsroom sends only approved dictionary entries to a TTS worker. Overrides are applied to the spoken text payload and never mutate the stored editorial narration. The first YarnGPT worker accepts only English speaking text, so Yoruba/Igbo/Hausa phrases must not be inserted into it as though those languages are supported. Native-language overrides belong to a separately tested, language-specific engine. Use readable target spellings that were confirmed by a fluent reviewer; do not assume IPA text or generic romanisation is correctly pronounced by an English-only engine.
+
+
+## Self-hosted avatar renderer
+
+The optional `sadtalker-avatar` service is in the same `presenter` Docker Compose profile. Set `PRESENTER_AVATAR_TOKEN`, start the profile, and download the current checkpoints into its persistent volume:
+
+```bash
+docker compose --profile presenter up -d --build sadtalker-avatar
+docker compose --profile presenter run --rm --entrypoint bash sadtalker-avatar -lc 'bash scripts/download_models.sh'
+```
+
+Configure `PRESENTER_AVATAR_URL=http://sadtalker-avatar:8120` in the newsroom service. The avatar worker uses the shared private presenter-media volume and has no public port mapping. A CUDA GPU is required; the readiness API reports whether the worker responds and whether the required checkpoints are present.
