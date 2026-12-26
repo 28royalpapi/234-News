@@ -18,11 +18,14 @@ HEARTBEAT_KEY = "234-newsroom:agent-worker-heartbeat"
 
 async def _heartbeat(redis: Redis, worker_id: str, interval: int) -> None:
     while True:
-        await redis.set(
-            HEARTBEAT_KEY,
-            f"{worker_id}|{datetime.now(timezone.utc).isoformat()}",
-            ex=max(60, interval * 4),
-        )
+        try:
+            await redis.set(
+                HEARTBEAT_KEY,
+                f"{worker_id}|{datetime.now(timezone.utc).isoformat()}",
+                ex=max(60, interval * 4),
+            )
+        except Exception:
+            logger.exception("Could not refresh agent worker heartbeat")
         await asyncio.sleep(interval)
 
 
@@ -60,9 +63,12 @@ async def serve() -> None:
             await heartbeat_task
         except asyncio.CancelledError:
             pass
-        current = await redis.get(HEARTBEAT_KEY)
-        if current and current.startswith(worker_id + "|"):
-            await redis.delete(HEARTBEAT_KEY)
+        try:
+            current = await redis.get(HEARTBEAT_KEY)
+            if current and current.startswith(worker_id + "|"):
+                await redis.delete(HEARTBEAT_KEY)
+        except Exception:
+            logger.warning("Could not clear worker heartbeat during shutdown")
         await redis.aclose()
         logger.info("Agent worker %s stopped", worker_id)
 
