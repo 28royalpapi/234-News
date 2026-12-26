@@ -27,6 +27,7 @@ from app.presenter_models import (
     PresenterProductionJob,
     PresenterPronunciation,
     PresenterPronunciationReview,
+    PresenterVoiceReview,
 )
 
 router = APIRouter(prefix="/api/presenters", tags=["presenter production"])
@@ -107,6 +108,17 @@ class ProductionJobCreate(BaseModel):
     language: str = Field(default="en", min_length=2, max_length=12)
 
 
+class VoiceReviewRequest(BaseModel):
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    engine_slug: str = Field(min_length=2, max_length=100)
+    decision: str
+    native_editor_checked: bool = False
+    audio_quality_checked: bool = False
+    pronunciation_checked: bool = False
+    voice_identity_rights_checked: bool = False
+    review_note: str = Field(default="", max_length=4000)
+
+
 class MediaReviewRequest(BaseModel):
     reviewer_name: str = Field(min_length=2, max_length=180)
     decision: str
@@ -144,7 +156,7 @@ def presenter_readiness(db: Session = Depends(get_db)):
         "active_schedule_slots": total_slots,
         "slots_with_presenter_assignment": assigned_slots,
         "slots_assignment_complete": total_slots > 0 and assigned_slots == total_slots,
-        "commercially_cleared_tts_engines": len(approved_tts),
+        "commercially_cleared_tts_engines": len(approved_tts),\n        "presenter_voices_auditioned_and_approved": approved_voices,
         "tts_runtime_configured": bool(os.getenv("PRESENTER_TTS_URL", "").strip()),
         "avatar_runtime_configured": bool(os.getenv("PRESENTER_AVATAR_URL", "").strip()),
         "ffmpeg_available": bool(os.getenv("PRESENTER_FFMPEG_PATH", "").strip()),
@@ -196,6 +208,44 @@ def assign_presenter_slot(slot_id: str, payload: SlotAssignment, db: Session = D
     slot.presenter = payload.presenter_slug
     db.commit()
     return {"updated": True, "slot_id": slot.id, "presenter_slug": slot.presenter}
+
+
+@router.post("/{presenter_slug}/voice-review", dependencies=[Depends(require_operator)])
+def review_presenter_voice(presenter_slug: str, payload: VoiceReviewRequest, db: Session = Depends(get_db)):
+    presenter = db.query(PresenterProfile).filter(PresenterProfile.slug == presenter_slug).first()
+    if not presenter:
+        raise HTTPException(404, "Presenter profile not found")
+    engine = db.query(PresenterEngine).filter(PresenterEngine.slug == payload.engine_slug).first()
+    if not engine or engine.engine_type != "tts":
+        raise HTTPException(404, "TTS engine not found")
+    if presenter.candidate_engine_slug != engine.slug:
+        raise HTTPException(409, "The selected engine is not the presenter's registered voice candidate")
+    decision = payload.decision.strip().lower()
+    if decision not in {"approve", "reject", "hold"}:
+        raise HTTPException(422, "Decision must be approve, reject or hold")
+    checks = (
+        payload.native_editor_checked and payload.audio_quality_checked
+        and payload.pronunciation_checked and payload.voice_identity_rights_checked
+    )
+    if decision == "approve":
+        if not checks:
+            raise HTTPException(422, "Voice approval requires native-editor, audio-quality, pronunciation and voice-rights checks")
+        if not engine.enabled or engine.commercial_status != "approved":
+            raise HTTPException(409, "The underlying TTS engine has not passed commercial clearance")
+    db.add(PresenterVoiceReview(
+        presenter_id=presenter.id, engine_id=engine.id, reviewer_name=payload.reviewer_name.strip(),
+        decision=decision, native_editor_checked=payload.native_editor_checked,
+        audio_quality_checked=payload.audio_quality_checked,
+        pronunciation_checked=payload.pronunciation_checked,
+        voice_identity_rights_checked=payload.voice_identity_rights_checked,
+        review_note=payload.review_note.strip(),
+    ))
+    presenter.voice_status = "approved" if decision == "approve" else (
+        "rejected" if decision == "reject" else "pending_audition"
+    )
+    presenter.updated_at = _utcnow()
+    db.commit()
+    return {"reviewed": True, "presenter_slug": presenter.slug, "voice_status": presenter.voice_status}
 
 
 @router.get("/engines", dependencies=[Depends(require_operator)])
