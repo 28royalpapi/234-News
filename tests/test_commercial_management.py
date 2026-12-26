@@ -67,4 +67,8 @@ def test_campaign_reviews_store_named_approvals_and_editorial_separation():
 def test_invoice_and_payment_records_require_reconciliation():
     assert CommercialInvoice.__table__.c.issued_by.nullable is False
     assert CommercialPayment.__table__.c.reconciled_by.nullable is False
-    assert CommercialPayment.__table__.c.payment_reference.unique is True
+    assert any(
+        isinstance(constraint, __import__("sqlalchemy").UniqueConstraint)
+        and "payment_reference" in {column.name for column in constraint.columns}
+        for constraint in CommercialPayment.__table__.constraints
+    )
