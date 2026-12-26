@@ -99,3 +99,49 @@ def test_social_digest_does_not_attempt_login_or_auto_post(monkeypatch):
     with pytest.raises(social.SocialIntelligenceUnavailable, match="disabled"):
         social.collect_social_observations()
     assert called is False
+
+
+
+def test_social_digest_skips_undated_stale_and_future_posts(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setenv("SOCIAL_INTELLIGENCE_ENABLED", "true")
+    monkeypatch.setattr(social.shutil, "which", lambda _name: "/usr/local/bin/agent-reach")
+    now = datetime.now(timezone.utc)
+    fresh = {
+        "author": "ARISEtv",
+        "url": "https://example.com/fresh",
+        "published_at": now.isoformat(),
+        "text": "Fresh verified reporting on security policy",
+    }
+    undated = {
+        "author": "ARISEtv",
+        "url": "https://example.com/undated",
+        "text": "Undated post about security policy",
+    }
+    stale = {
+        "author": "ARISEtv",
+        "url": "https://example.com/stale",
+        "published_at": (now - timedelta(days=10)).isoformat(),
+        "text": "Old post about security policy",
+    }
+    future = {
+        "author": "ARISEtv",
+        "url": "https://example.com/future",
+        "published_at": (now + timedelta(hours=2)).isoformat(),
+        "text": "Future post about security policy",
+    }
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 0,
+            stdout=json.dumps({"schema_version": 1, "ok": True, "items": [fresh, undated, stale, future]}),
+            stderr="",
+        )
+
+    monkeypatch.setattr(social.subprocess, "run", fake_run)
+    result = social.collect_social_observations(lookback_hours=48, limit_per_account=6)
+    arise_x = next(x for x in result["outlet_summaries"] if x["outlet"] == "ARISE News" and x["platform"] == "twitter")
+    assert arise_x["samples"] == 1
+    assert arise_x["undated_skipped"] == 1
+    assert arise_x["out_of_window_skipped"] == 2
