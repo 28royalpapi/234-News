@@ -1871,9 +1871,13 @@ async function createBriefs(occurrenceId: string, assignments: any[]): Promise<n
         conflicts = (parsed.conflicts||[]).slice(0,15);
         const draftParagraphs = Array.isArray(parsed.editorial_draft_paragraphs)
           ? parsed.editorial_draft_paragraphs.slice(0,10) : [];
-        const citedDraftIds = [...new Set(draftParagraphs.flatMap((paragraph:any)=>
-          Array.isArray(paragraph.source_ids) ? paragraph.source_ids as string[] : []
-        ))];
+        const citedDraftIds: string[] = Array.from(new Set<string>(
+          draftParagraphs.flatMap((paragraph:any):string[] =>
+            Array.isArray(paragraph.source_ids)
+              ? paragraph.source_ids.filter((id:unknown): id is string => typeof id === "string")
+              : []
+          )
+        ));
         const usableDraft = independentFullArticles.length >= 2 && citedDraftIds.length >= 2 &&
           draftParagraphs.length >= 3 && draftParagraphs.every((paragraph:any)=>
             typeof paragraph.text === "string" && paragraph.text.trim().length >= 50 &&
@@ -2483,8 +2487,6 @@ Deno.serve(async (request: Request) => {
     backfill_articles_checked:0,backfill_story_links_processed:0,
     backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
     structured_feeds_checked:0,structured_observations_created:0,structured_feed_errors:0,
-    news_radar_sources_checked:0,news_radar_articles_saved:0,news_radar_urgent_leads:0,
-    news_radar_schedule_overrides:0,news_radar_source_failures:0,news_radar_errors:0,
   };
   try {
     const radar = await runNewsRadar();
