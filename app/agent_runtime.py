@@ -535,7 +535,7 @@ def _sync_release_status(db, release: BroadcastRelease) -> None:
     ).all()
     successful = {row.destination for row in publications if row.status == "published"}
     failures = {row.destination for row in publications if row.status in {"failed", "blocked_configuration"}}
-    required_destinations = {"website", "youtube"} | set(configured_social_destinations())
+    required_destinations = {"website"} | ({"youtube"} if youtube_oauth_configured() else set()) | set(configured_social_destinations())
     if required_destinations.issubset(successful):
         release.status = "published"
         release.published_at = datetime.now(timezone.utc)
