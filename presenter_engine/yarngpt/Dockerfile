@@ -16,10 +16,10 @@ RUN git clone https://github.com/saheedniyi02/yarngpt.git . \
 
 RUN python -m pip install --upgrade pip \
     && pip install --no-cache-dir \
-       "transformers>=4.46,<5" \
+       "transformers==4.47.1" \
        "outetts==0.2.3" \
        uroman inflect soundfile fastapi "uvicorn[standard]" \
-       huggingface_hub
+       huggingface_hub numpy IPython
 
 WORKDIR /srv/yarngpt-service
 COPY service.py ./service.py
