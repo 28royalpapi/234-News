@@ -122,24 +122,33 @@ def publish_facebook_page_post(
     token = _value("FACEBOOK_PAGE_ACCESS_TOKEN")
     if not page_id or not token:
         raise SocialPublishingError("Facebook Page publishing is not connected.")
-    url = _require_https_media_url(public_url)
+    video_url = _require_https_media_url(public_url)
     version = _value("META_GRAPH_API_VERSION") or "v27.0"
-    base = f"https://graph.facebook.com/{version}/{page_id}/feed"
-    message = title.strip()
-    if description.strip():
-        message += "\n\n" + " ".join(description.split())[:3000]
+    base = f"https://graph.facebook.com/{version}/{page_id}/videos"
     own_client = client is None
-    api = client or httpx.Client(timeout=45.0)
+    api = client or httpx.Client(timeout=60.0)
     try:
-        response = api.post(base, data={"message": message, "link": url, "access_token": token})
+        response = api.post(
+            base,
+            data={
+                "file_url": video_url,
+                "title": title.strip()[:255],
+                "description": description.strip()[:10000],
+                "access_token": token,
+            },
+        )
         result = _response_json(response, "Facebook")
     finally:
         if own_client:
             api.close()
-    post_id = result.get("id")
-    if not post_id:
-        raise SocialPublishingError("Facebook accepted no Page post ID in its response")
-    return {"destination": "facebook", "external_id": str(post_id), "url": f"https://facebook.com/{post_id}"}
+    video_id = result.get("id") or result.get("video_id")
+    if not video_id:
+        raise SocialPublishingError("Facebook accepted no Page video ID in its response")
+    return {
+        "destination": "facebook",
+        "external_id": str(video_id),
+        "url": f"https://www.facebook.com/watch/?v={video_id}",
+    }
 
 
 def publish_instagram_reel(
