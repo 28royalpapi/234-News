@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from sqlalchemy.orm import Session
 
-from app.orchestration_models import NewsroomAgent
+from app.orchestration_models import AgentJob, NewsroomAgent
 
 
 AGENTS = (
@@ -14,7 +16,6 @@ AGENTS = (
         "execution_mode": "existing_research_worker",
         "autonomy_scope": ["poll_registered_sources", "identify_new_articles", "rank_relevance", "flag_stale_material"],
         "mandatory_human_gates": ["story_publication", "live_event_declaration"],
-        "available": True,
     },
     {
         "slug": "desk-research",
@@ -24,7 +25,6 @@ AGENTS = (
         "execution_mode": "existing_research_worker",
         "autonomy_scope": ["retrieve_evidence", "draft_research_briefs", "identify_open_questions"],
         "mandatory_human_gates": ["editorial_script_approval"],
-        "available": True,
     },
     {
         "slug": "story-verification",
@@ -34,7 +34,6 @@ AGENTS = (
         "execution_mode": "review_assistant",
         "autonomy_scope": ["compare_reporting_groups", "surface_conflicts", "prepare_verification_packet"],
         "mandatory_human_gates": ["evidence_acceptance", "story_confirmation", "editorial_publication"],
-        "available": False,
     },
     {
         "slug": "source-data",
@@ -44,7 +43,6 @@ AGENTS = (
         "execution_mode": "review_assistant",
         "autonomy_scope": ["normalize_observation", "find_period_mismatch", "prepare_data_review_packet"],
         "mandatory_human_gates": ["structured_data_verification"],
-        "available": False,
     },
     {
         "slug": "visual-rights",
@@ -54,7 +52,6 @@ AGENTS = (
         "execution_mode": "review_assistant",
         "autonomy_scope": ["search_visual_assets", "check_provenance_fields", "flag_illustrative_media"],
         "mandatory_human_gates": ["reuse_rights_approval", "broadcast_visual_clearance"],
-        "available": True,
     },
     {
         "slug": "rundown-producer",
@@ -64,7 +61,6 @@ AGENTS = (
         "execution_mode": "existing_ollama_worker",
         "autonomy_scope": ["draft_rundown", "draft_narration", "estimate_segment_timing"],
         "mandatory_human_gates": ["rundown_editorial_approval"],
-        "available": True,
     },
     {
         "slug": "guest-relations",
@@ -74,7 +70,6 @@ AGENTS = (
         "execution_mode": "approval_gated_workflow",
         "autonomy_scope": ["public_source_research", "draft_invitation", "classify_inbound_response", "propose_meeting"],
         "mandatory_human_gates": ["approve_each_outbound_message", "confirm_guest_booking", "recording_consent"],
-        "available": False,
     },
     {
         "slug": "interview-host",
@@ -84,7 +79,6 @@ AGENTS = (
         "execution_mode": "interactive_local_model",
         "autonomy_scope": ["retrieve_approved_brief", "ask_follow_up_question", "summarize_guest_answer", "request_human_help"],
         "mandatory_human_gates": ["guest_identity_and_consent", "editorial_interview_approval", "human_takeover_on_uncertainty"],
-        "available": False,
     },
     {
         "slug": "presenter-production",
@@ -94,7 +88,6 @@ AGENTS = (
         "execution_mode": "presenter_render_worker",
         "autonomy_scope": ["render_approved_script", "apply_approved_pronunciations", "prepare_video_review"],
         "mandatory_human_gates": ["voice_audition", "avatar_rights_approval", "final_media_approval"],
-        "available": True,
     },
     {
         "slug": "broadcast-director",
@@ -104,7 +97,6 @@ AGENTS = (
         "execution_mode": "broadcast_control_worker",
         "autonomy_scope": ["check_programme_readiness", "assemble_approved_segments", "prepare_stream_session"],
         "mandatory_human_gates": ["programme_release_approval", "live_start_authorisation", "breaking_news_override"],
-        "available": True,
     },
     {
         "slug": "web-publisher",
@@ -114,7 +106,6 @@ AGENTS = (
         "execution_mode": "publication_worker",
         "autonomy_scope": ["publish_approved_media", "update_public_watch_feed", "retry_transient_delivery"],
         "mandatory_human_gates": ["release_approval"],
-        "available": True,
     },
     {
         "slug": "youtube-publisher",
@@ -124,7 +115,6 @@ AGENTS = (
         "execution_mode": "oauth_publication_worker",
         "autonomy_scope": ["upload_approved_recording", "prepare_youtube_live_event", "report_platform_status"],
         "mandatory_human_gates": ["youtube_account_authorisation", "release_approval", "live_stream_approval"],
-        "available": True,
     },
     {
         "slug": "commercial-management",
@@ -134,7 +124,6 @@ AGENTS = (
         "execution_mode": "commercial_assistant",
         "autonomy_scope": ["prepare_media_kit", "track_campaign_delivery", "prepare_quote_draft"],
         "mandatory_human_gates": ["price_approval", "contract_approval", "creative_clearance"],
-        "available": False,
     },
     {
         "slug": "audience-insights",
@@ -144,7 +133,6 @@ AGENTS = (
         "execution_mode": "analytics_worker",
         "autonomy_scope": ["aggregate_verified_metrics", "compare_campaign_delivery", "prepare_audience_report"],
         "mandatory_human_gates": ["external_report_release"],
-        "available": False,
     },
     {
         "slug": "engineering-operations",
@@ -154,22 +142,37 @@ AGENTS = (
         "execution_mode": "health_monitor_and_limited_recovery",
         "autonomy_scope": ["health_checks", "detect_stale_heartbeats", "restart_allowlisted_app_container", "record_incident"],
         "mandatory_human_gates": ["database_recovery", "schema_changes", "secret_rotation", "data_repair"],
-        "available": True,
     },
 )
 
 
 def seed_agent_registry(db: Session) -> int:
+    """Seed agent definitions without presenting configured workers as live.
+
+    Availability in the operator console means that an agent currently owns a
+    running job with a lease that has not expired. A configured agent is not
+    necessarily running, and an expired lease must not count as a heartbeat.
+    """
     created = 0
+    now = datetime.now(timezone.utc)
+    active_rows = db.query(AgentJob.agent_slug).filter(
+        AgentJob.status == "running",
+        AgentJob.lease_expires_at.is_not(None),
+        AgentJob.lease_expires_at > now,
+    ).distinct().all()
+    active_agent_slugs = {row[0] for row in active_rows}
+
     for spec in AGENTS:
+        values = {key: value for key, value in spec.items() if key not in {"slug", "available"}}
         row = db.query(NewsroomAgent).filter(NewsroomAgent.slug == spec["slug"]).first()
         if row is None:
-            row = NewsroomAgent(slug=spec["slug"], **{k: v for k, v in spec.items() if k != "slug"})
+            row = NewsroomAgent(slug=spec["slug"], **values)
             db.add(row)
             created += 1
         else:
-            for key, value in spec.items():
-                if key != "slug":
-                    setattr(row, key, value)
+            for key, value in values.items():
+                setattr(row, key, value)
+        row.available = row.slug in active_agent_slugs
+
     db.commit()
     return created
