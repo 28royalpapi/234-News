@@ -172,8 +172,6 @@ app.include_router(interview_host_router)
 @app.get("/")
 def public_home_page():
     return FileResponse(STATIC_DIR / "public-home.html")
-
-
 @app.get("/news")
 def public_news_page():
     return FileResponse(STATIC_DIR / "public-news.html")
@@ -187,8 +185,6 @@ def public_article_page(story_id: str):
 @app.get("/operator")
 def dashboard():
     return FileResponse(STATIC_DIR / "index.html")
-
-
 @app.get("/category/{category}")
 def public_category_page(category: str):
     return FileResponse(STATIC_DIR / "public-news.html")
