@@ -558,7 +558,10 @@ def create_whatsapp_channel_draft(payload: WhatsAppChannelDraftRequest):
 @router.get("/public/live")
 def public_live_status(db: Session = Depends(get_db)):
     if PUBLIC_DATA_PROVIDER == "supabase_rpc":
-        result = call_public_rpc("api_public_broadcast_live", {})
+        try:
+            result = call_public_rpc("api_public_broadcast_live", {})
+        except Exception as exc:
+            raise HTTPException(503, "Public broadcast status is temporarily unavailable.") from exc
         return result if isinstance(result, dict) else {
             "live": False, "status": "offline", "title": "234 News Live",
             "web_hls_url": None, "youtube_watch_url": None,
@@ -581,7 +584,10 @@ def public_live_status(db: Session = Depends(get_db)):
 @router.get("/public/releases")
 def public_releases(limit: int = Query(default=20, ge=1, le=100), db: Session = Depends(get_db)):
     if PUBLIC_DATA_PROVIDER == "supabase_rpc":
-        result = call_public_rpc("api_public_broadcast_releases", {"p_limit": limit})
+        try:
+            result = call_public_rpc("api_public_broadcast_releases", {"p_limit": limit})
+        except Exception as exc:
+            raise HTTPException(503, "Public programme archive is temporarily unavailable.") from exc
         return result if isinstance(result, list) else []
     rows = db.query(BroadcastRelease).filter(
         BroadcastRelease.status.in_(("published", "partial"))
