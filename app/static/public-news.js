@@ -1,0 +1,3 @@
+const el=document.getElementById("all-news");
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+fetch("/api/public/news?limit=60",{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error("Feed unavailable");return r.json();}).then(rows=>{el.innerHTML=rows.length?rows.map(s=>'<article class="card"><div class="meta">'+esc(s.publisher)+' · Published '+esc(s.published_at||"Date not supplied")+' · Retrieved '+esc(s.retrieved_at||"Date not supplied")+'</div><h2>'+esc(s.headline)+'</h2><p>'+esc(s.excerpt||"")+'</p><a href="/article/'+encodeURIComponent(s.story_id)+'">Read story →</a></article>').join(""):'<div>No approved stories are available yet.</div>';}).catch(e=>{el.textContent=e.message;});
