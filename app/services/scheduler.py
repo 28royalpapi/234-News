@@ -365,7 +365,24 @@ def start_scheduler() -> None:
         coalesce=True,
         replace_existing=True,
     )
+    scheduler.add_job(
+        agent_jobs_tick,
+        "interval",
+        seconds=10,
+        id="newsroom-agent-jobs-tick",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
     scheduler.start()
+
+
+async def agent_jobs_tick() -> None:
+    from app.agent_runtime import run_agent_jobs
+    try:
+        await run_agent_jobs(limit=3)
+    except Exception:
+        logger.exception("Autonomous agent job tick failed")
 
 
 def stop_scheduler() -> None:
