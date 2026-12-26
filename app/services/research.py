@@ -4,6 +4,8 @@ import re
 
 from sqlalchemy.orm import Session
 
+from app.services.breaking_priority import classify_breaking_priority
+
 from app.models import (
     Article, Evidence, Programme, ProgrammeOccurrence, ProgrammeSlot,
     ResearchAssignment, ResearchDesk, ResearchFinding, Story,
@@ -77,8 +79,14 @@ def process_occurrence_assignments(
             )
             if score < 8:
                 continue
+            breaking = classify_breaking_priority(
+                article.title,
+                article.feed_summary or article.text[:1200],
+                published_at=article.published_at,
+            )
             disposition = (
-                "feed_summary_review" if article.feed_summary
+                "urgent_breaking_review" if breaking["priority"] == "urgent_review"
+                else "feed_summary_review" if article.feed_summary
                 else "priority_review" if score >= 25
                 else "candidate"
             )

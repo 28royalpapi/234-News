@@ -112,13 +112,19 @@ def seed_database(db: Session) -> None:
             ))
 
     for name, url, source_type, category, authority, description in SOURCES:
-        if not db.query(Source).filter(Source.url == url).first():
+        source = db.query(Source).filter(Source.url == url).first()
+        interval = 15 if source_type in {"news_publisher", "specialist_publication"} else 30 if authority == "primary" else 60
+        if source is None:
             db.add(Source(
                 name=name, url=url, source_type=source_type, category=category,
                 authority_level=authority, description=description, active=True,
-                crawl_interval_minutes=30 if authority == "primary" else 60,
+                crawl_interval_minutes=interval,
                 last_status="not_checked",
             ))
+        else:
+            # Keep existing publisher records on the faster newsroom refresh cadence.
+            source.crawl_interval_minutes = min(source.crawl_interval_minutes or interval, interval)
+            source.active = True
     commons_url = "https://commons.wikimedia.org/"
     if not db.query(Source).filter(Source.url == commons_url).first():
         db.add(Source(
