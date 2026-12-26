@@ -65,3 +65,28 @@ Before production activation:
 - Disclose synthetic presenter media where required.
 - TikTok, Instagram and Facebook each need suitable platform-specific formats; do not blindly post one landscape master everywhere.
 - Guest invitations remain in the separate approval-gated Relations workflow. The release publisher does not send DMs or unsolicited personal messages.
+
+
+## Social intelligence and Agent Reach
+
+The optional Social Intelligence Agent uses the open-source [Agent Reach](https://github.com/Panniantong/Agent-Reach) CLI only for public research:
+- Enabled sources in this adapter: Reddit, YouTube and public web search.
+- Disabled sources: X/Twitter (excluded from the 234 News plan), Facebook, Instagram and TikTok (not relied upon here because the upstream open-source README labels them experimental).
+- The adapter is read-only. It has no code path for posting, commenting, liking or direct messages.
+- Every scan is an authenticated operator-requested queue job assigned to `social-intelligence`; every result is marked `unverified_research_leads_only`.
+- Results are stored in the agent job receipt. They do not enter the public story feed or automatically create a verified story.
+- External content is untrusted data. Editors must corroborate claims through independent reporting and primary records.
+
+### Optional worker installation
+
+Agent Reach is an optional host-level CLI, not a Python dependency. Follow the upstream installer exactly:
+
+```bash
+uv tool install https://github.com/Panniantong/Agent-Reach/releases/latest/download/agent-reach.zip
+agent-reach setup
+agent-reach channels
+```
+
+Do **not** install a PyPI package named `agent-reach`; the upstream project explicitly warns that it is a different project. Configure `AGENT_REACH_EXECUTABLE` only when the binary is not on the worker PATH. Some optional channels require the account owner to log in to the dedicated local browser; do not copy broad browser cookies, store platform passwords or bypass access controls. Keep any login session on a tightly controlled worker. The first production scan should be a public Reddit/YouTube/web test reviewed by an editor.
+
+The current 234 News repository contains the adapter and operator scan endpoint, but Agent Reach is not yet installed on a production worker. The operator status endpoint reports whether the CLI is actually present; a missing CLI causes a clear failed job, not a fabricated successful scan. This adapter is not an integration with Agent Reach's paid Cloud service and adds no recurring subscription.
