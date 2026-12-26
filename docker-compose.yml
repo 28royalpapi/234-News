@@ -168,6 +168,7 @@ services:
       YOUTUBE_NOTIFY_SUBSCRIBERS: ${YOUTUBE_NOTIFY_SUBSCRIBERS:-false}
       OPS_WATCHDOG_TOKEN: ${OPS_WATCHDOG_TOKEN-}
       ENABLE_AGENT_WORKER_TICK: "false"
+      ENABLE_AGENT_WORKER: "true"
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
