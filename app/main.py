@@ -18,7 +18,7 @@ from sqlalchemy import case, func, or_, text
 from sqlalchemy.orm import Session
 
 from app.config import (
-    APP_ENV, ENABLE_SCHEDULER, ENABLE_AGENT_WORKER, NEWSROOM_API_KEY, NEWSROOM_TZ, PUBLIC_MEDIA_DIR,
+    APP_ENV, ENABLE_SCHEDULER, ENABLE_AGENT_WORKER, DB_INIT_ON_STARTUP, PUBLIC_DATA_PROVIDER, NEWSROOM_API_KEY, NEWSROOM_TZ, PUBLIC_MEDIA_DIR,
     OLLAMA_BASE_URL, OLLAMA_MODEL, REDIS_URL,
 )
 from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
@@ -136,15 +136,19 @@ def seed_database(db: Session) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    with SessionLocal() as db:
-        seed_database(db)
-        seed_presenter_foundation(db)
-        ensure_default_playout_channel(db)
-        seed_commercial_packages(db)
-        seed_agent_registry(db)
-        seed_interview_engine_candidates(db)
-        sync_upcoming_occurrences(db)
+    # Vercel is a stateless serverless runtime. In that environment, public data
+    # is read through narrowly scoped Supabase RPCs; do not create a second,
+    # ephemeral SQLite copy of the newsroom schema on every cold start.
+    if DB_INIT_ON_STARTUP:
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            seed_database(db)
+            seed_presenter_foundation(db)
+            ensure_default_playout_channel(db)
+            seed_commercial_packages(db)
+            seed_agent_registry(db)
+            seed_interview_engine_candidates(db)
+            sync_upcoming_occurrences(db)
     if ENABLE_SCHEDULER:
         start_scheduler()
     yield
@@ -364,7 +368,7 @@ async def health(db: Session = Depends(get_db)):
 
     return {
         "status": "ok",
-        "database": "connected",
+        "database": "supabase_rpc" if PUBLIC_DATA_PROVIDER == "supabase_rpc" else "connected",
         "timezone": "Africa/Lagos",
         "local_time": datetime.now(NEWSROOM_TZ).isoformat(),
         "scheduler_enabled": ENABLE_SCHEDULER,
