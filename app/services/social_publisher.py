@@ -61,6 +61,12 @@ def _response_json(response: httpx.Response, provider: str) -> dict[str, Any]:
             message = response.json().get("error", {}).get("message") or response.text[:1000]
         except (ValueError, AttributeError):
             message = response.text[:1000]
+        for secret_name in (
+            "X_USER_ACCESS_TOKEN", "FACEBOOK_PAGE_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN",
+        ):
+            secret = _value(secret_name)
+            if secret:
+                message = message.replace(secret, "[redacted]")
         raise SocialPublishingError(
             f"{provider} publishing failed with HTTP {response.status_code}: {message}"
         )
