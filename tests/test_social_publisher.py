@@ -1,4 +1,5 @@
 import json
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -58,7 +59,7 @@ def test_facebook_publishing_uses_page_access_token_and_link_post(monkeypatch):
 
     def handler(request):
         captured["url"] = str(request.url)
-        captured["form"] = dict(request.content.decode().split("&"))
+        captured["form"] = parse_qs(request.content.decode())
         return httpx.Response(200, json={"id": "page-234_456"})
 
     result = social.publish_facebook_page_post(
@@ -69,7 +70,7 @@ def test_facebook_publishing_uses_page_access_token_and_link_post(monkeypatch):
     )
 
     assert "/v27.0/page-234/feed" in captured["url"]
-    assert "access_token=page-token" in captured["form"]
+    assert captured["form"]["access_token"] == ["page-token"]
     assert result["external_id"] == "page-234_456"
     assert result["url"] == "https://facebook.com/page-234_456"
 
