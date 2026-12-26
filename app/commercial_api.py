@@ -74,10 +74,10 @@ def _deal(row: CampaignDeal, advertiser_name: str | None = None) -> dict:
     }
 
 
-def _placement(row: CampaignPlacement) -> dict:
+def _placement(row: CampaignPlacement, programme_name: str | None = None) -> dict:
     return {
         "id": row.id, "deal_id": row.deal_id, "package_id": row.package_id,
-        "programme_id": row.programme_id, "programme_occurrence_id": row.programme_occurrence_id,
+        "programme_id": row.programme_id, "programme": programme_name, "programme_occurrence_id": row.programme_occurrence_id,
         "placement_key": row.placement_key, "placement_type": row.placement_type,
         "scheduled_at": row.scheduled_at.isoformat(), "duration_seconds": row.duration_seconds,
         "sponsor_label": row.sponsor_label, "creative_asset_uri": row.creative_asset_uri,
@@ -260,8 +260,6 @@ def add_advertiser_contact(advertiser_id: str, payload: AdvertiserContactCreate,
     advertiser = db.query(Advertiser).filter(Advertiser.id == advertiser_id).first()
     if not advertiser:
         raise HTTPException(404, "Advertiser not found")
-    if payload.do_not_contact and payload.contact_permission_recorded:
-        raise HTTPException(422, "A do-not-contact record cannot simultaneously be marked as permission to contact")
     if payload.is_primary:
         db.query(AdvertiserContact).filter(
             AdvertiserContact.advertiser_id == advertiser.id
@@ -425,10 +423,10 @@ def list_bookable_occurrences(
 
 @router.get("/placements", dependencies=[Depends(require_commercial_operator)])
 def list_placements(status: str | None = None, db: Session = Depends(get_db)):
-    query = db.query(CampaignPlacement)
+    query = db.query(CampaignPlacement, Programme.name).join(Programme, Programme.id == CampaignPlacement.programme_id)
     if status:
         query = query.filter(CampaignPlacement.status == status)
-    return [_placement(row) for row in query.order_by(CampaignPlacement.scheduled_at.desc()).limit(500).all()]
+    return [_placement(row, programme_name) for row, programme_name in query.order_by(CampaignPlacement.scheduled_at.desc()).limit(500).all()]
 
 
 @router.post("/placements", dependencies=[Depends(require_commercial_operator)], status_code=201)
@@ -617,6 +615,34 @@ def record_payment(invoice_id: str, payload: PaymentCreate, db: Session = Depend
     }
 
 
+@router.get("/deals/{deal_id}/reviews", dependencies=[Depends(require_commercial_operator)])
+def list_deal_reviews(deal_id: str, db: Session = Depends(get_db)):
+    if not db.query(CampaignDeal.id).filter(CampaignDeal.id == deal_id).first():
+        raise HTTPException(404, "Campaign deal not found")
+    rows = db.query(CampaignDealReview).filter(
+        CampaignDealReview.deal_id == deal_id
+    ).order_by(CampaignDealReview.created_at.desc()).all()
+    return [{
+        "id": r.id, "reviewer_name": r.reviewer_name, "decision": r.decision,
+        "editorial_independence_acknowledged": r.editorial_independence_acknowledged,
+        "review_note": r.review_note, "created_at": r.created_at.isoformat(),
+    } for r in rows]
+
+
+@router.get("/placements/{placement_id}/reviews", dependencies=[Depends(require_commercial_operator)])
+def list_placement_reviews(placement_id: str, db: Session = Depends(get_db)):
+    if not db.query(CampaignPlacement.id).filter(CampaignPlacement.id == placement_id).first():
+        raise HTTPException(404, "Campaign placement not found")
+    rows = db.query(CampaignPlacementReview).filter(
+        CampaignPlacementReview.placement_id == placement_id
+    ).order_by(CampaignPlacementReview.created_at.desc()).all()
+    return [{
+        "id": r.id, "reviewer_name": r.reviewer_name, "decision": r.decision,
+        "creative_rights_checked": r.creative_rights_checked,
+        "sponsor_label_checked": r.sponsor_label_checked,
+        "brand_safety_checked": r.brand_safety_checked,
+        "review_note": r.review_note, "created_at": r.created_at.isoformat(),
+    } for r in rows]
 @router.get("/placements/{placement_id}/delivery", dependencies=[Depends(require_commercial_operator)])
 def get_placement_delivery(placement_id: str, db: Session = Depends(get_db)):
     delivery = db.query(CampaignDelivery).filter(CampaignDelivery.placement_id == placement_id).first()
