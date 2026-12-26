@@ -229,6 +229,16 @@ def public_schedule_page():
     return FileResponse(STATIC_DIR / "schedule.html")
 
 
+@app.get("/presenters/{presenter_slug}")
+def public_presenter_page(presenter_slug: str):
+    return FileResponse(STATIC_DIR / "presenter-profile.html")
+
+
+@app.get("/programmes/{programme_slug}")
+def public_programme_page(programme_slug: str):
+    return FileResponse(STATIC_DIR / "programme-show.html")
+
+
 @app.get("/api/health")
 async def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
