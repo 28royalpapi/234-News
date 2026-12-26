@@ -92,6 +92,7 @@ def agent_reach_status() -> dict[str, Any]:
         channels = _run(["channels"], timeout_seconds=25)
         return {
             "installed": True,
+            "available": True,
             "version": version.get("result"),
             "channels": channels.get("result"),
             "allowed_channels": sorted(ALLOWED_PUBLIC_CHANNELS),
