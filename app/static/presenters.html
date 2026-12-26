@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101820"><title>234 News · AI Presenter Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d141d;--panel:#151f2b;--panel2:#1b2938;--line:#2c3b4c;--text:#edf4f8;--muted:#91a3b4;--cyan:#66d9d0;--gold:#edc879;--red:#ff816f;--green:#86d9a3;--display:Manrope,sans-serif;--body:"DM Sans",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0%,#183247 0,transparent 35%),var(--bg);color:var(--text);font:14px var(--body)}
+a{color:inherit;text-decoration:none}.wrap{max-width:1440px;margin:auto;padding:28px clamp(16px,3vw,44px) 70px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:20px;padding-bottom:26px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px}.mark{width:44px;height:44px;border-radius:13px;background:var(--cyan);color:#0c2024;display:grid;place-items:center;font:800 16px var(--display)}
+.brand strong{display:block;font:800 13px var(--display);letter-spacing:1.5px}.brand small{display:block;color:var(--muted);font-size:10px;margin-top:4px;letter-spacing:.6px}
+.links{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:11px}.links a{padding:9px 12px;border:1px solid var(--line);border-radius:99px}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;padding:42px 0 26px}.eyebrow{font:800 9px var(--display);letter-spacing:2px;color:var(--cyan);text-transform:uppercase}
+h1{font:800 clamp(34px,5vw,60px)/1.02 var(--display);letter-spacing:-2.5px;margin:12px 0 10px}.hero p{margin:0;color:var(--muted);max-width:640px;line-height:1.7;font-size:13px}
+.key{display:flex;gap:8px;align-items:center;min-width:min(380px,100%)}input,select,textarea{font:inherit;color:var(--text);background:#0f1924;border:1px solid var(--line);border-radius:10px;padding:11px 12px;min-width:0}input:focus,select:focus,textarea:focus{outline:1px solid var(--cyan);border-color:var(--cyan)}
+button{font:700 10px var(--display);letter-spacing:.3px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);color:var(--text);padding:11px 14px;cursor:pointer}button.primary{background:var(--cyan);color:#092127;border-color:var(--cyan)}button:hover{filter:brightness(1.1)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.card{background:linear-gradient(145deg,var(--panel),#111a25);border:1px solid var(--line);border-radius:16px;padding:19px;min-width:0}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.identity{display:flex;align-items:center;gap:13px}.avatar{width:56px;height:56px;border:1px dashed #577085;border-radius:16px;display:grid;place-items:center;background:linear-gradient(145deg,#20374a,#172533);font:800 18px var(--display);color:var(--cyan)}
+h2{font:750 20px var(--display);margin:0 0 4px}.role{font-size:10px;color:var(--muted)}.gender{font:800 8px var(--display);letter-spacing:1px;color:var(--cyan);border:1px solid #31595b;border-radius:99px;padding:7px 9px}
+.note{color:var(--muted);font-size:11px;line-height:1.65;margin:16px 0}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px}.meta>div{padding:10px;border-radius:10px;background:#101a26}.meta small{display:block;color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.9px}.meta strong{display:block;font-size:11px;margin-top:6px;overflow-wrap:anywhere}
+.badge{display:inline-block;border-radius:99px;padding:6px 8px;font:800 8px var(--display);letter-spacing:.6px;text-transform:uppercase;background:#303c48;color:#c5d2dc}.badge.good{background:#14392f;color:var(--green)}.badge.warn{background:#463821;color:var(--gold)}.badge.bad{background:#492b2c;color:var(--red)}
+.section{margin-top:30px}.section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:13px}.section-head h2{font-size:17px}.section-head p{color:var(--muted);font-size:11px;margin:4px 0 0}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.metric{padding:15px 16px;border:1px solid var(--line);border-radius:13px;background:rgba(21,31,43,.8)}.metric span{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:1px}.metric strong{display:block;font:800 23px var(--display);margin-top:8px}
+.table-wrap{border:1px solid var(--line);border-radius:14px;overflow:auto;background:var(--panel)}table{width:100%;border-collapse:collapse;min-width:780px}th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);font-size:10px}th{font:800 9px var(--display);letter-spacing:.9px;color:var(--muted);text-transform:uppercase;background:#111b27}td{color:#dce5eb}td select{font-size:10px;padding:8px;width:150px}tr:last-child td{border-bottom:0}.muted{color:var(--muted)}
+.engines{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.engine{border:1px solid var(--line);border-radius:13px;background:#101a26;padding:15px}.engine strong{font:750 12px var(--display)}.engine small{display:block;color:var(--muted);font-size:10px;line-height:1.6;margin-top:7px}
+.callout{margin-top:20px;padding:15px 16px;border:1px solid #5a4c32;background:#241f17;border-radius:13px;color:#d8c59b;font-size:11px;line-height:1.7}
+.state{color:var(--muted);border:1px dashed var(--line);border-radius:12px;padding:24px;text-align:center;font-size:11px}.error{color:var(--red)}.footer{color:#617488;font-size:10px;margin-top:35px;line-height:1.7}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.hero{display:block}.key{margin-top:20px;max-width:480px}}
+@media(max-width:560px){.wrap{padding:16px 13px 55px}.top{align-items:flex-start}.links{flex-direction:column;align-items:flex-end}.hero{padding-top:30px}.engines{grid-template-columns:1fr}.metrics{gap:7px}.metric{padding:12px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/"><span class="mark">234</span><span><strong>234 NEWS · PRESENTER STUDIO</strong><small>Virtual newsroom production workspace</small></span></a>
+  <nav class="links"><a href="/">Newsroom dashboard</a><a href="/news">Public website</a></nav>
+</header>
+<section class="hero">
+ <div><div class="eyebrow">PRESENTER OPERATIONS / EARLY PRODUCTION FOUNDATION</div><h1>Three voices.<br>One newsroom.</h1><p>Manage the three original synthetic presenter identities, assign them across the programme schedule, assess voice/video engines and track the approval gates required before any AI-presented segment can be broadcast.</p></div>
+ <div class="key"><input id="operator-key" type="password" autocomplete="off" placeholder="Operator key"><button class="primary" id="refresh">Refresh studio</button></div>
+</section>
+<section class="metrics" id="metrics"><div class="metric"><span>Presenter identities</span><strong>—</strong></div><div class="metric"><span>Slots assigned</span><strong>—</strong></div><div class="metric"><span>Cleared TTS engines</span><strong>—</strong></div><div class="metric"><span>Playout channel</span><strong>—</strong></div></section>
+<section class="section">
+ <div class="section-head"><div><h2>Presenter identities</h2><p>Original synthetic character profiles. Their voice and avatar assets are not yet approved.</p></div><span class="badge warn">Audition required</span></div>
+ <div class="grid" id="presenters"><div class="state">Loading presenter records…</div></div>
+</section>
+<section class="section">
+ <div class="section-head"><div><h2>Weekly programme assignments</h2><p>All 91 active programme slots are assigned. Select a different presenter to change an assignment.</p></div><span class="badge good" id="slot-total">Checking schedule…</span></div>
+ <div class="table-wrap"><table><thead><tr><th>Day</th><th>Start (WAT)</th><th>Programme</th><th>Assigned presenter</th><th>Voice state</th><th>Update</th></tr></thead><tbody id="slot-rows"><tr><td colspan="6" class="muted">Loading schedule…</td></tr></tbody></table></div>
+</section>
+<section class="section">
+ <div class="section-head"><div><h2>Open-source engine candidates</h2><p>Licensing and quality status is recorded separately. Nothing is enabled for commercial output until it passes clearance.</p></div><span class="badge warn">No engine cleared</span></div>
+ <div class="engines" id="engines"><div class="state">Loading engine registry…</div></div>
+</section>
+<div class="callout"><strong>Broadcast safeguard.</strong> A schedule assignment does not mean a voice or presenter is cleared. Production jobs require an editorially approved rundown; commercial engine clearance, original presenter artwork, pronunciation testing, lip-sync and graphics review, synthetic-presenter disclosure and media-rights approval are separate gates. The preview playout channel remains disconnected until an authorised stream is configured.</div>
+<footer class="footer">234 News · Internal operator workspace. Keep the operator key private. This page does not expose presenter media or stream credentials.</footer>
+</div>
+<script src="/static/presenters.js"></script>
+</body></html>
