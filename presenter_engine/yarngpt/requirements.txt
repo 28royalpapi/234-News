@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+transformers>=4.46,<5
+outetts==0.2.3
+uroman
+inflect
+soundfile
+huggingface_hub
