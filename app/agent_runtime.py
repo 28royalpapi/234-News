@@ -39,6 +39,7 @@ from app.services.observation_review import (
     normalized_observation_value, normalized_host, observation_url_matches_source,
 )
 from app.orchestration_models import BroadcastMaster, BroadcastPublication, BroadcastRelease
+from app.orchestration_seed import refresh_agent_availability
 
 logger = logging.getLogger(__name__)
 
@@ -831,6 +832,7 @@ async def _process_agent_job(job_id: str) -> None:
 async def run_agent_jobs(limit: int = 3) -> int:
     claimed: list[str] = []
     now = datetime.now(timezone.utc)
+    affected_agent_slugs: set[str] = set()
     with SessionLocal() as db:
         # Reclaim leases abandoned by a stopped or crashed agent worker.
         expired = db.query(AgentJob).filter(
@@ -839,6 +841,7 @@ async def run_agent_jobs(limit: int = 3) -> int:
             AgentJob.lease_expires_at <= now,
         ).all()
         for job in expired:
+            affected_agent_slugs.add(job.agent_slug)
             if job.attempts >= job.max_attempts:
                 job.status = "failed"
                 job.completed_at = now
@@ -856,6 +859,7 @@ async def run_agent_jobs(limit: int = 3) -> int:
             NewsroomAgent.enabled.is_(True),
         ).order_by(AgentJob.priority.asc(), AgentJob.scheduled_at.asc()).with_for_update(skip_locked=True).limit(limit).all()
         for job in due:
+            affected_agent_slugs.add(job.agent_slug)
             job.status = "running"
             job.attempts += 1
             job.started_at = now
@@ -864,6 +868,8 @@ async def run_agent_jobs(limit: int = 3) -> int:
             job.lease_expires_at = now + timedelta(minutes=JOB_LEASE_MINUTES)
             claimed.append(job.id)
             db.add(AgentJobEvent(job_id=job.id, event_type="claimed", actor=WORKER_ID, details={"attempt": job.attempts}))
+        if affected_agent_slugs:
+            refresh_agent_availability(db, affected_agent_slugs, now)
         if expired or claimed:
             db.commit()
     if claimed:
