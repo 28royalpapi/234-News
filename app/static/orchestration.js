@@ -41,7 +41,7 @@ async function api(path, options = {}) {
 }
 
 function renderMetrics() {
-  const online = state.agents.filter((agent) => agent.available).length;
+  const working = state.agents.filter((agent) => agent.available).length;
   const queued = state.jobs.filter((job) =>
     ["queued", "retry", "running"].includes(job.status)
   ).length;
@@ -51,7 +51,7 @@ function renderMetrics() {
 
   $("metrics").innerHTML = [
     ["Agents registered", state.agents.length],
-    ["Agents online", online],
+    ["Agents working", working],
     ["Jobs queued/running", queued],
     ["Jobs blocked/failed", failed],
   ].map(([label, value]) =>
