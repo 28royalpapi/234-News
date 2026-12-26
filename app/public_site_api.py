@@ -156,3 +156,115 @@ def public_news_detail(story_id: str):
                 "excerpt":r["excerpt"],"evidence_role":r["evidence_role"],
             } for r in rows],
         }
+
+
+
+@router.get("/presenters")
+def public_presenters():
+    """Public-safe presenter directory; never expose private voice or engine assets."""
+    with _session() as db:
+        rows = db.execute(text("""
+            select slug, display_name, role, personality_brief, active
+            from public.presenter_profiles
+            where active is true
+            order by case slug when 'amara' then 1 when 'zara' then 2 when 'tunde' then 3 else 4 end,
+                     display_name
+        """)).mappings().all()
+        return [{
+            "slug": row["slug"],
+            "display_name": row["display_name"],
+            "role": row["role"],
+            "description": row["personality_brief"],
+            "portrait_url": "/static/media/amara-concept.webp" if row["slug"] == "amara" else None,
+            "portrait_status": "original concept awaiting approval" if row["slug"] == "amara" else "portrait pending",
+            "synthetic_identity": True,
+        } for row in rows]
+
+
+@router.get("/presenters/{presenter_slug}")
+def public_presenter(presenter_slug: str):
+    """Public presenter profile plus the programmes assigned to that presenter."""
+    with _session() as db:
+        row = db.execute(text("""
+            select slug, display_name, role, personality_brief
+            from public.presenter_profiles
+            where slug=:slug and active is true
+            limit 1
+        """), {"slug": presenter_slug}).mappings().first()
+        if not row:
+            raise HTTPException(404, "Presenter profile not found")
+        slots = db.execute(text("""
+            select p.name as programme, p.slug as programme_slug, p.description,
+                   ps.weekday, to_char(ps.start_time,'HH24:MI') as start_time,
+                   ps.duration_minutes, ps.format_notes
+            from public.programme_slots ps
+            join public.programmes p on p.id=ps.programme_id
+            where ps.active is true and p.active is true
+              and lower(coalesce(ps.presenter,''))=lower(:presenter)
+            order by ps.weekday, ps.start_time
+        """), {"presenter": row["display_name"]}).mappings().all()
+        return {
+            "slug": row["slug"],
+            "display_name": row["display_name"],
+            "role": row["role"],
+            "description": row["personality_brief"],
+            "portrait_url": "/static/media/amara-concept.webp" if row["slug"] == "amara" else None,
+            "portrait_status": "original concept awaiting approval" if row["slug"] == "amara" else "portrait pending",
+            "synthetic_identity": True,
+            "on_air_policy": "Presenters appear individually, one at a time.",
+            "programmes": [{
+                "name": slot["programme"], "slug": slot["programme_slug"],
+                "description": slot["description"], "weekday": slot["weekday"],
+                "start_time": slot["start_time"], "duration_minutes": slot["duration_minutes"],
+                "format_notes": slot["format_notes"],
+            } for slot in slots],
+        }
+
+
+@router.get("/programmes")
+def public_programmes():
+    """Return public show catalogue with current weekly schedule counts."""
+    with _session() as db:
+        rows = db.execute(text("""
+            select p.slug, p.name, p.description,
+                   count(ps.id)::int as weekly_slots,
+                   min(ps.start_time) as first_slot
+            from public.programmes p
+            left join public.programme_slots ps on ps.programme_id=p.id and ps.active is true
+            where p.active is true
+            group by p.id, p.slug, p.name, p.description
+            order by p.name
+        """)).mappings().all()
+        return [{
+            "slug": row["slug"], "name": row["name"],
+            "description": row["description"], "weekly_slots": row["weekly_slots"],
+        } for row in rows]
+
+
+@router.get("/programmes/{programme_slug}")
+def public_programme(programme_slug: str):
+    """Public programme page and its presenter-by-presenter weekly slots."""
+    with _session() as db:
+        row = db.execute(text("""
+            select id, slug, name, description
+            from public.programmes
+            where slug=:slug and active is true
+            limit 1
+        """), {"slug": programme_slug}).mappings().first()
+        if not row:
+            raise HTTPException(404, "Programme not found")
+        slots = db.execute(text("""
+            select weekday, to_char(start_time,'HH24:MI') as start_time,
+                   duration_minutes, presenter, format_notes
+            from public.programme_slots
+            where programme_id=:programme_id and active is true
+            order by weekday, start_time
+        """), {"programme_id": row["id"]}).mappings().all()
+        return {
+            "slug": row["slug"], "name": row["name"], "description": row["description"],
+            "slots": [{
+                "weekday": slot["weekday"], "start_time": slot["start_time"],
+                "duration_minutes": slot["duration_minutes"],
+                "presenter": slot["presenter"], "format_notes": slot["format_notes"],
+            } for slot in slots],
+        }
