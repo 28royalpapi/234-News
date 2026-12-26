@@ -55,6 +55,8 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
+          cp deploy/production/.env.example deploy/production/.env
+          docker compose --env-file deploy/production/.env -f docker-compose.production.yml config --quiet
       - name: Validate restored AES migrations on disposable PostgreSQL
         run: |
           set -euo pipefail
