@@ -14,7 +14,7 @@ from app.models import (
     VisualAsset, VisualAssetRightsReview,
 )
 from app.orchestration_models import (
-    AgentJob, AgentWorkflowRun, AgentWorkflowStep, NewsroomAgent, BroadcastMaster,
+    AgentJob, AgentJobEvent, AgentWorkflowRun, AgentWorkflowStep, NewsroomAgent, BroadcastMaster,
 )
 from app.presenter_models import PresenterProductionJob
 from app.agent_runtime import enqueue_agent_job
