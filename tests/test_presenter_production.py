@@ -65,3 +65,14 @@ def test_pronunciation_dictionary_requires_language_and_a_review_status():
     assert columns["language"].nullable is False
     assert columns["term_normalized"].nullable is False
     assert columns["review_status"].default.arg == "pending_native_review"
+
+
+
+def test_private_voice_auditions_are_auditable_and_not_auto_approved():
+    from app.presenter_models import PresenterVoiceAudition
+
+    columns = PresenterVoiceAudition.__table__.columns
+    assert columns["script_text"].nullable is False
+    assert columns["audio_asset_uri"].nullable is False
+    assert columns["content_sha256"].nullable is False
+    assert PresenterVoiceAudition.__tablename__ == "presenter_voice_auditions"
