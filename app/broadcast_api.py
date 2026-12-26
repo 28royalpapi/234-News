@@ -228,19 +228,14 @@ def publish_release(release_id: str, requested_by: str = Query(min_length=2, max
         raise HTTPException(409, "A named editor must approve the broadcast release before publication")
     row.status = "publishing"
     jobs = []
-    targets = [
-        ("website", "publish_release_website"),
-        ("youtube", "publish_release_youtube"),
-        ("x", "publish_release_x"),
-        ("facebook", "publish_release_facebook"),
-        ("instagram", "publish_release_instagram"),
-    ]
     enabled_social = set(configured_social_destinations())
-    targets = [
-        (destination, job_type)
-        for destination, job_type in targets
-        if destination in {"website", "youtube"} or destination in enabled_social
-    ]
+    targets = [("website", "publish_release_website")]
+    if youtube_oauth_configured():
+        targets.append(("youtube", "publish_release_youtube"))
+    targets.extend([
+        (destination, f"publish_release_{destination}")
+        for destination in sorted(enabled_social)
+    ])
     for destination, job_type in targets:
         publication = db.query(BroadcastPublication).filter(
             BroadcastPublication.release_id == row.id,
@@ -273,7 +268,8 @@ def publish_release(release_id: str, requested_by: str = Query(min_length=2, max
         "release_id": row.id,
         "status": row.status,
         "jobs": jobs,
-        "not_configured": sorted({"x", "facebook", "instagram"} - enabled_social),
+        "not_configured": sorted({"x", "facebook", "instagram"} - enabled_social)
+            + ([] if youtube_oauth_configured() else ["youtube"]),
     }
 
 
