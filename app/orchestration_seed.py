@@ -117,6 +117,15 @@ AGENTS = (
         "mandatory_human_gates": ["youtube_account_authorisation", "release_approval", "live_stream_approval"],
     },
     {
+        "slug": "social-distribution",
+        "department": "Social media and audience distribution",
+        "display_name": "Social Distribution Agent",
+        "responsibility": "Prepare and distribute editor-approved programme releases to authorised 234 News social accounts, record provider receipts and report delivery failures without publishing unapproved claims.",
+        "execution_mode": "approval_gated_multi_platform_publisher",
+        "autonomy_scope": ["prepare_platform_copy", "publish_approved_releases", "record_external_receipts", "retry_transient_delivery"],
+        "mandatory_human_gates": ["named_release_approval", "platform_account_authorisation", "platform_specific_content_review", "synthetic_media_disclosure"],
+    },
+    {
         "slug": "commercial-management",
         "department": "Commercial",
         "display_name": "Advertising and Sponsorship Agent",
