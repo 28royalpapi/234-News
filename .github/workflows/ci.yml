@@ -50,6 +50,7 @@ jobs:
           node --check app/static/public-home.js
           node --check app/static/public-news.js
           node --check app/static/public-article.js
+          node --check app/static/schedule.js
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
