@@ -237,3 +237,68 @@ class OpsIncident(Base):
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InterviewEngineCandidate(Base):
+    __tablename__ = "interview_engine_candidates"
+
+    slug: Mapped[str] = mapped_column(String(100), primary_key=True)
+    engine_type: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(180))
+    repository_url: Mapped[str] = mapped_column(String(1200))
+    model_url: Mapped[str | None] = mapped_column(String(1200), nullable=True)
+    code_license: Mapped[str] = mapped_column(String(100), default="unknown")
+    weights_license: Mapped[str] = mapped_column(String(120), default="unknown")
+    commercial_status: Mapped[str] = mapped_column(String(100), default="review_required")
+    supported_languages: Mapped[list] = mapped_column(JSON, default=list)
+    capabilities: Mapped[list] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class InterviewHostSession(Base):
+    __tablename__ = "interview_host_sessions"
+    __table_args__ = (
+        Index("ix_interview_host_sessions_interview", "interview_id", "created_at"),
+        Index("ix_interview_host_sessions_status", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    interview_id: Mapped[str] = mapped_column(String(36))
+    guest_id: Mapped[str] = mapped_column(String(36))
+    guest_name: Mapped[str] = mapped_column(String(240))
+    consent_record_id: Mapped[str] = mapped_column(String(36))
+    consent_verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    editorial_approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_by: Mapped[str] = mapped_column(String(180))
+    model_slug: Mapped[str] = mapped_column(String(100), default="qwen3.5-4b")
+    status: Mapped[str] = mapped_column(String(32), default="active")
+    context_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    message_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_by: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    end_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InterviewHostMessage(Base):
+    __tablename__ = "interview_host_messages"
+    __table_args__ = (
+        Index("ix_interview_host_messages_session", "session_id", "created_at"),
+        UniqueConstraint("session_id", "turn_number", name="uq_interview_host_session_turn"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_host_sessions.id", ondelete="CASCADE"))
+    turn_number: Mapped[int] = mapped_column(Integer)
+    role: Mapped[str] = mapped_column(String(24))
+    content: Mapped[str] = mapped_column(Text)
+    cited_source_ids: Mapped[list] = mapped_column(JSON, default=list)
+    knowledge_status: Mapped[str] = mapped_column(String(32), default="not_assessed")
+    requires_human_follow_up: Mapped[bool] = mapped_column(Boolean, default=False)
+    model_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    generation_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
