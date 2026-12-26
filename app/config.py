@@ -60,3 +60,6 @@ YOUTUBE_CLIENT_SECRET = os.getenv("YOUTUBE_CLIENT_SECRET", "")
 YOUTUBE_REFRESH_TOKEN = os.getenv("YOUTUBE_REFRESH_TOKEN", "")
 YOUTUBE_CHANNEL_ID = os.getenv("YOUTUBE_CHANNEL_ID", "")
 YOUTUBE_NOTIFY_SUBSCRIBERS = os.getenv("YOUTUBE_NOTIFY_SUBSCRIBERS", "false").strip().lower() == "true"
+
+# Shared secret between the private operations watchdog and newsroom incident API.
+OPS_WATCHDOG_TOKEN = os.getenv("OPS_WATCHDOG_TOKEN", "")
