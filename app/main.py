@@ -192,6 +192,11 @@ def broadcast_workspace():
     return FileResponse(STATIC_DIR / "broadcast.html")
 
 
+@app.get("/operator/interview-host")
+def interview_host_workspace():
+    return FileResponse(STATIC_DIR / "interview-host.html")
+
+
 @app.get("/watch")
 def public_watch_page():
     return FileResponse(STATIC_DIR / "watch.html")
