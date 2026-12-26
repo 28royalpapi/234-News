@@ -44,3 +44,19 @@ PRESENTER_AVATAR_URL = os.getenv("PRESENTER_AVATAR_URL", "").rstrip("/")
 PRESENTER_AVATAR_TOKEN = os.getenv("PRESENTER_AVATAR_TOKEN", "")
 PRESENTER_MEDIA_DIR = os.getenv("PRESENTER_MEDIA_DIR", "/var/lib/234-newsroom/presenters")
 PRESENTER_FFMPEG_PATH = os.getenv("PRESENTER_FFMPEG_PATH", "/usr/bin/ffmpeg")
+
+# Public media and live broadcast configuration.
+PUBLIC_MEDIA_DIR = os.getenv("PUBLIC_MEDIA_DIR", "/var/lib/234-newsroom/public-media")
+PUBLIC_HLS_BASE_URL = os.getenv("PUBLIC_HLS_BASE_URL", "").rstrip("/")
+PLAYOUT_SERVICE_URL = os.getenv("PLAYOUT_SERVICE_URL", "").rstrip("/")
+PLAYOUT_API_TOKEN = os.getenv("PLAYOUT_API_TOKEN", "")
+MEDIAMTX_PUBLISH_URL = os.getenv("MEDIAMTX_PUBLISH_URL", "rtmp://mediamtx:1935/234-news/live")
+MEDIAMTX_HEALTH_URL = os.getenv("MEDIAMTX_HEALTH_URL", "http://mediamtx:9997/v3/paths/list").rstrip("/")
+BROADCAST_SECRETS_KEY = os.getenv("BROADCAST_SECRETS_KEY", "")
+
+# Google OAuth refresh token belongs to the authorised 234 News YouTube owner account.
+YOUTUBE_CLIENT_ID = os.getenv("YOUTUBE_CLIENT_ID", "")
+YOUTUBE_CLIENT_SECRET = os.getenv("YOUTUBE_CLIENT_SECRET", "")
+YOUTUBE_REFRESH_TOKEN = os.getenv("YOUTUBE_REFRESH_TOKEN", "")
+YOUTUBE_CHANNEL_ID = os.getenv("YOUTUBE_CHANNEL_ID", "")
+YOUTUBE_NOTIFY_SUBSCRIBERS = os.getenv("YOUTUBE_NOTIFY_SUBSCRIBERS", "false").strip().lower() == "true"
