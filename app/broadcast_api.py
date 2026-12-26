@@ -24,6 +24,7 @@ from app.services.youtube import (
     YouTubeAPIError, get_live_stream_status, prepare_live_event,
     transition_live_event, verify_authorised_channel, youtube_oauth_configured,
 )
+from app.services.social_publisher import social_channel_readiness, configured_social_destinations
 
 router = APIRouter(prefix="/api/broadcast", tags=["broadcast control and distribution"])
 
@@ -99,7 +100,18 @@ def broadcast_readiness():
             and os.getenv("PLAYOUT_API_TOKEN", "").strip()
         ),
         "youtube_live_ready": bool(youtube_oauth_configured() and secret_store_ready()),
+        "social_channels": social_channel_readiness(),
         "note": "A live broadcast remains disabled until the operator has an approved programme release and has authorised the live start.",
+    }
+
+
+@router.get("/social/readiness", dependencies=[Depends(require_broadcast_operator)])
+def social_channel_status():
+    return {
+        "channels": social_channel_readiness(),
+        "configured_destinations": configured_social_destinations(),
+        "approval_required": True,
+        "note": "Only channels with configured credentials are queued after a named editor approves a broadcast release.",
     }
 
 
@@ -216,7 +228,15 @@ def publish_release(release_id: str, requested_by: str = Query(min_length=2, max
         raise HTTPException(409, "A named editor must approve the broadcast release before publication")
     row.status = "publishing"
     jobs = []
-    for destination, job_type in (("website", "publish_release_website"), ("youtube", "publish_release_youtube")):
+    enabled_social = set(configured_social_destinations())
+    targets = [("website", "publish_release_website")]
+    if youtube_oauth_configured():
+        targets.append(("youtube", "publish_release_youtube"))
+    targets.extend([
+        (destination, f"publish_release_{destination}")
+        for destination in sorted(enabled_social)
+    ])
+    for destination, job_type in targets:
         publication = db.query(BroadcastPublication).filter(
             BroadcastPublication.release_id == row.id,
             BroadcastPublication.destination == destination,
@@ -243,7 +263,14 @@ def publish_release(release_id: str, requested_by: str = Query(min_length=2, max
         detail={"destinations": [item["destination"] for item in jobs]},
     ))
     db.commit()
-    return {"queued": True, "release_id": row.id, "status": row.status, "jobs": jobs}
+    return {
+        "queued": True,
+        "release_id": row.id,
+        "status": row.status,
+        "jobs": jobs,
+        "not_configured": sorted({"x", "facebook", "instagram"} - enabled_social)
+            + ([] if youtube_oauth_configured() else ["youtube"]),
+    }
 
 
 @router.get("/live/sessions", dependencies=[Depends(require_broadcast_operator)])
