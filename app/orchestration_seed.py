@@ -126,6 +126,15 @@ AGENTS = (
         "mandatory_human_gates": ["named_release_approval", "platform_account_authorisation", "platform_specific_content_review", "synthetic_media_disclosure"],
     },
     {
+        "slug": "social-intelligence",
+        "department": "Audience and social intelligence",
+        "display_name": "Social Intelligence Agent",
+        "responsibility": "Observe public posts from approved media-source accounts, measure topic mix, publishing cadence and format patterns, and produce source-linked insights for original 234 News content planning.",
+        "execution_mode": "read_only_social_observation",
+        "autonomy_scope": ["monitor_approved_public_accounts", "measure_topic_and_format_mix", "track_posting_cadence", "prepare_original_content_insights"],
+        "mandatory_human_gates": ["approved_monitoring_account_list", "no_copying_or_republishing_third_party_content", "editorial_review_of_content_recommendations"],
+    },
+    {
         "slug": "commercial-management",
         "department": "Commercial",
         "display_name": "Advertising and Sponsorship Agent",

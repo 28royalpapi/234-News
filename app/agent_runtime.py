@@ -41,6 +41,9 @@ from app.services.observation_review import (
 from app.orchestration_models import BroadcastMaster, BroadcastPublication, BroadcastRelease
 from app.orchestration_seed import refresh_agent_availability
 from app.services.social_publisher import configured_social_destinations, publish_release_to_social
+from app.services.social_intelligence import (
+    SocialIntelligenceUnavailable, collect_social_observations,
+)
 from app.services.youtube import youtube_oauth_configured
 
 logger = logging.getLogger(__name__)
@@ -58,6 +61,7 @@ JOB_AGENT_MAP = {
     "publish_release_x": "social-distribution",
     "publish_release_facebook": "social-distribution",
     "publish_release_instagram": "social-distribution",
+    "social_intelligence_digest": "social-intelligence",
     "operations_health_check": "engineering-operations",
 }
 JOB_LEASE_MINUTES = 20
@@ -718,6 +722,18 @@ def _publish_social_release(release_id: str, destination: str) -> dict:
     return {"destination": destination, **result, "status": "published"}
 
 
+async def _run_social_intelligence_digest(payload: dict) -> dict:
+    try:
+        return await asyncio.to_thread(
+            collect_social_observations,
+            lookback_hours=int(payload.get("lookback_hours", 48)),
+            limit_per_account=int(payload.get("limit_per_account", 12)),
+            timeout_seconds=int(payload.get("timeout_seconds", 60)),
+        )
+    except SocialIntelligenceUnavailable as exc:
+        raise PermanentJobError(str(exc)) from exc
+
+
 async def _execute_job(job: AgentJob) -> dict:
     if job.job_type == "occurrence_research_refresh":
         return await _run_news_discovery(str(job.target_id), job.payload or {})
@@ -743,6 +759,8 @@ async def _execute_job(job: AgentJob) -> dict:
     if job.job_type in {"publish_release_x", "publish_release_facebook", "publish_release_instagram"}:
         destination = PUBLISH_JOB_DESTINATIONS[job.job_type]
         return await asyncio.to_thread(_publish_social_release, str(job.target_id), destination)
+    if job.job_type == "social_intelligence_digest":
+        return await _run_social_intelligence_digest(job.payload or {})
     raise PermanentJobError("No executor is registered for this job type")
 
 

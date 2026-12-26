@@ -374,6 +374,15 @@ def start_scheduler() -> None:
         coalesce=True,
         replace_existing=True,
     )
+    scheduler.add_job(
+        social_intelligence_tick,
+        "interval",
+        hours=6,
+        id="newsroom-social-intelligence-tick",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
     scheduler.start()
 
 
@@ -383,6 +392,35 @@ async def agent_jobs_tick() -> None:
         await run_agent_jobs(limit=3)
     except Exception:
         logger.exception("Autonomous agent job tick failed")
+
+
+def social_intelligence_tick() -> None:
+    """Queue a low-frequency read-only social patterns digest when configured."""
+    from app.services.social_intelligence import social_intelligence_readiness
+
+    state = social_intelligence_readiness()
+    if not state["configured"]:
+        return
+    from app.agent_runtime import enqueue_agent_job
+
+    hour_key = datetime.now(timezone.utc).strftime("%Y%m%d%H")
+    try:
+        with SessionLocal() as db:
+            enqueue_agent_job(
+                db,
+                job_type="social_intelligence_digest",
+                target_type="social_intelligence",
+                target_id=hour_key,
+                payload={"lookback_hours": 48, "limit_per_account": 12, "scheduled": True},
+                idempotency_key=f"social-intelligence-digest:{hour_key}",
+                priority=80,
+                max_attempts=2,
+            )
+            db.commit()
+    except ValueError as exc:
+        logger.info("Social intelligence tick skipped: %s", exc)
+    except Exception:
+        logger.exception("Social intelligence tick failed")
 
 
 def stop_scheduler() -> None:
