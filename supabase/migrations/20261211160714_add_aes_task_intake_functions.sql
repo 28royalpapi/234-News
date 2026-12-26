@@ -147,3 +147,9 @@ revoke all on function public.aes_worker_status(text,integer) from public,anon,a
 grant execute on function public.aes_chat_enqueue(text,text,text,jsonb,text,text,smallint) to service_role;
 grant execute on function public.aes_chat_status(text,integer) to service_role;
 grant execute on function public.aes_worker_status(text,integer) to service_role;
+
+
+revoke all on function aes_control.enqueue_task(text,text,text,jsonb,text,text,smallint) from public,anon,authenticated;
+revoke all on function aes_control.get_project_status(text,integer) from public,anon,authenticated;
+grant execute on function aes_control.enqueue_task(text,text,text,jsonb,text,text,smallint) to service_role;
+grant execute on function aes_control.get_project_status(text,integer) to service_role;
