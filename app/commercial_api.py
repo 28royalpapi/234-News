@@ -377,6 +377,34 @@ def activate_deal(deal_id: str, payload: DealActivation, db: Session = Depends(g
     return {"activated": True, "reference": row.reference, "status": row.status, "agreed_amount": str(row.agreed_amount)}
 
 
+@router.get("/occurrences", dependencies=[Depends(require_commercial_operator)])
+def list_bookable_occurrences(
+    days: int = Query(default=14, ge=1, le=90),
+    db: Session = Depends(get_db),
+):
+    now = utcnow()
+    rows = db.query(ProgrammeOccurrence, ProgrammeSlot, Programme).join(
+        ProgrammeSlot, ProgrammeSlot.id == ProgrammeOccurrence.slot_id
+    ).join(
+        Programme, Programme.id == ProgrammeSlot.programme_id
+    ).filter(
+        ProgrammeOccurrence.start_at >= now,
+        ProgrammeOccurrence.start_at <= now + __import__("datetime").timedelta(days=days),
+        ProgrammeOccurrence.status.notin_(("cancelled", "archived")),
+        Programme.active.is_(True),
+    ).order_by(ProgrammeOccurrence.start_at).limit(500).all()
+    return [{
+        "id": occurrence.id,
+        "programme_id": programme.id,
+        "programme": programme.name,
+        "programme_slug": programme.slug,
+        "start_at": occurrence.start_at.isoformat(),
+        "end_at": occurrence.end_at.isoformat(),
+        "timezone_name": occurrence.timezone_name,
+        "status": occurrence.status,
+    } for occurrence, slot, programme in rows]
+
+
 @router.get("/placements", dependencies=[Depends(require_commercial_operator)])
 def list_placements(status: str | None = None, db: Session = Depends(get_db)):
     query = db.query(CampaignPlacement)
