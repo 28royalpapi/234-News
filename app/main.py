@@ -232,7 +232,8 @@ def public_schedule_page():
 
 @app.get("/api/health")
 async def health(db: Session = Depends(get_db)):
-    db.execute(text("SELECT 1"))
+    if PUBLIC_DATA_PROVIDER != "supabase_rpc":
+        db.execute(text("SELECT 1"))
     worker = {
         "enabled": ENABLE_SCHEDULER,
         "scheduler_running": bool(scheduler.running) if ENABLE_SCHEDULER else False,
