@@ -108,6 +108,13 @@ jobs:
           assert "/api/presenters/channels" in paths
           assert "/api/presenters/playout" in paths
           assert "/operator/presenters" in paths
+          assert "/api/commercial/summary" in paths
+          assert "/api/commercial/advertisers" in paths
+          assert "/api/commercial/packages" in paths
+          assert "/api/commercial/deals" in paths
+          assert "/api/commercial/placements" in paths
+          assert "/api/commercial/invoices" in paths
+          assert "/operator/commercial" in paths
           assert "/api/guest-relations/summary" in paths
           assert "/api/guest-relations/discover" in paths
           assert "/api/guest-relations/guests/{guest_id}/research" in paths
