@@ -110,6 +110,8 @@ jobs:
           assert "/api/presenters/engines" in paths
           assert "/api/presenters/pronunciations" in paths
           assert "/api/presenters/jobs" in paths
+          assert "/api/presenters/{presenter_slug}/voice-audition" in paths
+          assert "/api/presenters/{presenter_slug}/voice-auditions" in paths
           assert "/api/presenters/{presenter_slug}/voice-review" in paths
           assert "/api/presenters/{presenter_slug}/avatar" in paths
           assert "/api/presenters/{presenter_slug}/avatar-review" in paths
