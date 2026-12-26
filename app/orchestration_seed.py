@@ -146,22 +146,32 @@ AGENTS = (
 )
 
 
-def seed_agent_registry(db: Session) -> int:
-    """Seed agent definitions without presenting configured workers as live.
-
-    Availability in the operator console means that an agent currently owns a
-    running job with a lease that has not expired. A configured agent is not
-    necessarily running, and an expired lease must not count as a heartbeat.
-    """
-    created = 0
-    now = datetime.now(timezone.utc)
-    active_rows = db.query(AgentJob.agent_slug).filter(
+def refresh_agent_availability(
+    db: Session,
+    agent_slugs: set[str] | None = None,
+    now: datetime | None = None,
+) -> None:
+    """Set working state from live, unexpired job leases only."""
+    now = now or datetime.now(timezone.utc)
+    agent_query = db.query(NewsroomAgent)
+    active_query = db.query(AgentJob.agent_slug).filter(
         AgentJob.status == "running",
         AgentJob.lease_expires_at.is_not(None),
         AgentJob.lease_expires_at > now,
-    ).distinct().all()
-    active_agent_slugs = {row[0] for row in active_rows}
+    )
+    if agent_slugs is not None:
+        if not agent_slugs:
+            return
+        agent_query = agent_query.filter(NewsroomAgent.slug.in_(agent_slugs))
+        active_query = active_query.filter(AgentJob.agent_slug.in_(agent_slugs))
+    active_agent_slugs = {row[0] for row in active_query.distinct().all()}
+    for agent in agent_query.all():
+        agent.available = agent.slug in active_agent_slugs
 
+
+def seed_agent_registry(db: Session) -> int:
+    """Seed definitions, then derive working status from real job leases."""
+    created = 0
     for spec in AGENTS:
         values = {key: value for key, value in spec.items() if key not in {"slug", "available"}}
         row = db.query(NewsroomAgent).filter(NewsroomAgent.slug == spec["slug"]).first()
@@ -172,7 +182,6 @@ def seed_agent_registry(db: Session) -> int:
         else:
             for key, value in values.items():
                 setattr(row, key, value)
-        row.available = row.slug in active_agent_slugs
-
+    refresh_agent_availability(db)
     db.commit()
     return created
