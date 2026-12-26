@@ -44,6 +44,8 @@ def public_news(limit: int = Query(default=24, ge=1, le=60)):
                   and e.evidence_role in ('supporting','primary')
                   and coalesce(a.feed_summary,false) is false
                   and length(regexp_replace(coalesce(a.text,''), '\\s+', ' ', 'g')) >= 300
+                  and a.published_at >= now() - interval '72 hours'
+                  and a.published_at <= now() + interval '5 minutes'
                   and coalesce(a.original_url,a.canonical_url) is not null
             )
             select story_id,headline,verification_status,story_updated_at,article_id,
@@ -90,6 +92,8 @@ def public_news_detail(story_id: str):
             where e.story_id=:story_id and e.evidence_role in ('supporting','primary')
               and coalesce(a.feed_summary,false) is false
               and length(regexp_replace(coalesce(a.text,''), '\\s+', ' ', 'g')) >= 300
+              and a.published_at >= now() - interval '72 hours'
+              and a.published_at <= now() + interval '5 minutes'
             order by a.published_at desc nulls last,a.retrieved_at desc limit 12
         """),{"story_id":story_id}).mappings().all()
         return {
