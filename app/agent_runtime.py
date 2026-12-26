@@ -55,9 +55,9 @@ JOB_AGENT_MAP = {
     "assemble_broadcast_master": "broadcast-director",
     "publish_release_website": "web-publisher",
     "publish_release_youtube": "youtube-publisher",
-    "publish_release_x": "social-distribution",
     "publish_release_facebook": "social-distribution",
     "publish_release_instagram": "social-distribution",
+    "publish_release_tiktok": "social-distribution",
     "operations_health_check": "engineering-operations",
 }
 JOB_LEASE_MINUTES = 20
@@ -65,9 +65,9 @@ WORKER_ID = os.getenv("AGENT_WORKER_ID", f"newsroom-agent-{uuid4().hex[:8]}")
 PUBLISH_JOB_DESTINATIONS = {
     "publish_release_website": "website",
     "publish_release_youtube": "youtube",
-    "publish_release_x": "x",
     "publish_release_facebook": "facebook",
     "publish_release_instagram": "instagram",
+    "publish_release_tiktok": "tiktok",
 }
 
 
@@ -740,7 +740,7 @@ async def _execute_job(job: AgentJob) -> dict:
         return await asyncio.to_thread(_publish_website, str(job.target_id))
     if job.job_type == "publish_release_youtube":
         return await asyncio.to_thread(_publish_youtube, str(job.target_id))
-    if job.job_type in {"publish_release_x", "publish_release_facebook", "publish_release_instagram"}:
+    if job.job_type in {"publish_release_facebook", "publish_release_instagram", "publish_release_tiktok"}:
         destination = PUBLISH_JOB_DESTINATIONS[job.job_type]
         return await asyncio.to_thread(_publish_social_release, str(job.target_id), destination)
     raise PermanentJobError("No executor is registered for this job type")
