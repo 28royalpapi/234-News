@@ -166,7 +166,7 @@ class PlacementReview(BaseModel):
 
 class DeliveryCreate(BaseModel):
     delivered_at: datetime
-    actual_duration_seconds: int = Field(ge=0, le=1800)
+    actual_duration_seconds: int = Field(ge=1, le=1800)
     proof_uri: str = Field(min_length=8, max_length=1200)
     measurement_source: str = Field(default="", max_length=180)
     measurement_method: str = Field(default="", max_length=120)
@@ -441,7 +441,7 @@ def create_placement(payload: PlacementCreate, db: Session = Depends(get_db)):
         raise HTTPException(404, "Active sponsorship package not found")
     occurrence = db.query(ProgrammeOccurrence, ProgrammeSlot).join(
         ProgrammeSlot, ProgrammeSlot.id == ProgrammeOccurrence.slot_id
-    ).filter(ProgrammeOccurrence.id == payload.programme_occurrence_id).first()
+    ).filter(ProgrammeOccurrence.id == payload.programme_occurrence_id).with_for_update().first()
     if not occurrence:
         raise HTTPException(404, "Programme occurrence not found")
     programme_slot = occurrence[1]
@@ -451,13 +451,24 @@ def create_placement(payload: PlacementCreate, db: Session = Depends(get_db)):
         raise HTTPException(409, "Placement time is outside the contracted campaign dates")
     if payload.scheduled_at.tzinfo is None or payload.scheduled_at.utcoffset() is None:
         raise HTTPException(422, "Placement time must include an explicit timezone")
-    if payload.scheduled_at < occurrence[0].start_at or payload.scheduled_at > occurrence[0].end_at:
+    if payload.scheduled_at < occurrence[0].start_at or payload.scheduled_at >= occurrence[0].end_at:
         raise HTTPException(409, "Placement time must fall inside the selected programme occurrence")
+    placement_end = payload.scheduled_at + timedelta(seconds=payload.duration_seconds)
+    if placement_end > occurrence[0].end_at:
+        raise HTTPException(409, "The full placement duration must fit inside the programme occurrence")
     if db.query(CampaignPlacement).filter(
         CampaignPlacement.programme_occurrence_id == occurrence[0].id,
         CampaignPlacement.placement_key == payload.placement_key,
     ).first():
         raise HTTPException(409, "That placement position is already reserved for this programme occurrence")
+    existing_placements = db.query(CampaignPlacement).filter(
+        CampaignPlacement.programme_occurrence_id == occurrence[0].id,
+        CampaignPlacement.status.notin_(("cancelled", "missed")),
+    ).all()
+    for existing in existing_placements:
+        existing_end = existing.scheduled_at + timedelta(seconds=existing.duration_seconds)
+        if payload.scheduled_at < existing_end and existing.scheduled_at < placement_end:
+            raise HTTPException(409, "The requested ad time overlaps another reserved placement")
     row = CampaignPlacement(
         deal_id=deal.id, package_id=package.id, programme_id=programme_slot.programme_id,
         programme_occurrence_id=occurrence[0].id, placement_key=payload.placement_key,
