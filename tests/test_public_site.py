@@ -156,3 +156,115 @@ def test_public_schedule_returns_all_seven_days_and_keeps_presenters_separate(mo
     assert result[6]["slots"][0]["presenter"] == "tunde"
     assert all(len(day["slots"]) <= 1 for day in result)
     assert "order by ps.weekday,ps.start_time,p.name" in fake.statements[0].lower()
+
+
+class _DirectorySession:
+    def __init__(self, profile_rows=None, programme_rows=None, slot_rows=None):
+        self.profile_rows = profile_rows or []
+        self.programme_rows = programme_rows or []
+        self.slot_rows = slot_rows or []
+        self.statements = []
+
+    def execute(self, statement, params=None):
+        sql = str(statement).lower()
+        self.statements.append((sql, params or {}))
+        if "from public.presenter_profiles" in sql:
+            return _FakeRows(rows=self.profile_rows, first=self.profile_rows[0] if self.profile_rows else None)
+        if "from public.programmes p" in sql:
+            return _FakeRows(rows=self.programme_rows, first=self.programme_rows[0] if self.programme_rows else None)
+        if "from public.programme_slots" in sql:
+            return _FakeRows(rows=self.slot_rows)
+        return _FakeRows()
+
+    def close(self):
+        pass
+
+
+def test_public_presenter_directory_omits_private_voice_and_engine_fields(monkeypatch):
+    fake = _DirectorySession(profile_rows=[{
+        "slug": "amara",
+        "display_name": "Amara",
+        "role": "news_presenter",
+        "personality_brief": "Calm, clear and curious.",
+        "active": True,
+    }])
+    monkeypatch.setattr(public_site_api, "SessionLocal", lambda: fake)
+
+    result = public_site_api.public_presenters()
+    assert result[0]["slug"] == "amara"
+    assert result[0]["synthetic_identity"] is True
+    assert result[0]["portrait_url"] == "/static/media/amara-concept.webp"
+    assert result[0]["portrait_status"] == "original concept awaiting approval"
+    assert "voice_status" not in result[0]
+    assert "avatar_asset_uri" not in result[0]
+    assert "candidate_engine_slug" not in result[0]
+    sql = fake.statements[0][0]
+    assert "avatar_asset_uri" not in sql
+    assert "candidate_engine_slug" not in sql
+
+
+def test_public_presenter_profile_lists_only_assigned_public_shows(monkeypatch):
+    fake = _DirectorySession(
+        profile_rows=[{
+            "slug": "amara",
+            "display_name": "Amara",
+            "role": "news_presenter",
+            "personality_brief": "Calm, clear and curious.",
+        }],
+        slot_rows=[{
+            "programme": "Morning Brief",
+            "programme_slug": "morning-brief",
+            "description": "The morning edition.",
+            "weekday": 0,
+            "start_time": "06:30",
+            "duration_minutes": 30,
+            "format_notes": "Solo presenter",
+        }],
+    )
+    monkeypatch.setattr(public_site_api, "SessionLocal", lambda: fake)
+
+    result = public_site_api.public_presenter("amara")
+    assert result["display_name"] == "Amara"
+    assert result["on_air_policy"] == "Presenters appear individually, one at a time."
+    assert result["programmes"][0]["slug"] == "morning-brief"
+    assert fake.statements[1][1] == {"presenter": "Amara"}
+
+
+def test_public_presenter_profile_returns_404_for_unknown_slug(monkeypatch):
+    fake = _DirectorySession()
+    monkeypatch.setattr(public_site_api, "SessionLocal", lambda: fake)
+    with pytest.raises(HTTPException) as error:
+        public_site_api.public_presenter("unknown-presenter")
+    assert error.value.status_code == 404
+
+
+def test_public_programme_profile_returns_weekly_slots(monkeypatch):
+    fake = _DirectorySession(
+        programme_rows=[{
+            "id": "programme-1",
+            "slug": "morning-brief",
+            "name": "Morning Brief",
+            "description": "The daily morning edition.",
+        }],
+        slot_rows=[{
+            "weekday": 0,
+            "start_time": "06:30",
+            "duration_minutes": 30,
+            "presenter": "Amara",
+            "format_notes": "Solo presenter",
+        }],
+    )
+    monkeypatch.setattr(public_site_api, "SessionLocal", lambda: fake)
+
+    result = public_site_api.public_programme("morning-brief")
+    assert result["name"] == "Morning Brief"
+    assert result["slots"][0]["presenter"] == "Amara"
+    assert result["slots"][0]["start_time"] == "06:30"
+
+
+def test_public_programme_profile_returns_404_for_inactive_or_unknown_show(monkeypatch):
+    fake = _DirectorySession()
+    monkeypatch.setattr(public_site_api, "SessionLocal", lambda: fake)
+    with pytest.raises(HTTPException) as error:
+        public_site_api.public_programme("does-not-exist")
+    assert error.value.status_code == 404
