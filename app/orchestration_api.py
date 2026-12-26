@@ -7,14 +7,14 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.config import APP_ENV, NEWSROOM_API_KEY
+from app.config import APP_ENV, NEWSROOM_API_KEY, OPS_WATCHDOG_TOKEN
 from app.db import get_db
 from app.models import (
     Programme, ProgrammeOccurrence, Rundown, RundownEditorialReview, RundownSegment,
     VisualAsset, VisualAssetRightsReview,
 )
 from app.orchestration_models import (
-    AgentJob, AgentJobEvent, AgentWorkflowRun, AgentWorkflowStep, NewsroomAgent, BroadcastMaster,
+    AgentJob, AgentJobEvent, AgentWorkflowRun, AgentWorkflowStep, NewsroomAgent, OpsIncident, BroadcastMaster,
 )
 from app.presenter_models import PresenterProductionJob
 from app.agent_runtime import enqueue_agent_job
@@ -169,6 +169,86 @@ def _sync_workflow(db: Session, run: AgentWorkflowRun) -> None:
     ) else "active"
     if run.status == "completed" and run.completed_at is None:
         run.completed_at = datetime.now(timezone.utc)
+
+
+class OpsIncidentCreate(BaseModel):
+    service: str = Field(min_length=2, max_length=80)
+    incident_type: str = Field(min_length=2, max_length=80)
+    severity: str = Field(default="warning", pattern=r"^(info|warning|critical)$")
+    message: str = Field(min_length=4, max_length=3000)
+    recovery_action: str = Field(default="none", max_length=80)
+    container_id: str | None = Field(default=None, max_length=120)
+    restart_count: int = Field(default=0, ge=0, le=100)
+    observed_at: datetime
+    metadata: dict = Field(default_factory=dict)
+
+
+class OpsIncidentResolve(BaseModel):
+    resolved_by: str = Field(min_length=2, max_length=180)
+    resolution_note: str = Field(min_length=4, max_length=3000)
+
+
+def require_ops_watchdog(authorization: str | None = Header(default=None)) -> None:
+    if not OPS_WATCHDOG_TOKEN:
+        raise HTTPException(503, "Operations watchdog reporting is not configured")
+    supplied = authorization.removeprefix("Bearer ").strip() if authorization else ""
+    if not secrets.compare_digest(supplied, OPS_WATCHDOG_TOKEN):
+        raise HTTPException(401, "Valid watchdog bearer token required")
+
+
+@router.post("/operations/incidents", dependencies=[Depends(require_ops_watchdog)], status_code=201)
+def record_operations_incident(payload: OpsIncidentCreate, db: Session = Depends(get_db)):
+    if payload.service != "newsroom":
+        raise HTTPException(422, "The watchdog is only authorised to report the newsroom service")
+    row = OpsIncident(
+        service=payload.service,
+        incident_type=payload.incident_type,
+        severity=payload.severity,
+        status="open",
+        message=payload.message.strip(),
+        recovery_action=payload.recovery_action,
+        container_id=payload.container_id,
+        restart_count=payload.restart_count,
+        observed_at=payload.observed_at,
+        metadata_json=payload.metadata,
+    )
+    db.add(row)
+    db.commit()
+    return {"recorded": True, "incident_id": row.id, "status": row.status}
+
+
+@router.get("/operations/incidents", dependencies=[Depends(require_orchestration_operator)])
+def list_operations_incidents(
+    status: str | None = Query(default=None, pattern=r"^(open|monitoring|resolved|escalated)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = db.query(OpsIncident)
+    if status:
+        query = query.filter(OpsIncident.status == status)
+    rows = query.order_by(OpsIncident.created_at.desc()).limit(limit).all()
+    return [{
+        "id": row.id, "service": row.service, "incident_type": row.incident_type,
+        "severity": row.severity, "status": row.status, "message": row.message,
+        "recovery_action": row.recovery_action, "container_id": row.container_id,
+        "restart_count": row.restart_count, "observed_at": row.observed_at.isoformat(),
+        "resolved_at": row.resolved_at.isoformat() if row.resolved_at else None,
+        "resolution_note": row.resolution_note, "metadata": row.metadata_json,
+    } for row in rows]
+
+
+@router.post("/operations/incidents/{incident_id}/resolve", dependencies=[Depends(require_orchestration_operator)])
+def resolve_operations_incident(incident_id: str, payload: OpsIncidentResolve, db: Session = Depends(get_db)):
+    row = db.query(OpsIncident).filter(OpsIncident.id == incident_id).first()
+    if not row:
+        raise HTTPException(404, "Operations incident not found")
+    if row.status == "resolved":
+        raise HTTPException(409, "Incident is already resolved")
+    row.status = "resolved"
+    row.resolved_at = datetime.now(timezone.utc)
+    row.resolution_note = payload.resolved_by.strip() + ": " + payload.resolution_note.strip()
+    db.commit()
+    return {"resolved": True, "incident_id": row.id, "status": row.status}
 
 
 class WorkflowCreate(BaseModel):
