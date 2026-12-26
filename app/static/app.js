@@ -209,10 +209,144 @@ function renderRundowns(rows) {
       '<div class="rundown-actions">'+
         '<button class="button button-secondary regenerate-rundown" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Refresh timed rundown</button>'+
         '<button class="button button-secondary generate-rundown-scripts" type="button" data-occurrence-id="'+esc(row.occurrence_id)+'">Generate narration with local AI</button>'+
+        '<button class="button button-secondary check-rundown-readiness" type="button" data-rundown-id="'+esc(row.id)+'">Check editorial readiness</button>'+
       '</div>'+
+      '<div class="rundown-readiness-panel" data-rundown-readiness="'+esc(row.id)+'"></div>'+
       '<div class="rundown-segments">'+segments+'</div></article>';
   }).join("");
 }
+
+function renderRundownReadiness(rundownId, payload) {
+  const target = document.querySelector('[data-rundown-readiness="'+CSS.escape(rundownId)+'"]');
+  if (!target) return;
+  const readiness = payload.readiness || {};
+  const blockers = readiness.blockers || [];
+  const segments = readiness.segments || [];
+  const latest = payload.latest_review;
+  const blockerHtml = blockers.length
+    ? '<ul class="rundown-blockers">'+blockers.map(item=>'<li>'+esc(item)+'</li>').join("")+'</ul>'
+    : '<div class="status-pill status-good">Automated preflight passed. Human editorial sign-off is still required.</div>';
+  const segmentHtml = segments.map(segment =>
+    '<div class="article-meta">'+(segment.ready ? 'READY' : 'BLOCKED')+
+    ' · '+Number(segment.position||0)+'. '+esc(segment.title)+
+    ' · '+Number(segment.narration_words)+'/'+Number(segment.target_narration_words)+' narration words'+
+    (segment.blockers?.length ? ' · '+esc(segment.blockers.join(" | ")) : '')+'</div>'
+  ).join("");
+  target.innerHTML =
+    '<div class="rundown-readiness-summary">'+
+    '<strong>'+(readiness.ready ? 'PREFLIGHT PASSED' : 'APPROVAL BLOCKED')+'</strong>'+
+    '<span>'+Number(readiness.segment_total_minutes||0)+'/'+Number(readiness.target_duration_minutes||0)+' programme minutes · content gap '+Number(readiness.shortage_minutes||0)+' min</span>'+
+    '</div>'+blockerHtml+segmentHtml+
+    (latest ? '<div class="article-meta">Last decision: '+esc(latest.decision)+' · '+esc(latest.reviewer_name)+' · '+esc(latest.review_note||"")+'</div>' : '')+
+    '<details class="rundown-editor-review"><summary>Record editorial sign-off</summary>'+
+    '<label>Reviewing editor<input class="rundown-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
+    '<div class="rundown-review-checks">'+
+    '<label><input class="rundown-check-timing" type="checkbox"> I checked that segment durations add up to the programme slot.</label>'+
+    '<label><input class="rundown-check-script" type="checkbox"> I reviewed every narration script, presenter name and transition.</label>'+
+    '<label><input class="rundown-check-evidence" type="checkbox"> I opened the original sources and checked the claims, dates and evidence references.</label>'+
+    '<label><input class="rundown-check-visuals" type="checkbox"> I checked all media rights, attribution and event-specific relevance.</label>'+
+    '<label><input class="rundown-check-guests" type="checkbox"> I checked guest booking, confirmation, consent and technical readiness, or marked it not applicable.</label>'+
+    '</div>'+
+    '<label>Editorial review note<textarea class="rundown-review-note" rows="2" maxlength="2000" placeholder="Record what you checked and any remaining conditions."></textarea></label>'+
+    '<div class="rundown-review-actions">'+
+    '<button class="button button-primary review-rundown" data-decision="approve" data-rundown-id="'+esc(rundownId)+'" '+(readiness.ready ? '' : 'disabled')+'>Approve editorial rundown</button>'+
+    '<button class="button button-secondary review-rundown" data-decision="hold" data-rundown-id="'+esc(rundownId)+'">Place on hold</button>'+
+    '<button class="button button-secondary review-rundown" data-decision="reject" data-rundown-id="'+esc(rundownId)+'">Reject draft</button>'+
+    '</div></details>'+
+    '<button class="button button-secondary load-rundown-review-history" data-rundown-id="'+esc(rundownId)+'" type="button">View review history</button>'+
+    '<div class="rundown-review-history"></div>'+
+    '<div class="article-meta">Editorial approval is not a broadcast-start command. Studio connection and final on-air checks remain separate.</div>';
+}
+
+document.addEventListener("click", async (event) => {
+  const readinessButton = event.target.closest(".check-rundown-readiness");
+  if (readinessButton) {
+    const id = readinessButton.dataset.rundownId;
+    readinessButton.disabled = true;
+    try {
+      const payload = await api("/api/rundowns/"+encodeURIComponent(id)+"/readiness");
+      renderRundownReadiness(id,payload);
+    } catch(error) {
+      showToast("Rundown preflight failed: "+error.message);
+    } finally {
+      readinessButton.disabled = false;
+    }
+    return;
+  }
+
+  const reviewButton = event.target.closest(".review-rundown");
+  if (reviewButton) {
+    const card = reviewButton.closest(".rundown-card");
+    const reviewerName = card?.querySelector(".rundown-reviewer")?.value.trim() || "";
+    const reviewNote = card?.querySelector(".rundown-review-note")?.value.trim() || "";
+    const decision = reviewButton.dataset.decision;
+    if (reviewerName.length < 2 || reviewNote.length < 10) {
+      showToast("Enter the reviewing editor and a meaningful review note.");
+      return;
+    }
+    const payload = {
+      decision,
+      reviewer_name:reviewerName,
+      review_note:reviewNote,
+      timing_checked:Boolean(card?.querySelector(".rundown-check-timing")?.checked),
+      script_checked:Boolean(card?.querySelector(".rundown-check-script")?.checked),
+      source_evidence_checked:Boolean(card?.querySelector(".rundown-check-evidence")?.checked),
+      visual_rights_checked:Boolean(card?.querySelector(".rundown-check-visuals")?.checked),
+      guest_booking_checked:Boolean(card?.querySelector(".rundown-check-guests")?.checked)
+    };
+    if (decision === "approve" && [
+      payload.timing_checked,payload.script_checked,payload.source_evidence_checked,
+      payload.visual_rights_checked,payload.guest_booking_checked
+    ].some(value=>!value)) {
+      showToast("Complete all five editorial checklist items before approval.");
+      return;
+    }
+    reviewButton.disabled = true;
+    try {
+      const result = await api("/api/rundowns/"+encodeURIComponent(reviewButton.dataset.rundownId)+"/review",{
+        method:"POST",body:JSON.stringify(payload)
+      });
+      showToast(result.editorially_approved
+        ? "Editorial rundown approval recorded. Studio checks are still required."
+        : "Rundown review recorded.");
+      await refresh();
+    } catch(error) {
+      let message = error.message;
+      try {
+        const parsed = JSON.parse(message);
+        const detail = parsed.detail;
+        message = (detail && typeof detail === "object" ? detail.message : detail) || message;
+        if (detail && typeof detail === "object" && Array.isArray(detail.blockers)) {
+          message += " "+detail.blockers.join(" | ");
+        }
+      } catch {}
+      showToast("Rundown approval was not accepted: "+message);
+      reviewButton.disabled = false;
+    }
+    return;
+  }
+
+  const historyButton = event.target.closest(".load-rundown-review-history");
+  if (historyButton) {
+    const card = historyButton.closest(".rundown-card");
+    const output = card?.querySelector(".rundown-review-history");
+    if (!output) return;
+    historyButton.disabled = true;
+    try {
+      const rows = await api("/api/rundowns/"+encodeURIComponent(historyButton.dataset.rundownId)+"/review-history");
+      output.innerHTML = rows.length ? rows.map(row =>
+        '<div class="article-meta">'+esc(row.decision.toUpperCase())+' · '+esc(row.reviewer_name)+
+        ' · '+esc(row.created_at)+' · '+esc(row.review_note)+
+        (row.blockers?.length ? '<br>Blockers: '+esc(row.blockers.join(" | ")) : '')+'</div>'
+      ).join("") : '<div class="article-meta">No review history recorded.</div>';
+    } catch(error) {
+      output.textContent = "Review history unavailable: "+error.message;
+    } finally {
+      historyButton.disabled = false;
+    }
+  }
+});
+
 function renderArchives(rows) {
   if (!rows.length) {
     $("archive-list").innerHTML = '<div class="empty-state">No broadcast has been archived yet. An archive can be created only after the after-broadcast checkpoint and editorial confirmation.</div>';
@@ -258,6 +392,36 @@ function renderSelectedArchive(archive) {
     '<h4>Visual media rights</h4>'+(media || '<div class="article-meta">No visual assets archived.</div>')+
     '<details><summary>Show full archive JSON</summary><pre class="archive-json">'+esc(JSON.stringify(snapshot,null,2))+'</pre></details></div>';
 }
+function visualRightsReviewForm(assetId) {
+  return '<details class="visual-rights-review"><summary>Record broadcast-use review</summary>'+
+    '<label>Reviewing editor<input class="visual-reviewer" type="text" maxlength="180" placeholder="Editor name"></label>'+
+    '<label><input class="visual-check-source" type="checkbox"> I opened and checked the original source page.</label>'+
+    '<label><input class="visual-check-licence" type="checkbox"> I checked the applicable licence and its reuse conditions.</label>'+
+    '<label><input class="visual-check-attribution" type="checkbox"> I checked creator credit and attribution requirements.</label>'+
+    '<label><input class="visual-check-relevance" type="checkbox"> I checked that the media is relevant to this story and programme.</label>'+
+    '<label><input class="visual-check-date" type="checkbox"> I checked the media/event date, or confirmed it is unavailable and must remain illustrative.</label>'+
+    '<label>Review notes<textarea class="visual-review-notes" rows="2" maxlength="3000" placeholder="State the licence conditions and any use restrictions."></textarea></label>'+
+    '<button class="button button-secondary review-visual" data-decision="approve" data-asset-id="'+esc(assetId)+'" type="button">Approve reuse with attribution</button>'+
+    '<button class="button button-secondary review-visual" data-decision="reject" data-asset-id="'+esc(assetId)+'" type="button">Reject reuse</button></details>';
+}
+
+function canRightsReview(row) {
+  const page = String(row.source_page_url || "");
+  const licenceUrl = String(row.license_url || "");
+  const reusable = ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status);
+  let commonsPublicDomain = false;
+  try {
+    const parsed = new URL(page);
+    commonsPublicDomain = row.licence_status === "public_domain" &&
+      parsed.protocol === "https:" &&
+      parsed.hostname === "commons.wikimedia.org" &&
+      parsed.pathname.startsWith("/wiki/File:");
+  } catch {}
+  return reusable && page.startsWith("https://") &&
+    (Boolean(licenceUrl) || row.licence_status === "permission_granted" || commonsPublicDomain) &&
+    Boolean(String(row.attribution_requirements || "").trim());
+}
+
 function renderSavedVisualAssets(rows) {
   if (!rows.length) {
     $("saved-visual-assets").innerHTML = '<div class="empty-state compact">No saved media candidates yet.</div>';
@@ -270,11 +434,6 @@ function renderSavedVisualAssets(rows) {
     const preview = isStill && file.startsWith("https://upload.wikimedia.org/")
       ? '<img loading="lazy" src="'+esc(file)+'" alt="'+esc(row.description || "Media candidate")+'">'
       : '<div class="media-type-label">'+esc(row.media_type || "media")+'</div>';
-    const canReview = Boolean(
-      row.source_page_url && row.attribution_requirements &&
-      (row.license_url || row.licence_status === "permission_granted") &&
-      ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status)
-    );
     return '<article class="media-candidate">'+preview+
       '<div class="media-candidate-body">'+
       '<a href="'+esc(page)+'" target="_blank" rel="noopener noreferrer">'+esc(row.story_headline || row.description || "Visual candidate")+'</a>'+
@@ -286,12 +445,11 @@ function renderSavedVisualAssets(rows) {
       '<p>'+esc(row.relevance || "")+'</p>'+
       '<p><a href="'+esc(file)+'" target="_blank" rel="noopener noreferrer">Original media file</a> · <a href="'+esc(row.license_url || page)+'" target="_blank" rel="noopener noreferrer">Licence details</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
-        (canReview ? '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.id)+'">I reviewed these rights — clear</button>' :
+        (canRightsReview(row) ? visualRightsReviewForm(row.id) :
           '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
   }).join("");
 }
-
 
 function renderResearchPipeline(rows) {
   if (!rows.length) {
@@ -447,28 +605,142 @@ function renderSources(data) {
 }
 function renderObservations(rows) {
   if (!rows.length) {
-    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. Recorded figures will show their source time and freshness classification here.</div>';
+    $("data-observations").innerHTML = '<div class="empty-state compact">No structured observations yet. Recorded figures will show their source time, freshness and editorial verification status here.</div>';
     return;
   }
+  const normalizeValue = value => {
+    const raw = String(value ?? "").replace(/,/g,"").replace(/[₦$]/g,"").replace(/\s/g,"").replace(/%$/,"");
+    const number = Number(raw);
+    return Number.isFinite(number) ? number : null;
+  };
   $("data-observations").innerHTML = rows.map(row => {
     const freshness = row.freshness || {};
     const label = row.freshness_classification || freshness.classification || "timestamp_unknown";
     const warning = ["stale","delayed","timestamp_unknown","future_timestamp_review"].includes(label);
     const source = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
-    return '<article class="article-item">'+
-      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+'</div>'+
+    const value = normalizeValue(row.value);
+    const corroborators = row.is_primary_source ? [] : rows.filter(candidate =>
+      candidate.id !== row.id &&
+      candidate.source_id !== row.source_id &&
+      candidate.publisher_host !== row.publisher_host &&
+      candidate.metric_name === row.metric_name &&
+      String(candidate.unit || "").trim().toLowerCase() === String(row.unit || "").trim().toLowerCase() &&
+      String(candidate.reference_period || "").trim().toLowerCase() === String(row.reference_period || "").trim().toLowerCase() &&
+      value !== null && normalizeValue(candidate.value) === value &&
+      candidate.source_url_matches_registered_source
+    );
+    const sourceReady = row.source_url_matches_registered_source && value !== null &&
+      Boolean(String(row.unit || "").trim()) && Boolean(String(row.reference_period || "").trim());
+    const canVerify = sourceReady && (row.is_primary_source || corroborators.length > 0);
+    const decisionLabel = row.review_status === "verified" ? "VERIFIED BY EDITOR" :
+      row.review_status === "review_recorded_not_verified" ? "REVIEW RECORDED · NOT VERIFIED" :
+      "AWAITING EDITORIAL VERIFICATION";
+    const corroboratorSelect = row.is_primary_source ? '' :
+      '<label>Matching independent observation<select class="observation-corroborator" data-observation-id="'+esc(row.id)+'"><option value="">Select another publisher report</option>'+
+      corroborators.map(candidate=>'<option value="'+esc(candidate.id)+'">'+esc(candidate.source)+' — '+esc(candidate.value)+' '+esc(candidate.unit||"")+' · '+esc(candidate.reference_period||"")+'</option>').join("")+
+      '</select></label><label><input class="observation-check-corroborator" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the second publisher page and confirmed the same value, unit and reference period.</label>';
+    return '<article class="article-item observation-card" data-observation-id="'+esc(row.id)+'" data-primary-source="'+(row.is_primary_source ? "true" : "false")+'">'+
+      '<div class="article-meta">'+esc(row.source)+' · '+esc(label.replaceAll("_"," "))+' · '+(row.is_primary_source ? "registered primary source" : "secondary source")+'</div>'+
       '<strong>'+esc(row.metric_name)+': '+esc(row.value)+' '+esc(row.unit || "")+'</strong>'+
       (row.reference_period ? '<div class="article-meta">Reference period: '+esc(row.reference_period)+'</div>' : '')+
       '<div class="article-meta">Published: '+esc(row.publication_timestamp ? dateLabel(row.publication_timestamp)+" "+timeLabel(row.publication_timestamp)+" WAT" : "not supplied")+
       ' · Retrieved: '+esc(dateLabel(row.retrieval_timestamp)+" "+timeLabel(row.retrieval_timestamp)+" WAT")+
       (row.verification_timestamp ? ' · Verified: '+esc(dateLabel(row.verification_timestamp)+" "+timeLabel(row.verification_timestamp)+" WAT") : '')+
       '</div>'+
-      '<div class="article-meta">'+(warning ? 'Review warning · ' : '')+
+      '<div class="article-meta">'+(warning ? 'Freshness warning · ' : '')+
       'Age: '+(freshness.age_minutes === null || freshness.age_minutes === undefined ? "unknown" : Number(freshness.age_minutes)+" minutes")+
       ' · freshness window '+Number(row.freshness_window_minutes)+' minutes · reported delay '+Number(row.reported_delay_minutes)+' minutes</div>'+
-      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a></article>';
+      '<div class="article-meta"><strong>'+decisionLabel+'</strong>'+
+      (row.latest_reviewer ? ' · latest reviewer '+esc(row.latest_reviewer) : '')+
+      (row.latest_review_timestamp ? ' · '+esc(dateLabel(row.latest_review_timestamp)+" "+timeLabel(row.latest_review_timestamp)+" WAT") : '')+
+      ' · '+Number(row.review_history_count||0)+' review(s)</div>'+
+      (row.latest_review_note ? '<div class="article-meta">Latest review note: '+esc(row.latest_review_note)+'</div>' : '')+
+      '<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Open original data source</a>'+
+      '<details class="observation-review"><summary>Review and verify this observation</summary>'+
+      '<label>Reviewing editor<input class="observation-reviewer" data-observation-id="'+esc(row.id)+'" type="text" maxlength="180" placeholder="Editor name"></label>'+
+      '<label><input class="observation-check-source" data-observation-id="'+esc(row.id)+'" type="checkbox"> I opened the registered source page and checked the reported value.</label>'+
+      '<label><input class="observation-check-metric" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the metric label and definition.</label>'+
+      '<label><input class="observation-check-unit" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the unit and scale.</label>'+
+      '<label><input class="observation-check-period" data-observation-id="'+esc(row.id)+'" type="checkbox"> I checked the reference period.</label>'+
+      corroboratorSelect+
+      '<label>Review note<textarea class="observation-review-note" data-observation-id="'+esc(row.id)+'" rows="2" maxlength="3000" placeholder="Record the pages and values compared, any caveats or why the figure was rejected."></textarea></label>'+
+      '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="verify" type="button" '+(canVerify ? "" : "disabled")+' title="'+(canVerify ? "Record a verified observation" : "Registered source, numeric value, unit, period and independent corroboration are required")+'">Verify observation</button>'+
+      '<button class="button button-secondary review-observation" data-observation-id="'+esc(row.id)+'" data-decision="reject" type="button">Reject observation</button></details>'+
+      '<details class="observation-history"><summary>View audit history</summary><button class="button button-secondary load-observation-history" type="button" data-observation-id="'+esc(row.id)+'">Load review history</button><div class="observation-history-output"></div></details>'+
+      '</article>';
   }).join("");
 }
+
+
+document.addEventListener("click", async (event) => {
+  const reviewButton = event.target.closest(".review-observation");
+  if (reviewButton) {
+    const card = reviewButton.closest(".observation-card");
+    const observationId = reviewButton.dataset.observationId;
+    const reviewerName = card?.querySelector(".observation-reviewer")?.value.trim() || "";
+    const reviewNote = card?.querySelector(".observation-review-note")?.value.trim() || "";
+    const decision = reviewButton.dataset.decision;
+    const corroboratingId = card?.querySelector(".observation-corroborator")?.value || "";
+    const payload = {
+      decision,
+      reviewer_name:reviewerName,
+      source_page_checked:Boolean(card?.querySelector(".observation-check-source")?.checked),
+      metric_label_checked:Boolean(card?.querySelector(".observation-check-metric")?.checked),
+      unit_checked:Boolean(card?.querySelector(".observation-check-unit")?.checked),
+      reference_period_checked:Boolean(card?.querySelector(".observation-check-period")?.checked),
+      corroborating_source_checked:Boolean(card?.querySelector(".observation-check-corroborator")?.checked),
+      corroborating_observation_id:corroboratingId || null,
+      review_note:reviewNote
+    };
+    if (reviewerName.length < 2 || reviewNote.length < 8) {
+      showToast("Enter the editor's name and a meaningful review note.");
+      return;
+    }
+    if (decision === "verify" && [
+      payload.source_page_checked,payload.metric_label_checked,
+      payload.unit_checked,payload.reference_period_checked
+    ].some(value=>!value)) {
+      showToast("Complete all four source/value checks before verifying.");
+      return;
+    }
+    const isPrimarySource = card?.dataset.primarySource === "true";
+    if (decision === "verify" && !isPrimarySource &&
+        (!corroboratingId || !payload.corroborating_source_checked)) {
+      showToast("Select and check the independent publisher observation before verifying.");
+      return;
+    }
+    reviewButton.disabled = true;
+    try {
+      const result = await api("/api/observations/"+encodeURIComponent(observationId)+"/review",{
+        method:"POST",body:JSON.stringify(payload)
+      });
+      showToast(result.verified ? "Observation verified and audit recorded." : "Rejection recorded; dependent verifications may have been revoked.");
+      await refresh();
+    } catch (error) {
+      reviewButton.disabled = false;
+      showToast("Observation review was not saved: "+error.message);
+    }
+    return;
+  }
+
+  const historyButton = event.target.closest(".load-observation-history");
+  if (historyButton) {
+    const card = historyButton.closest(".observation-card");
+    const output = card?.querySelector(".observation-history-output");
+    if (!output) return;
+    historyButton.disabled = true;
+    try {
+      const rows = await api("/api/observations/"+encodeURIComponent(historyButton.dataset.observationId)+"/review-history");
+      output.innerHTML = rows.length ? rows.map(row =>
+        '<div class="article-meta">'+esc(row.decision.toUpperCase())+' · '+esc(row.reviewer_name)+' · '+esc(row.created_at)+'<br>'+esc(row.review_note)+'</div>'
+      ).join("") : '<div class="article-meta">No review history recorded.</div>';
+    } catch(error) {
+      output.textContent = "Review history unavailable: "+error.message;
+    } finally {
+      historyButton.disabled = false;
+    }
+  }
+});
 
 function renderSourceRegistry(rows) {
   if (!rows.length) {
@@ -489,14 +761,120 @@ function renderSourceRegistry(rows) {
   ).join("");
 }
 
+
+function renderStoryLinkCandidates(payload) {
+  const rows = Array.isArray(payload.candidates) ? payload.candidates : [];
+  if (!rows.length) {
+    $("story-link-candidate-list").innerHTML =
+      '<div class="empty-state">No candidates in this queue. A new potential match will appear here after source retrieval and matching.</div>';
+    return;
+  }
+  $("story-link-candidate-list").innerHTML = rows.map(row => {
+    const sourceUrl = /^https?:\/\//i.test(row.source_url || "") ? row.source_url : "#";
+    const existing = (row.existing_reporting || []).map(item =>
+      '<div class="candidate-existing-report"><strong>'+esc(item.title)+'</strong>'+
+      '<div class="article-meta">'+esc(item.publisher)+' · '+esc(item.publisher_host || "publisher domain unknown")+
+      ' · '+esc(item.evidence_role)+(item.feed_summary ? ' · FEED SUMMARY ONLY' : '')+
+      (item.same_reporting_group ? ' · SAME REPORTING GROUP' : ' · separate reporting group')+'</div></div>'
+    ).join("");
+    const status = String(row.status || "pending_review").replaceAll("_"," ").toUpperCase();
+    const acceptedRole = row.status === "accepted";
+    const reviewForm = row.status === "pending_review" ?
+      '<details class="story-candidate-review"><summary>Review and classify this report</summary>'+
+      '<label>Reviewing editor<input class="candidate-reviewer" maxlength="180" placeholder="Editor name"></label>'+
+      '<label>Evidence classification<select class="candidate-evidence-role">'+
+      '<option value="supporting">Supporting report</option>'+
+      '<option value="primary" '+(row.is_primary_source ? '' : 'disabled')+'>Primary confirmation (registered primary/regulator only)</option>'+
+      '<option value="context">Context only</option>'+
+      '<option value="contradictory">Contradictory evidence</option></select></label>'+
+      '<label><input class="candidate-independence-check" type="checkbox"> I inspected the original report and confirm it is independently reported, not copied or syndicated.</label>'+
+      '<label>Editorial review note<textarea class="candidate-review-note" rows="2" maxlength="3000" placeholder="Explain what event, claims, timing and source independence you checked."></textarea></label>'+
+      '<div class="candidate-review-actions">'+
+      '<button class="button button-primary review-story-candidate" data-decision="accept" data-candidate-id="'+esc(row.id)+'" type="button">Accept as evidence</button>'+
+      '<button class="button button-secondary review-story-candidate" data-decision="reject" data-candidate-id="'+esc(row.id)+'" type="button">Reject match</button>'+
+      '</div></details>' :
+      '<div class="article-meta">Reviewed '+esc(row.reviewed_by || "unknown editor")+
+      (row.reviewed_at ? ' · '+esc(dateLabel(row.reviewed_at)+" "+timeLabel(row.reviewed_at)+" WAT") : '')+
+      (row.review_note ? ' · '+esc(row.review_note) : '')+'</div>';
+    return '<article class="article-item story-candidate-card" data-candidate-id="'+esc(row.id)+'">'+
+      '<div class="article-meta">'+esc(status)+' · '+Number(row.match_score).toFixed(1)+'% title similarity · candidate only</div>'+
+      '<strong>'+esc(row.story_headline)+'</strong>'+
+      '<div class="article-meta">Proposed report: '+esc(row.article_title)+'</div>'+
+      '<div class="article-meta">'+esc(row.publisher)+' · '+esc(row.publisher_host || "publisher domain unknown")+
+      ' · '+(row.is_primary_source ? 'registered primary source' : 'secondary source')+
+      ' · '+(row.feed_summary_only ? 'FEED SUMMARY ONLY' : Number(row.full_text_word_count)+' full-text words')+'</div>'+
+      '<div class="article-meta">Published: '+esc(row.published_at ? dateLabel(row.published_at)+" "+timeLabel(row.published_at)+" WAT" : "not supplied")+
+      ' · Retrieved: '+esc(row.retrieved_at ? dateLabel(row.retrieved_at)+" "+timeLabel(row.retrieved_at)+" WAT" : "not supplied")+'</div>'+
+      '<p>'+esc(row.match_reason || "Potentially related report; compare the actual event and claims manually.")+'</p>'+
+      '<a href="'+esc(sourceUrl)+'" target="_blank" rel="noopener noreferrer">Open candidate publisher report ↗</a>'+
+      '<h4>Evidence already attached to this story</h4>'+
+      (existing || '<div class="article-meta">No accepted source evidence is attached yet.</div>')+
+      (row.already_linked ? '<div class="article-meta">This article is already linked to this dossier.</div>' : '')+
+      reviewForm+
+      '</article>';
+  }).join("");
+}
+
+async function refreshStoryLinkCandidates() {
+  const status = $("story-candidate-status")?.value || "pending_review";
+  $("story-link-candidate-list").innerHTML = '<div class="empty-state">Loading story-link review queue…</div>';
+  try {
+    const payload = await api("/api/story-link-candidates?status="+encodeURIComponent(status)+"&limit=100");
+    renderStoryLinkCandidates(payload);
+  } catch (error) {
+    $("story-link-candidate-list").innerHTML =
+      '<div class="empty-state">Story-link queue unavailable: '+esc(error.message)+'</div>';
+  }
+}
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".review-story-candidate");
+  if (!button) return;
+  const card = button.closest(".story-candidate-card");
+  const reviewer = card?.querySelector(".candidate-reviewer")?.value.trim() || "";
+  const note = card?.querySelector(".candidate-review-note")?.value.trim() || "";
+  const decision = button.dataset.decision;
+  const role = card?.querySelector(".candidate-evidence-role")?.value || "supporting";
+  const independenceConfirmed = Boolean(card?.querySelector(".candidate-independence-check")?.checked);
+  if (reviewer.length < 2 || note.length < 10) {
+    showToast("Enter the reviewing editor and a meaningful note.");
+    return;
+  }
+  if (decision === "accept" && ["supporting","primary"].includes(role) && !independenceConfirmed) {
+    showToast("Confirm that you checked the original report and publisher independence before accepting supporting evidence.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const result = await api("/api/story-link-candidates/"+encodeURIComponent(button.dataset.candidateId)+"/review",{
+      method:"POST",
+      body:JSON.stringify({
+        decision,
+        reviewed_by:reviewer,
+        review_note:note,
+        evidence_role:role,
+        publisher_independence_confirmed:independenceConfirmed
+      })
+    });
+    showToast(decision === "accept"
+      ? "Evidence linked. The story remains subject to separate editorial approval."
+      : "Candidate rejected; its match will not count as corroboration.");
+    await refresh();
+  } catch (error) {
+    button.disabled = false;
+    showToast("Candidate review was not saved: "+error.message);
+  }
+});
+
+
 async function refresh() {
   try {
     const results = await Promise.all([
       api("/api/dashboard"),api("/api/themes"),api("/api/desks"),api("/api/articles?limit=8"),
       api("/api/source-health"),api("/api/research-readiness"),api("/api/findings?limit=12"),api("/api/briefs?limit=8"),api("/api/programmes"),api("/api/research-pipeline?limit=16"),api("/api/stories"),api("/api/programme-catalog"),api("/api/sources"),
-      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=12")
+      api("/api/rundowns?limit=12"),api("/api/archives?limit=12"),api("/api/visual-assets"),api("/api/health"),api("/api/observations?limit=12"),api("/api/story-link-candidates?limit=100")
     ]);
-    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17];
+    const data=results[0], themes=results[1], desks=results[2], articles=results[3], sources=results[4], readiness=results[5], findings=results[6], briefs=results[7], programmes=results[8], pipeline=results[9], stories=results[10], catalogue=results[11], registry=results[12], rundowns=results[13], archives=results[14], visualAssets=results[15], health=results[16], observations=results[17], storyCandidates=results[18];
     $("date-line").textContent = dateLabel(data.local_time)+" · "+data.timezone;
     $("today-theme").textContent = data.theme;
     $("stat-desks").textContent = data.counts.desks;
@@ -523,6 +901,7 @@ async function refresh() {
     renderSources(sources);
     renderObservations(observations);
     renderSourceRegistry(registry);
+    renderStoryLinkCandidates(storyCandidates);
     const autonomous = health.autonomous_worker || {};
     const worker = health.worker || {};
     if (autonomous.state === "healthy") {
@@ -597,7 +976,7 @@ function renderVisualCandidates(rows) {
       '<p><a href="'+esc(row.license_url || safePage)+'" target="_blank" rel="noopener noreferrer">Licence / file details ↗</a></p>'+
       (row.reuse_approved ? '<span class="status-pill status-good">Rights reviewed</span>' :
         (row.source_page_url && row.attribution_requirements && (row.license_url || row.licence_status === "permission_granted") && ["public_domain","cc_by","cc_by_sa","licensed","permission_granted"].includes(row.licence_status) ?
-          '<button class="button button-secondary approve-visual" type="button" data-asset-id="'+esc(row.asset_id)+'">I reviewed these rights — clear</button>' :
+          visualRightsReviewForm(row.asset_id) :
           '<small class="muted">Insufficient licence or attribution metadata for clearance.</small>'))+
       '</div></article>';
   }).join("");
@@ -605,23 +984,42 @@ function renderVisualCandidates(rows) {
 
 
 document.addEventListener("click", async (event) => {
-  const button = event.target.closest(".approve-visual");
+  const button = event.target.closest(".review-visual");
   if (!button) return;
-  const assetId = button.dataset.assetId;
+  const card = button.closest(".media-candidate");
+  const reviewerName = card?.querySelector(".visual-reviewer")?.value.trim() || "";
+  const notes = card?.querySelector(".visual-review-notes")?.value.trim() || "";
+  const payload = {
+    decision:button.dataset.decision,
+    reviewer_name:reviewerName,
+    source_page_checked:Boolean(card?.querySelector(".visual-check-source")?.checked),
+    licence_checked:Boolean(card?.querySelector(".visual-check-licence")?.checked),
+    attribution_checked:Boolean(card?.querySelector(".visual-check-attribution")?.checked),
+    event_relevance_checked:Boolean(card?.querySelector(".visual-check-relevance")?.checked),
+    event_date_checked_or_unavailable:Boolean(card?.querySelector(".visual-check-date")?.checked),
+    notes
+  };
+  if (reviewerName.length < 2 || notes.length < 8) {
+    showToast("Enter the editor's name and record the reason for this review.");
+    return;
+  }
+  if (payload.decision === "approve" && [
+    payload.source_page_checked,payload.licence_checked,payload.attribution_checked,
+    payload.event_relevance_checked,payload.event_date_checked_or_unavailable
+  ].some(value=>!value)) {
+    showToast("Complete all five rights and relevance checks before approving reuse.");
+    return;
+  }
   button.disabled = true;
-  button.textContent = "Saving review…";
   try {
-    const result = await api("/api/visual-assets/"+encodeURIComponent(assetId), {
-      method: "PATCH",
-      body: JSON.stringify({reuse_approved:true})
+    const result = await api("/api/visual-assets/"+encodeURIComponent(button.dataset.assetId)+"/review",{
+      method:"POST",body:JSON.stringify(payload)
     });
-    button.textContent = result.reuse_approved ? "Rights cleared" : "Not cleared";
-    showToast("Rights review saved. Event authenticity still requires separate editorial confirmation.");
+    showToast(result.message || "Visual review recorded.");
     await refresh();
   } catch (error) {
     button.disabled = false;
-    button.textContent = "I reviewed these rights — clear";
-    showToast("Rights could not be cleared: "+error.message);
+    showToast("Visual review was not saved: "+error.message);
   }
 });
 
@@ -995,3 +1393,7 @@ updateClock();
 setInterval(updateClock,1000);
 refresh();
 setInterval(refresh,60000);
+
+
+$("story-candidate-status")?.addEventListener("change", refreshStoryLinkCandidates);
+$("refresh-story-candidates")?.addEventListener("click", refreshStoryLinkCandidates);

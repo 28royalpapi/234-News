@@ -26,6 +26,7 @@
         <a class="nav-link" href="#briefs"><span>▤</span> Research briefs</a>
         <a class="nav-link" href="#findings"><span>⌕</span> Research findings</a>
         <a class="nav-link" href="#story-dossiers"><span>▤</span> Story dossiers</a>
+        <a class="nav-link" href="#story-link-candidates"><span>⇄</span> Story-link review</a>
         <a class="nav-link" href="#stories"><span>▤</span> Recent source material</a>
         <a class="nav-link" href="#visuals"><span>▧</span> Visual research</a>
         <a class="nav-link" href="#sources"><span>◎</span> Source health</a>
@@ -114,6 +115,26 @@
         <div class="panel-heading"><div><div class="eyebrow">EDITORIAL RECORDS</div><h3>Structured story dossiers</h3></div><span class="subtle-tag">Unverified until reviewed</span></div>
         <div id="story-list" class="article-list"><div class="empty-state">Dossiers created from source articles will appear here.</div></div>
         <div id="selected-dossier" class="selected-dossier"></div>
+      </section>
+      <section class="panel" id="story-link-candidates">
+        <div class="panel-heading">
+          <div><div class="eyebrow">CORROBORATION QUEUE</div><h3>Related-report candidates</h3></div>
+          <span class="subtle-tag">Similarity is a suggestion, never proof</span>
+        </div>
+        <p class="panel-description">Compare the proposed article with existing dossier evidence. Accepting a candidate only links evidence; it never approves a story for publication. Supporting reports require an explicit independence check.</p>
+        <div class="candidate-filters">
+          <label for="story-candidate-status">Queue status</label>
+          <select id="story-candidate-status">
+            <option value="pending_review">Awaiting review</option>
+            <option value="accepted">Accepted</option>
+            <option value="rejected">Rejected</option>
+            <option value="all">All candidates</option>
+          </select>
+          <button class="button button-secondary" id="refresh-story-candidates" type="button">Refresh queue</button>
+        </div>
+        <div id="story-link-candidate-list" class="article-list">
+          <div class="empty-state">Loading related-report candidates…</div>
+        </div>
       </section>
       <section class="panel" id="briefs">
         <div class="panel-heading"><div><div class="eyebrow">EDITORIAL DRAFTS</div><h3>Research briefs</h3></div><span class="subtle-tag">Evidence-cited · human review required</span></div>

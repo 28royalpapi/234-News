@@ -2,7 +2,7 @@ name: 234 Newsroom CI
 
 on:
   push:
-    branches: ["main", "build/**"]
+    branches: ["main", "build/**", "feat/**"]
   pull_request:
     branches: ["main"]
 
@@ -36,6 +36,8 @@ jobs:
         run: pytest -q
       - name: Validate dashboard JavaScript
         run: node --check app/static/app.js
+      - name: Validate all public website JavaScript
+        run: python scripts/check_public_js.py
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
@@ -54,6 +56,12 @@ jobs:
           assert app.title == "234 Newsroom API"
           paths = app.openapi()["paths"]
           assert "/api/dashboard" in paths
+          assert "/api/public/config" in paths
+          assert "/api/public/live" in paths
+          assert "/api/public/schedule" in paths
+          assert "/api/public/articles" in paths
+          assert "/api/public/news-categories" in paths
+          assert "/api/public/articles/{article_id}" in paths
           assert "/api/programme-catalog" in paths
           assert "/api/slots" in paths
           assert "/api/themes/{weekday}" in paths
@@ -66,6 +74,8 @@ jobs:
           assert "/api/research-pipeline" in paths
           assert "/api/occurrences/{occurrence_id}/research-status" in paths
           assert "/api/visual-assets/{asset_id}" in paths
+          assert "/api/visual-assets/{asset_id}/review" in paths
+          assert "/api/visual-assets/{asset_id}/review-history" in paths
           assert "/api/occurrences/{occurrence_id}/briefs/generate" in paths
           assert "/api/stories/{story_id}/editorial-decision" in paths
           assert "/api/stories/{story_id}/verify" in paths
@@ -76,17 +86,24 @@ jobs:
           assert "/api/archives" in paths
           assert "/api/archives/{archive_id}" in paths
           assert "/api/rundowns" in paths
+          assert "/api/rundowns/{rundown_id}/readiness" in paths
+          assert "/api/rundowns/{rundown_id}/review" in paths
+          assert "/api/rundowns/{rundown_id}/review-history" in paths
           assert "/api/visual-assets" in paths
           assert "/api/source-health" in paths
+          assert "/api/observations/{observation_id}/review" in paths
+          assert "/api/observations/{observation_id}/review-history" in paths
+          assert "/api/story-link-candidates" in paths
+          assert "/api/story-link-candidates/{candidate_id}/review" in paths
 
           dashboard_html = Path("app/static/index.html").read_text(encoding="utf-8")
           dashboard_js = Path("app/static/app.js").read_text(encoding="utf-8")
           for panel_id in ("weekly-timetable", "pipeline", "rundowns", "archives",
-                           "story-dossiers", "briefs", "findings", "visuals", "sources"):
+                           "story-dossiers", "story-link-candidates", "briefs", "findings", "visuals", "sources"):
               assert f'id="{panel_id}"' in dashboard_html
           for renderer in ("renderWeeklyTimetable", "renderResearchPipeline",
-                           "renderRundowns", "renderArchives", "renderSavedVisualAssets",
-                           "renderSelectedDossier"):
+                           "renderRundowns", "renderRundownReadiness", "renderArchives", "renderSavedVisualAssets",
+                           "renderSelectedDossier", "renderStoryLinkCandidates"):
               assert "update-story-verification" in dashboard_js
               assert "record-story-correction" in dashboard_js
               assert "save-rundown-segment" in dashboard_js
@@ -99,7 +116,41 @@ jobs:
               assert health.json()["worker"]["enabled"] is False
               assert health.json()["worker"]["state"] == "disabled"
               assert health.json()["autonomous_worker"]["state"] == "not_configured"
-              assert client.get("/").status_code == 200
+              assert client.get("/news").status_code == 200
+              assert client.get("/category/general").status_code == 200
+              assert client.get("/article/ci-example").status_code == 200
+              public_articles = client.get("/api/public/articles?hours=24&limit=3")
+              assert public_articles.status_code == 200, public_articles.text
+              assert public_articles.json()["window_hours"] == 24
+              assert isinstance(public_articles.json()["articles"], list)
+              assert client.get("/api/public/news-categories").status_code == 200
+              public_home = client.get("/")
+              assert public_home.status_code == 200
+              assert "News moves." in public_home.text
+              assert "Fresh reports." in public_home.text
+              public_news = client.get("/news")
+              assert public_news.status_code == 200
+              assert "latest reports" in public_news.text.lower()
+              assert client.get("/category/politics").status_code == 200
+              public_article_page = client.get("/article/ci-example")
+              assert public_article_page.status_code == 200
+              assert "SOURCE REPORT" in public_article_page.text
+              assert client.get("/operator").status_code == 200
+              assert 'id="weekly-timetable"' in client.get("/operator").text
+              live_desk = client.get("/operator/live")
+              assert live_desk.status_code == 200
+              assert "Live event desk" in live_desk.text
+              live_event_page = client.get("/live/ci-example")
+              assert live_event_page.status_code == 200
+              assert "Live event" in live_event_page.text
+              public_config = client.get("/api/public/config")
+              assert public_config.status_code == 200
+              candidate_queue = client.get("/api/story-link-candidates?status=pending_review&limit=5")
+              assert candidate_queue.status_code == 200, candidate_queue.text
+              assert "candidates" in candidate_queue.json()
+              assert public_config.json()["brand"] == "234 News"
+              assert client.get("/api/public/live").json()["stories"] == []
+              assert len(client.get("/api/public/schedule").json()) == 91
               programmes = client.get("/api/programmes").json()
               assert len(programmes) == 91
               assert len({row["slug"] for row in programmes}) == 13
@@ -148,6 +199,85 @@ jobs:
               )
               assert persisted_observation["freshness_classification"] == "stale"
               assert persisted_observation["freshness"]["classification"] == "stale"
+              assert persisted_observation["review_status"] == "awaiting_editorial_verification"
+              rejected_without_checks = client.post(
+                  f"/api/observations/{observation_response.json()['id']}/review",
+                  json={"decision":"verify","reviewer_name":"CI Editor",
+                        "review_note":"Reject incomplete review fixture."},
+              )
+              assert rejected_without_checks.status_code == 422
+
+              from datetime import datetime, timezone
+              primary_source = next(
+                  row for row in client.get("/api/sources").json()
+                  if row["authority_level"] in {"primary","regulator"}
+                     or row["source_type"] in {"primary_institution","regulator"}
+              )
+              primary_observation = client.post("/api/observations", json={
+                  "source_id":primary_source["id"],
+                  "metric_name":"CI Primary Verification Metric",
+                  "value_text":"12.50",
+                  "unit":"MW",
+                  "reference_period":"2026-Q4",
+                  "source_url":primary_source["url"],
+                  "published_at":datetime.now(timezone.utc).isoformat(),
+                  "freshness_window_minutes":1440,
+                  "reported_delay_minutes":0,
+              })
+              assert primary_observation.status_code == 200, primary_observation.text
+              primary_id = primary_observation.json()["id"]
+              primary_review = client.post(f"/api/observations/{primary_id}/review", json={
+                  "decision":"verify",
+                  "reviewer_name":"CI Primary Data Editor",
+                  "source_page_checked":True,
+                  "metric_label_checked":True,
+                  "unit_checked":True,
+                  "reference_period_checked":True,
+                  "review_note":"Verified numeric figure, unit and period against the registered primary source page.",
+              })
+              assert primary_review.status_code == 200, primary_review.text
+              assert primary_review.json()["verified"] is True
+              primary_history = client.get(f"/api/observations/{primary_id}/review-history")
+              assert primary_history.status_code == 200
+              assert primary_history.json()[0]["reviewer_name"] == "CI Primary Data Editor"
+
+              secondary_sources = [
+                  row for row in client.get("/api/sources").json()
+                  if row["authority_level"] == "secondary"
+                  and row["source_type"] == "news_publisher"
+              ][:2]
+              assert len(secondary_sources) == 2
+              secondary_ids = []
+              for secondary_source in secondary_sources:
+                  secondary_observation = client.post("/api/observations", json={
+                      "source_id":secondary_source["id"],
+                      "metric_name":"CI Corroborated Market Metric",
+                      "value_text":"1455.0",
+                      "unit":"NGN",
+                      "reference_period":"2026-12-23 10:00 WAT",
+                      "source_url":secondary_source["url"],
+                      "published_at":datetime.now(timezone.utc).isoformat(),
+                      "freshness_window_minutes":60,
+                      "reported_delay_minutes":0,
+                  })
+                  assert secondary_observation.status_code == 200
+                  secondary_ids.append(secondary_observation.json()["id"])
+              secondary_review = client.post(
+                  f"/api/observations/{secondary_ids[0]}/review",
+                  json={
+                      "decision":"verify",
+                      "reviewer_name":"CI Secondary Data Editor",
+                      "source_page_checked":True,
+                      "metric_label_checked":True,
+                      "unit_checked":True,
+                      "reference_period_checked":True,
+                      "corroborating_source_checked":True,
+                      "corroborating_observation_id":secondary_ids[1],
+                      "review_note":"Compared an independent registered publisher reporting the same value, unit and reference period.",
+                  },
+              )
+              assert secondary_review.status_code == 200, secondary_review.text
+              assert secondary_review.json()["verified"] is True
               occurrence_rows = client.get("/api/occurrences?days=8").json()
               task_rows = client.get("/api/tasks?limit=500").json()
               assignment_rows = client.get("/api/assignments?limit=500").json()
@@ -295,17 +425,35 @@ jobs:
                   json={"reuse_approved": True}
               )
               assert denied.status_code == 409
-              cleared = client.patch(
+              metadata = client.patch(
                   f"/api/visual-assets/{asset_id}",
                   json={
                       "licence_status": "cc_by",
                       "license_url": "https://creativecommons.org/licenses/by/4.0/",
                       "attribution_requirements": "Credit the creator; retain CC BY 4.0 attribution.",
-                      "reuse_approved": True,
                   },
               )
-              assert cleared.status_code == 200
+              assert metadata.status_code == 200
+              assert metadata.json()["reuse_approved"] is False
+              cleared = client.post(
+                  f"/api/visual-assets/{asset_id}/review",
+                  json={
+                      "decision": "approve",
+                      "reviewer_name": "CI Rights Editor",
+                      "source_page_checked": True,
+                      "licence_checked": True,
+                      "attribution_checked": True,
+                      "event_relevance_checked": True,
+                      "event_date_checked_or_unavailable": True,
+                      "notes": "CI exercises the auditable visual reuse review.",
+                  },
+              )
+              assert cleared.status_code == 200, cleared.text
               assert cleared.json()["reuse_approved"] is True
+              assert cleared.json()["illustrative_only"] is True
+              history = client.get(f"/api/visual-assets/{asset_id}/review-history")
+              assert history.status_code == 200
+              assert history.json()[0]["reviewer"] == "CI Rights Editor"
               assert client.get("/api/briefs").status_code == 200
               source_health = client.get("/api/source-health")
               assert source_health.status_code == 200
@@ -331,6 +479,7 @@ jobs:
                       original_url="https://dossier-test.example/report",
                       publisher="Dossier CI Source",
                       retrieved_at=datetime.now(timezone.utc),
+                      published_at=datetime.now(timezone.utc),
                       text="The commission published a new public report on infrastructure funding.",
                       content_hash="c" * 64,
                       title_signature="d" * 64,
@@ -343,6 +492,13 @@ jobs:
 
               created = client.post(f"/api/articles/{article_id}/dossier", json={})
               assert created.status_code == 200, created.text
+              public_search = client.get("/api/public/articles?hours=24&q=Commission&limit=10")
+              assert public_search.status_code == 200, public_search.text
+              assert any(row["id"] == article_id for row in public_search.json()["articles"])
+              public_detail = client.get(f"/api/public/articles/{article_id}")
+              assert public_detail.status_code == 200, public_detail.text
+              assert public_detail.json()["status"] == "source_reported_unverified"
+              assert public_detail.json()["publisher"] == "Dossier CI Source"
               assert created.json()["verification_status"] == "unverified"
               dossier_id = created.json()["id"]
               dossier = client.get(f"/api/dossiers/{dossier_id}")

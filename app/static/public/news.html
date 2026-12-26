@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111315">
+<meta name="description" content="The latest source-reported news from Nigeria, Africa and the world, with clear publication timestamps and links to original reporting.">
+<title>Latest reports · 234 News</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#111315;--paper:#f2f0ea;--white:#fffefa;--red:#ff5b45;--lime:#d8f36a;--muted:#85847e;--line:rgba(16,17,19,.13);--display:"Space Grotesk",sans-serif;--body:"DM Sans",sans-serif}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font:14px var(--body)}a{color:inherit;text-decoration:none}button,input{font:inherit}
+.top{height:76px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 max(22px,calc((100% - 1250px)/2));position:sticky;top:0;background:rgba(242,240,234,.94);backdrop-filter:blur(14px);z-index:4}
+.brand{display:flex;align-items:center;gap:10px;font:700 13px var(--display);letter-spacing:1px}.mark{width:38px;height:38px;background:var(--ink);color:var(--paper);border-radius:12px;display:grid;place-items:center;position:relative;letter-spacing:-1px}.mark:after{content:"";width:6px;height:6px;border-radius:50%;background:var(--red);position:absolute;right:5px;top:5px}
+.nav{display:flex;align-items:center;gap:22px;font:600 10px var(--display);letter-spacing:.5px;color:#5e5e57}.nav a:hover{color:#b23a2e}
+main{width:min(1250px,calc(100% - 40px));margin:52px auto 90px}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;padding-bottom:31px;border-bottom:1px solid var(--line)}
+.kicker{color:#b33b2e;font:700 9px var(--display);letter-spacing:2px;text-transform:uppercase}
+h1{font:600 clamp(44px,7vw,82px)/.94 var(--display);letter-spacing:-.075em;margin:16px 0 13px}
+.hero p{margin:0;color:#77766f;font-size:12px;line-height:1.7;max-width:530px}
+.asof{font:600 10px var(--display);color:#77766f;white-space:nowrap}
+.tools{display:flex;gap:10px;align-items:center;margin:23px 0 15px}
+.search{display:flex;flex:1;max-width:570px;background:var(--white);border:1px solid var(--line);border-radius:999px;padding:5px 7px 5px 17px}
+.search input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:8px 0;font-size:12px;color:var(--ink)}
+.search button{border:0;border-radius:999px;background:var(--ink);color:#fff;padding:10px 16px;font:700 9px var(--display);letter-spacing:.5px;cursor:pointer}
+.window{margin-left:auto;color:#85847e;font:600 9px var(--display);letter-spacing:.7px}
+.categories{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 30px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:8px 12px;background:transparent;color:#6c6b65;font:700 8px var(--display);letter-spacing:.7px;text-transform:uppercase;cursor:pointer}
+.chip.active,.chip:hover{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.state{border:1px dashed var(--line);border-radius:14px;padding:55px 22px;text-align:center;color:#797870;font-size:12px;line-height:1.7}
+.state strong{display:block;font:600 22px var(--display);color:var(--ink);margin-bottom:7px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:13px}
+.story{display:flex;flex-direction:column;background:var(--white);border:1px solid var(--line);border-radius:14px;min-height:255px;overflow:hidden;transition:transform .2s,border-color .2s}
+.story:hover{transform:translateY(-3px);border-color:rgba(255,91,69,.55)}
+.story-top{padding:17px 18px 0;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.category{color:#aa3a2e;font:700 8px var(--display);letter-spacing:1px;text-transform:uppercase}
+.tag{border-radius:999px;background:#f0ede5;color:#77766f;padding:6px 8px;font:700 7px var(--display);letter-spacing:.6px;text-transform:uppercase}
+.tag.summary{background:#fff0eb;color:#a43c2e}
+.story-body{padding:15px 18px 18px;display:flex;flex-direction:column;flex:1}
+.story h2{font:600 20px/1.18 var(--display);letter-spacing:-.65px;margin:0 0 12px}
+.excerpt{font-size:11px;line-height:1.65;color:#77766f;margin:0 0 17px}
+.story-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto;padding-top:13px;border-top:1px solid var(--line);font:600 8px var(--display);color:#838279}
+.read{color:#b23a2e;font:700 8px var(--display);letter-spacing:.5px;white-space:nowrap}
+.pagination{display:flex;justify-content:center;align-items:center;gap:10px;margin-top:28px}
+.more{border:1px solid var(--ink);border-radius:999px;background:transparent;padding:12px 18px;font:700 9px var(--display);cursor:pointer}
+.more:hover{background:var(--ink);color:var(--paper)}
+.article{max-width:900px;margin:0 auto}
+.article h1{font-size:clamp(40px,6vw,72px);line-height:1.02}
+.article-meta{display:flex;gap:14px;flex-wrap:wrap;padding:16px 0;border-block:1px solid var(--line);margin:24px 0;color:#77766f;font:600 9px var(--display)}
+.article-copy{max-width:720px;font-size:14px;line-height:1.85;color:#54544e;white-space:pre-wrap}
+.disclaimer{max-width:720px;padding:17px 18px;border-radius:11px;background:#e9e6de;color:#737169;font-size:10px;line-height:1.7;margin:25px 0}
+.source-button{display:inline-flex;background:var(--red);color:#1d1512;padding:13px 17px;border-radius:999px;font:700 9px var(--display);letter-spacing:.5px}
+.footer{background:var(--ink);color:#a3a59d;padding:25px max(22px,calc((100% - 1250px)/2));font-size:9px;display:flex;justify-content:space-between;gap:15px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.nav{gap:12px}}
+@media(max-width:650px){.top{padding:0 16px;height:68px}.nav a:not(:first-child){display:none}main{margin:33px auto 65px;width:calc(100% - 30px)}.hero{display:block}.asof{display:block;margin-top:17px}.tools{flex-wrap:wrap}.window{width:100%;margin-left:0}.grid{grid-template-columns:1fr}.story{min-height:210px}.footer{display:block;line-height:1.8}}
+</style>
+</head>
+<body>
+<header class="top">
+<a class="brand" href="/"><span class="mark">234</span><span>234 NEWS</span></a>
+<nav class="nav"><a href="/">HOME</a><a href="/news">LATEST REPORTS</a><a href="/#live">LIVE DESK</a><a href="/#schedule">PROGRAMMES</a></nav>
+</header>
+<main id="main">
+<section class="hero"><div><div class="kicker" id="kicker">THE NEWS DESK / SOURCE-LED REPORTING</div><h1 id="pageTitle">Latest reports.</h1><p id="intro">Recent reporting from our registered sources. Publication time and retrieval time are shown separately. A recent report is not automatically a live event or an independently verified story.</p></div><span class="asof" id="asof">Checking the latest update…</span></section>
+<div id="listing">
+<div class="tools"><form class="search" id="searchForm"><input type="search" id="search" minlength="2" maxlength="120" placeholder="Search headlines, topics or publishers…" aria-label="Search reports"><button type="submit">SEARCH ↗</button></form><span class="window">LAST 24 HOURS · WAT</span></div>
+<div class="categories" id="categories"><button class="chip active" data-category="">ALL REPORTS</button></div>
+<div id="results" class="state"><strong>Loading current reports.</strong>Checking publication and retrieval timestamps.</div>
+<div class="pagination" id="pagination" hidden><button class="more" id="loadMore">LOAD MORE REPORTS</button></div>
+</div>
+<div id="article" hidden></div>
+</main>
+<footer class="footer"><span>© <span id="year"></span> 234 News · The Live Edition</span><span>Source-reported journalism. Verification status is never assumed.</span></footer>
+<script>
+const $=id=>document.getElementById(id);
+const path=location.pathname.split("/").filter(Boolean);
+const articleMode=path[0]==="article"&&path[1];
+let selectedCategory=path[0]==="category"?decodeURIComponent(path[1]||""):"";
+let query="",offset=0,loading=false,allLoaded=false;
+const limit=18;
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const date=v=>{const d=new Date(v);return Number.isNaN(d.getTime())?"Timestamp unavailable":new Intl.DateTimeFormat("en-NG",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Africa/Lagos"}).format(d)+" WAT";};
+async function getJson(url){const r=await fetch(url,{cache:"no-store",headers:{Accept:"application/json"}});const data=await r.json().catch(()=>({detail:"Unexpected response"}));if(!r.ok)throw new Error(data.detail||"News service unavailable");return data;}
+function statusText(article){return article.feed_summary_only?"HEADLINE / FEED SUMMARY":"SOURCE REPORT";}
+function card(article){
+ return '<article class="story"><div class="story-top"><span class="category">'+esc(article.source_category||"NEWS")+'</span><span class="tag '+(article.feed_summary_only?"summary":"")+'">'+statusText(article)+'</span></div><div class="story-body"><h2>'+esc(article.title)+'</h2><p class="excerpt">'+esc(article.summary||"Open the original publisher report for full details.")+'</p><div class="story-foot"><span>'+esc(article.publisher||article.source_name)+' · '+date(article.published_at)+'</span><a class="read" href="/article/'+encodeURIComponent(article.id)+'">READ REPORT ↗</a></div></div></article>';
+}
+function renderCategories(categories){
+ const rows=[""].concat(categories||[]);
+ $("categories").innerHTML=rows.map(category=>'<button class="chip '+(selectedCategory===category?"active":"")+'" data-category="'+esc(category)+'">'+esc(category?category.replace(/_/g," "):"ALL REPORTS")+'</button>').join("");
+ $("categories").querySelectorAll("[data-category]").forEach(btn=>btn.addEventListener("click",()=>{
+  selectedCategory=btn.dataset.category;offset=0;allLoaded=false;$("results").innerHTML='<div class="state"><strong>Loading reports.</strong>Applying category filter.</div>';$("pagination").hidden=true;renderCategorySelection();loadArticles(true);
+ }));
+}
+function renderCategorySelection(){
+ $("categories").querySelectorAll("[data-category]").forEach(btn=>btn.classList.toggle("active",btn.dataset.category===selectedCategory));
+}
+async function loadCategories(){
+ try{const payload=await getJson("/api/public/news-categories");renderCategories(payload.categories||[]);}
+ catch{$("categories").hidden=true;}
+}
+async function loadArticles(reset){
+ if(loading||allLoaded)return;loading=true;
+ try{
+  const params=new URLSearchParams({hours:"24",limit:String(limit),offset:String(offset)});
+  if(query.length>=2)params.set("q",query);
+  if(selectedCategory)params.set("category",selectedCategory);
+  const payload=await getJson("/api/public/articles?"+params.toString());
+  const rows=payload.articles||[];
+  if(reset)$("results").innerHTML="";
+  if(!rows.length&&reset)$("results").innerHTML='<div class="state"><strong>No current reports found.</strong>There are no matching reports within the last 24 hours and recent retrieval window. Try another category or a broader search.</div>';
+  if(rows.length){
+   if(reset)$("results").className="grid";
+   $("results").insertAdjacentHTML("beforeend",rows.map(card).join(""));
+  }
+  $("asof").textContent="UPDATED "+date(payload.as_of);
+  offset+=rows.length;allLoaded=rows.length<limit;$("pagination").hidden=allLoaded;
+ }catch(error){
+  if(reset)$("results").innerHTML='<div class="state"><strong>News service unavailable.</strong>'+esc(error.message)+' We do not replace a failed live query with cached headlines.</div>';
+  $("asof").textContent="UPDATE UNAVAILABLE";
+ }finally{loading=false;}
+}
+async function loadArticle(){
+ $("listing").hidden=true;$("article").hidden=false;
+ try{
+  const row=await getJson("/api/public/articles/"+encodeURIComponent(articleMode));
+  const a=row;
+  $("pageTitle").textContent=a.title;
+  $("kicker").textContent=(a.source_category||"NEWS")+" / ORIGINAL SOURCE REPORT";
+  $("intro").textContent="A report retrieved from "+(a.publisher||a.source_name)+".";
+  $("asof").textContent="PUBLISHED "+date(a.published_at);
+  $("article").innerHTML='<article class="article"><div class="article-meta"><span>'+esc(a.publisher||a.source_name)+'</span><span>Published '+date(a.published_at)+'</span><span>Retrieved '+date(a.retrieved_at)+'</span><span class="tag '+(a.feed_summary_only?"summary":"")+'">'+statusText(a)+'</span></div><p class="article-copy">'+esc(a.summary||"The stored source text is not available as a full extract. Visit the publisher for the original report.")+'</p><div class="disclaimer"><strong>Editorial status:</strong> This is a source-reported item, not a declaration that the underlying event is happening now. It has not been presented here as independently verified by 234 News. '+(a.feed_summary_only?"Only a headline/feed summary was retrieved; no full article is available in the newsroom store. ":"")+'For complete reporting, context and corrections, consult the original publisher.</div><a class="source-button" href="'+esc(a.source_url)+'" target="_blank" rel="noopener noreferrer">READ THE ORIGINAL REPORT ↗</a></article>';
+ }catch(error){
+  $("article").innerHTML='<div class="state"><strong>This report is no longer in the current news window.</strong>'+esc(error.message)+' Return to the latest reports to see current source material.</div>';
+ }
+}
+$("searchForm").addEventListener("submit",event=>{event.preventDefault();query=$("search").value.trim();offset=0;allLoaded=false;loadArticles(true);});
+$("loadMore").addEventListener("click",()=>loadArticles(false));
+$("year").textContent=new Date().getFullYear();
+if(articleMode){loadArticle();}
+else{
+ if(selectedCategory){$("pageTitle").textContent=selectedCategory.replace(/_/g," ")+" reports";}
+ loadCategories().then(()=>renderCategorySelection());
+ loadArticles(true);
+}
+</script>
+</body>
+</html>

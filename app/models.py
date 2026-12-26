@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
-    Boolean, DateTime, ForeignKey, Integer, JSON, SmallInteger,
+    Boolean, DateTime, ForeignKey, Integer, JSON, Numeric, SmallInteger,
     String, Text, Time, UniqueConstraint, Index
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -103,6 +103,8 @@ class SourceObservation(Base):
     reference_period: Mapped[str | None] = mapped_column(String(180), nullable=True)
     source_url: Mapped[str] = mapped_column(String(1500))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    publication_timestamp_precision: Mapped[str] = mapped_column(String(16), default="timestamp")
+    ingestion_method: Mapped[str] = mapped_column(String(32), default="unknown")
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     freshness_window_minutes: Mapped[int] = mapped_column(Integer, default=1440)
@@ -110,6 +112,30 @@ class SourceObservation(Base):
     freshness_classification: Mapped[str] = mapped_column(
         String(40), default="timestamp_unknown"
     )
+
+
+class SourceObservationReview(Base):
+    __tablename__ = "source_observation_reviews"
+    __table_args__ = (
+        Index("ix_source_observation_reviews_observation", "observation_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    observation_id: Mapped[str] = mapped_column(
+        ForeignKey("source_observations.id", ondelete="CASCADE")
+    )
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(20))
+    source_page_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    metric_label_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    unit_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    reference_period_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    corroborating_source_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    corroborating_observation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("source_observations.id", ondelete="SET NULL"), nullable=True
+    )
+    review_note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Article(Base):
@@ -168,6 +194,29 @@ class Evidence(Base):
     source_url: Mapped[str] = mapped_column(String(1500))
     evidence_role: Mapped[str] = mapped_column(String(40), default="supporting")
     independent_source_key: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StoryLinkCandidate(Base):
+    __tablename__ = "story_link_candidates"
+    __table_args__ = (
+        UniqueConstraint("candidate_story_id", "candidate_article_id"),
+        Index("ix_story_link_candidates_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    candidate_story_id: Mapped[str] = mapped_column(
+        ForeignKey("stories.id", ondelete="CASCADE")
+    )
+    candidate_article_id: Mapped[str] = mapped_column(
+        ForeignKey("articles.id", ondelete="CASCADE")
+    )
+    match_score: Mapped[float] = mapped_column(Numeric(5, 2), default=0)
+    match_reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(32), default="pending_review")
+    reviewed_by: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -336,6 +385,32 @@ class VisualAsset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class VisualAssetRightsReview(Base):
+    __tablename__ = "visual_asset_rights_reviews"
+    __table_args__ = (
+        Index("ix_visual_asset_rights_reviews_asset", "visual_asset_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    visual_asset_id: Mapped[str] = mapped_column(
+        ForeignKey("visual_assets.id", ondelete="CASCADE")
+    )
+    reviewer: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    licence_status: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    source_page_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
+    license_url: Mapped[str | None] = mapped_column(String(1500), nullable=True)
+    attribution_requirements: Mapped[str] = mapped_column(Text, default="")
+    illustrative_only: Mapped[bool] = mapped_column(Boolean, default=True)
+    source_page_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    licence_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    attribution_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    event_relevance_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    event_date_checked_or_unavailable: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Rundown(Base):
     __tablename__ = "rundowns"
 
@@ -363,6 +438,28 @@ class RundownSegment(Base):
     evidence_refs: Mapped[list] = mapped_column(JSON, default=list)
     visual_cues: Mapped[list] = mapped_column(JSON, default=list)
     editorial_status: Mapped[str] = mapped_column(String(40), default="needs_research")
+
+
+class RundownEditorialReview(Base):
+    __tablename__ = "rundown_editorial_reviews"
+    __table_args__ = (
+        Index("ix_rundown_editorial_reviews_rundown_created", "rundown_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    rundown_id: Mapped[str] = mapped_column(
+        ForeignKey("rundowns.id", ondelete="CASCADE")
+    )
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    timing_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    script_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    source_evidence_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    visual_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    guest_booking_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text)
+    blockers: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class CrawlEvent(Base):

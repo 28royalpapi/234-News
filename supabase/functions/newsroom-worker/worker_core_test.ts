@@ -1,8 +1,10 @@
 import {
+  assertResearchAssignmentsPresent,
   boundedRetryDelayMs,
   extractObservationCandidates,
   observationFreshnessWindowMinutes,
   observationRecordIdFromHash,
+  missingResearchAssignmentSlugs,
   buildResearchTimeline, buildVisualCue, canonicaliseUrl, commonsCandidateRelevanceScore, isLikelyArticleCandidate, mapCommonsLicence, parseFeedItems,
   routeResearchDesks,
   scoreForDesk, segmentDurations, stripHtml,
@@ -228,4 +230,56 @@ Deno.test("observation record identifiers are stable and fit the database UUID c
   let rejected = false;
   try { observationRecordIdFromHash("abc123"); } catch { rejected = true; }
   if (!rejected) throw new Error("Short hashes must be rejected");
+});
+
+
+
+Deno.test("programme schedule repairs missing desk assignments without duplicating existing desks", () => {
+  const missing = missingResearchAssignmentSlugs(
+    "occurrence-a",
+    ["politics", "economy", "sports", "politics"],
+    [
+      { occurrence_id: "occurrence-a", desk_slug: "politics" },
+      { occurrence_id: "occurrence-b", desk_slug: "economy" },
+    ],
+  );
+  if (JSON.stringify(missing) !== JSON.stringify(["economy", "sports"])) {
+    throw new Error("Incorrect missing desk assignment plan: " + JSON.stringify(missing));
+  }
+  const none = missingResearchAssignmentSlugs(
+    "occurrence-a",
+    ["politics", "economy"],
+    [
+      { occurrence_id: "occurrence-a", desk_slug: "politics" },
+      { occurrence_id: "occurrence-a", desk_slug: "economy" },
+    ],
+  );
+  if (none.length !== 0) throw new Error("Existing desk assignments were duplicated");
+});
+
+
+Deno.test("scheduled research cannot complete without desk assignments", () => {
+  const researchStages = [
+    "T_MINUS_24H",
+    "T_MINUS_6H",
+    "T_MINUS_2H",
+    "T_MINUS_30M",
+    "ON_AIR",
+    "ON_AIR_UPDATE_010",
+    "BREAKING_NEWS_OVERRIDE",
+  ];
+  for (const stage of researchStages) {
+    let blocked = false;
+    try {
+      assertResearchAssignmentsPresent(stage, []);
+    } catch (error) {
+      blocked = String(error).includes("has no desk assignments");
+    }
+    if (!blocked) throw new Error(stage + " was allowed to complete with no assignments");
+  }
+  assertResearchAssignmentsPresent("T_MINUS_24H", [
+    {desk_slug:"nigerian-politics"},
+  ]);
+  // Archival capture is allowed to proceed when an occurrence has no desk rows.
+  assertResearchAssignmentsPresent("AFTER_BROADCAST", []);
 });

@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import (
@@ -22,8 +23,8 @@ from app.data import DESKS, PROGRAMMES, SOURCES, WEEKLY_THEMES
 from app.db import Base, SessionLocal, engine, get_db
 from app.models import (
     Article, CrawlEvent, EditorialTheme, Evidence, Programme, ProgrammeOccurrence, ProgrammeArchive,
-    ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
-    VisualAsset, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation,
+    ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story, StoryLinkCandidate,
+    VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationReview, RundownEditorialReview,
 )
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
@@ -34,7 +35,15 @@ from app.services.ingestion import crawl_source, run_ingestion
 from app.services.ollama import generate_occurrence_briefs, generate_rundown_narration
 from app.services.verification import (
     approval_allowed, independent_article_groups, has_primary_source_evidence,
+    shares_reporting_group, canonical_publisher_host,
 )
+from app.services.visual_rights import validate_visual_clearance
+from app.services.observation_review import (
+    latest_observation_review_summary, normalized_observation_value,
+    normalized_host, observation_url_matches_source,
+)
+from app.services.rundown_review import assess_rundown_readiness
+from app.public_api import router as public_router
 from app.services.rundown import generate_draft_rundown
 from app.services.scheduler import (
     SCHEDULER_HEARTBEAT_KEY, start_scheduler, stop_scheduler, sync_upcoming_occurrences, scheduler,
@@ -132,11 +141,41 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(public_router)
 
 
 @app.get("/")
+def public_home():
+    return FileResponse(STATIC_DIR / "public" / "index.html")
+
+
+@app.get("/news")
+def public_news_page():
+    return FileResponse(STATIC_DIR / "public" / "news.html")
+
+
+@app.get("/category/{category}")
+def public_category_page(category: str):
+    return FileResponse(STATIC_DIR / "public" / "news.html")
+
+
+@app.get("/article/{article_id}")
+def public_article_page(article_id: str):
+    return FileResponse(STATIC_DIR / "public" / "news.html")
+
+
+@app.get("/operator")
 def dashboard():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/operator/live")
+def live_desk():
+    return FileResponse(STATIC_DIR / "public" / "live-desk.html")
+
+@app.get("/live/{story_id}")
+def public_live_event_page(story_id: str):
+    return FileResponse(STATIC_DIR / "public" / "live-event.html")
 
 
 @app.get("/api/health")
@@ -830,6 +869,272 @@ class EvidenceCreate(BaseModel):
     article_id: str | None = None
 
 
+class StoryLinkCandidateReview(BaseModel):
+    decision: str = Field(pattern=r"^(accept|reject)$")
+    reviewed_by: str = Field(min_length=2, max_length=180)
+    review_note: str = Field(min_length=10, max_length=3000)
+    evidence_role: str = Field(default="supporting", pattern=r"^(supporting|primary|context|contradictory)$")
+    publisher_independence_confirmed: bool = False
+
+
+@app.get("/api/story-link-candidates", dependencies=[Depends(require_operator)])
+def list_story_link_candidates(
+    status: str = Query(default="pending_review", pattern=r"^(pending_review|accepted|rejected|all)$"),
+    limit: int = Query(default=100, ge=1, le=300),
+    db: Session = Depends(get_db),
+):
+    query = (
+        db.query(StoryLinkCandidate, Story, Article, Source)
+        .join(Story, Story.id == StoryLinkCandidate.candidate_story_id)
+        .join(Article, Article.id == StoryLinkCandidate.candidate_article_id)
+        .join(Source, Source.id == Article.source_id)
+    )
+    if status != "all":
+        query = query.filter(StoryLinkCandidate.status == status)
+    rows = query.order_by(
+        StoryLinkCandidate.match_score.desc(),
+        StoryLinkCandidate.created_at.desc(),
+    ).limit(limit).all()
+
+    story_ids = list({story.id for _candidate, story, _article, _source in rows})
+    existing_by_story: dict[str, list[dict]] = {}
+    if story_ids:
+        evidence_rows = (
+            db.query(Evidence, Article, Source)
+            .join(Article, Article.id == Evidence.article_id)
+            .join(Source, Source.id == Article.source_id)
+            .filter(Evidence.story_id.in_(story_ids))
+            .order_by(Evidence.created_at.desc())
+            .all()
+        )
+        for evidence, article, source in evidence_rows:
+            existing_by_story.setdefault(evidence.story_id, []).append({
+                "evidence_id": evidence.id,
+                "article_id": article.id,
+                "title": article.title,
+                "publisher": article.publisher or source.name,
+                "source_url": evidence.source_url,
+                "publisher_host": canonical_publisher_host(article),
+                "syndication_group": article.syndication_group,
+                "evidence_role": evidence.evidence_role,
+                "feed_summary": bool(article.feed_summary),
+            })
+
+    output = []
+    for candidate, story, article, source in rows:
+        word_count = len((article.text or "").split())
+        primary = (
+            source.authority_level in {"primary", "regulator"}
+            or source.source_type in {"primary_institution", "regulator"}
+        )
+        output.append({
+            "id": candidate.id,
+            "story_id": story.id,
+            "story_headline": story.headline,
+            "story_verification_status": story.verification_status,
+            "story_editorial_status": story.editorial_status,
+            "article_id": article.id,
+            "article_title": article.title,
+            "publisher": article.publisher or source.name,
+            "source_name": source.name,
+            "source_authority": source.authority_level,
+            "source_type": source.source_type,
+            "source_url": article.original_url or article.canonical_url,
+            "publisher_host": canonical_publisher_host(article),
+            "published_at": article.published_at.isoformat() if article.published_at else None,
+            "retrieved_at": article.retrieved_at.isoformat() if article.retrieved_at else None,
+            "feed_summary_only": bool(article.feed_summary),
+            "full_text_word_count": word_count,
+            "is_primary_source": primary,
+            "syndication_group": article.syndication_group,
+            "match_score": float(candidate.match_score or 0),
+            "match_reason": candidate.match_reason,
+            "status": candidate.status,
+            "reviewed_by": candidate.reviewed_by,
+            "reviewed_at": candidate.reviewed_at.isoformat() if candidate.reviewed_at else None,
+            "review_note": candidate.review_note,
+            "created_at": candidate.created_at.isoformat() if candidate.created_at else None,
+            "already_linked": any(
+                item["article_id"] == article.id
+                for item in existing_by_story.get(story.id, [])
+            ),
+            "existing_reporting": existing_by_story.get(story.id, []),
+        })
+    return {"count": len(output), "candidates": output}
+
+
+@app.post("/api/story-link-candidates/{candidate_id}/review", dependencies=[Depends(require_operator)])
+def review_story_link_candidate(
+    candidate_id: str,
+    payload: StoryLinkCandidateReview,
+    db: Session = Depends(get_db),
+):
+    candidate = db.query(StoryLinkCandidate).filter(
+        StoryLinkCandidate.id == candidate_id
+    ).with_for_update().first()
+    if candidate is None:
+        raise HTTPException(404, "Story-link candidate not found")
+    if candidate.status != "pending_review":
+        raise HTTPException(409, "This candidate has already been reviewed.")
+
+    story = db.query(Story).filter(Story.id == candidate.candidate_story_id).first()
+    article = db.query(Article).filter(Article.id == candidate.candidate_article_id).first()
+    if story is None or article is None:
+        raise HTTPException(409, "Candidate story or article no longer exists.")
+    source = db.query(Source).filter(Source.id == article.source_id).first()
+    if source is None:
+        raise HTTPException(409, "Candidate article has no registered publisher.")
+    reviewer = payload.reviewed_by.strip()
+    note = payload.review_note.strip()
+    existing_candidate_evidence = db.query(Evidence).filter(
+        Evidence.story_id == story.id,
+        Evidence.article_id == article.id,
+    ).first()
+
+    if payload.decision == "reject":
+        if existing_candidate_evidence and existing_candidate_evidence.evidence_role == "candidate_link":
+            existing_candidate_evidence.evidence_role = "rejected_candidate"
+        candidate.status = "rejected"
+        candidate.reviewed_by = reviewer
+        candidate.reviewed_at = datetime.now(timezone.utc)
+        candidate.review_note = note
+        db.add(EditorialDecision(
+            story_id=story.id,
+            decision="story_link_reject",
+            editor_name=reviewer,
+            reason="Rejected article/story match candidate " + candidate.id + ". " + note,
+        ))
+        db.commit()
+        return {
+            "reviewed": True,
+            "decision": "rejected",
+            "story_id": story.id,
+            "story_verification_status": story.verification_status,
+            "editorial_approval_still_required": True,
+        }
+
+    if article.feed_summary:
+        raise HTTPException(409, "A feed headline/summary cannot be accepted as supporting evidence.")
+    if len((article.text or "").split()) < 60:
+        raise HTTPException(409, "The article needs at least 60 words of retrieved full text.")
+    if not (article.original_url or article.canonical_url):
+        raise HTTPException(409, "The candidate article has no usable original source URL.")
+
+    is_primary = (
+        source.authority_level in {"primary", "regulator"}
+        or source.source_type in {"primary_institution", "regulator"}
+    )
+    role = payload.evidence_role
+    if role == "primary" and not is_primary:
+        raise HTTPException(409, "Only a registered primary institution or regulator can be recorded as primary evidence.")
+
+    existing_rows = (
+        db.query(Evidence, Article, Source)
+        .join(Article, Article.id == Evidence.article_id)
+        .join(Source, Source.id == Article.source_id)
+        .filter(Evidence.story_id == story.id)
+        .all()
+    )
+    accepted_existing = [
+        (existing_evidence, existing_article, existing_source)
+        for existing_evidence, existing_article, existing_source in existing_rows
+        if existing_evidence.evidence_role in {"supporting", "primary"}
+        and existing_evidence.article_id != article.id
+        and not existing_article.feed_summary
+        and len((existing_article.text or "").split()) >= 60
+    ]
+    if role in {"supporting", "primary"}:
+        if not payload.publisher_independence_confirmed:
+            raise HTTPException(
+                422,
+                "The editor must explicitly confirm that this is independent original reporting, not a copied or syndicated article.",
+            )
+        for _existing_evidence, existing_article, _existing_source in accepted_existing:
+            if shares_reporting_group(article, existing_article):
+                raise HTTPException(
+                    409,
+                    "This candidate shares a publisher or syndication group with evidence already attached to the story.",
+                )
+
+    source_url = article.original_url or article.canonical_url
+    evidence = existing_candidate_evidence
+    if evidence is None:
+        evidence = Evidence(
+            story_id=story.id,
+            article_id=article.id,
+            claim_text=story.headline,
+            evidence_excerpt=(article.text or "")[:1200],
+            source_url=source_url,
+            evidence_role=role,
+            independent_source_key=(
+                "syndication:" + article.syndication_group
+                if article.syndication_group
+                else "publisher:" + (canonical_publisher_host(article) or source.name.lower())
+            ),
+        )
+        db.add(evidence)
+    else:
+        evidence.evidence_role = role
+        evidence.source_url = source_url
+        evidence.evidence_excerpt = (article.text or "")[:1200]
+        evidence.independent_source_key = (
+            "syndication:" + article.syndication_group
+            if article.syndication_group
+            else "publisher:" + (canonical_publisher_host(article) or source.name.lower())
+        )
+
+    candidate.status = "accepted"
+    candidate.reviewed_by = reviewer
+    candidate.reviewed_at = datetime.now(timezone.utc)
+    candidate.review_note = note
+
+    db.flush()
+    all_rows = (
+        db.query(Evidence, Article, Source)
+        .join(Article, Article.id == Evidence.article_id)
+        .join(Source, Source.id == Article.source_id)
+        .filter(Evidence.story_id == story.id)
+        .all()
+    )
+    articles_by_id = {row.id: row for _ev, row, _src in all_rows}
+    sources_by_id = {row.id: row for _ev, _article, row in all_rows}
+    all_evidence = [ev for ev, _article, _src in all_rows]
+    groups = independent_article_groups(all_evidence, articles_by_id)
+    has_primary = has_primary_source_evidence(all_evidence, articles_by_id, sources_by_id)
+
+    if role == "contradictory":
+        story.verification_status = "disputed"
+    elif role in {"supporting", "primary"}:
+        if has_primary:
+            story.verification_status = "confirmed_by_primary_evidence"
+        elif len(groups) >= 2:
+            story.verification_status = "corroborated"
+        else:
+            story.verification_status = "developing"
+    story.editorial_status = "needs_review"
+    story.requires_editorial_review = True
+
+    db.add(EditorialDecision(
+        story_id=story.id,
+        decision="story_link_accept",
+        editor_name=reviewer,
+        reason=(
+            "Candidate " + candidate.id + " accepted as " + role + ". "
+            "Publisher independence was explicitly reviewed. Editorial note: " + note
+        ),
+    ))
+    db.commit()
+    return {
+        "reviewed": True,
+        "decision": "accepted",
+        "evidence_linked": True,
+        "independent_source_groups": len(groups),
+        "primary_evidence_present": has_primary,
+        "verification_status": story.verification_status,
+        "editorial_approval_still_required": True,
+    }
+
+
 @app.get("/api/stories", dependencies=[Depends(require_operator)])
 def list_stories(db: Session = Depends(get_db)):
     rows = db.query(Story).order_by(Story.updated_at.desc()).limit(100).all()
@@ -1075,6 +1380,288 @@ def list_rundowns(
             } for segment in segments],
         })
     return output
+
+
+class RundownEditorialReviewRequest(BaseModel):
+    decision: str = Field(pattern=r"^(approve|hold|reject)$")
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    timing_checked: bool = False
+    script_checked: bool = False
+    source_evidence_checked: bool = False
+    visual_rights_checked: bool = False
+    guest_booking_checked: bool = False
+    review_note: str = Field(min_length=10, max_length=2000)
+
+
+def _assess_rundown_in_database(
+    db: Session, rundown: Rundown, segments: list[RundownSegment]
+) -> dict:
+    article_ids = {
+        str(value)
+        for segment in segments
+        for value in (segment.evidence_refs or [])
+        if value
+    }
+    verified_article_ids: set[str] = set()
+    full_text_article_ids: set[str] = set()
+
+    if article_ids:
+        verified_rows = (
+            db.query(Evidence.article_id)
+            .join(Story, Story.id == Evidence.story_id)
+            .filter(
+                Evidence.article_id.in_(article_ids),
+                Evidence.evidence_role.in_(["supporting", "primary"]),
+                Story.verification_status.in_([
+                    "corroborated", "confirmed_by_primary_evidence"
+                ]),
+            )
+            .distinct()
+            .all()
+        )
+        verified_article_ids = {str(row[0]) for row in verified_rows if row[0]}
+        articles = db.query(Article).filter(Article.id.in_(article_ids)).all()
+        full_text_article_ids = {
+            str(article.id)
+            for article in articles
+            if not article.feed_summary and len((article.text or "").split()) >= 60
+        }
+
+    visual_ids = {
+        str(cue.get("asset_id"))
+        for segment in segments
+        for cue in (segment.visual_cues or [])
+        if isinstance(cue, dict) and cue.get("asset_id")
+    }
+    cleared_visual_ids: set[str] = set()
+    if visual_ids:
+        cleared_rows = (
+            db.query(VisualAssetRightsReview.visual_asset_id)
+            .join(
+                VisualAsset,
+                VisualAsset.id == VisualAssetRightsReview.visual_asset_id,
+            )
+            .filter(
+                VisualAsset.id.in_(visual_ids),
+                VisualAsset.reuse_approved.is_(True),
+                VisualAsset.illustrative_only.is_(False),
+                VisualAssetRightsReview.decision == "cleared",
+                VisualAssetRightsReview.illustrative_only.is_(False),
+                VisualAssetRightsReview.source_page_checked.is_(True),
+                VisualAssetRightsReview.licence_checked.is_(True),
+                VisualAssetRightsReview.attribution_checked.is_(True),
+                VisualAssetRightsReview.event_relevance_checked.is_(True),
+                VisualAssetRightsReview.event_date_checked_or_unavailable.is_(True),
+            )
+            .distinct()
+            .all()
+        )
+        cleared_visual_ids = {
+            str(row[0]) for row in cleared_rows if row[0]
+        }
+
+    needs_guest = any(
+        "interview" in (segment.title or "").casefold()
+        or "discussion" in (segment.title or "").casefold()
+        for segment in segments
+    )
+    interview_ready = False
+    if needs_guest:
+        try:
+            interview_ready = bool(db.execute(text("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM interviews i
+                    WHERE i.occurrence_id = :occurrence_id
+                      AND i.status = 'confirmed'
+                      AND i.editorial_approved IS TRUE
+                      AND i.technical_ready IS TRUE
+                      AND i.confirmed_start_at IS NOT NULL
+                      AND EXISTS (
+                        SELECT 1
+                        FROM interview_guests ig
+                        JOIN recording_consents rc
+                          ON rc.interview_id = ig.interview_id
+                         AND rc.guest_id = ig.guest_id
+                         AND rc.consent_status = 'granted'
+                         AND rc.withdrawn_at IS NULL
+                        WHERE ig.interview_id = i.id
+                          AND ig.confirmation_status = 'confirmed'
+                      )
+                )
+            """), {"occurrence_id": rundown.occurrence_id}).scalar())
+        except SQLAlchemyError:
+            # Local databases may not yet have the guest/interview migrations.
+            # Fail closed: a promised interview cannot become ready on missing
+            # consent or booking tables, and the operator receives a blocker.
+            db.rollback()
+            interview_ready = False
+
+    return assess_rundown_readiness(
+        rundown,
+        segments,
+        verified_article_ids=verified_article_ids,
+        full_text_article_ids=full_text_article_ids,
+        cleared_visual_ids=cleared_visual_ids,
+        interview_ready=interview_ready,
+    )
+
+
+@app.get(
+    "/api/rundowns/{rundown_id}/readiness",
+    dependencies=[Depends(require_operator)],
+)
+def rundown_readiness(rundown_id: str, db: Session = Depends(get_db)):
+    rundown = db.query(Rundown).filter(Rundown.id == rundown_id).first()
+    if rundown is None:
+        raise HTTPException(404, "Rundown not found")
+    segments = (
+        db.query(RundownSegment)
+        .filter(RundownSegment.rundown_id == rundown.id)
+        .order_by(RundownSegment.position)
+        .all()
+    )
+    readiness = _assess_rundown_in_database(db, rundown, segments)
+    latest = (
+        db.query(RundownEditorialReview)
+        .filter(RundownEditorialReview.rundown_id == rundown.id)
+        .order_by(RundownEditorialReview.created_at.desc())
+        .first()
+    )
+    return {
+        "rundown_id": rundown.id,
+        "status": rundown.status,
+        "readiness": readiness,
+        "latest_review": ({
+            "decision": latest.decision,
+            "reviewer_name": latest.reviewer_name,
+            "review_note": latest.review_note,
+            "created_at": latest.created_at.isoformat() if latest.created_at else None,
+            "blockers": latest.blockers or [],
+        } if latest else None),
+    }
+
+
+@app.post(
+    "/api/rundowns/{rundown_id}/review",
+    dependencies=[Depends(require_operator)],
+)
+def review_rundown(
+    rundown_id: str,
+    payload: RundownEditorialReviewRequest,
+    db: Session = Depends(get_db),
+):
+    rundown = db.query(Rundown).filter(Rundown.id == rundown_id).first()
+    if rundown is None:
+        raise HTTPException(404, "Rundown not found")
+
+    blockers: list[str] = []
+    readiness = None
+    if payload.decision == "approve":
+        segments = (
+            db.query(RundownSegment)
+            .filter(RundownSegment.rundown_id == rundown.id)
+            .order_by(RundownSegment.position)
+            .all()
+        )
+        readiness = _assess_rundown_in_database(db, rundown, segments)
+        blockers.extend(readiness["blockers"])
+        required_checks = {
+            "timing_checked": payload.timing_checked,
+            "script_checked": payload.script_checked,
+            "source_evidence_checked": payload.source_evidence_checked,
+            "visual_rights_checked": payload.visual_rights_checked,
+            "guest_booking_checked": payload.guest_booking_checked,
+        }
+        blockers.extend(
+            "Editor checklist not completed: " + name.replace("_", " ") + "."
+            for name, checked in required_checks.items()
+            if not checked
+        )
+        rundown.shortage_minutes = readiness["shortage_minutes"]
+
+    decision_map = {
+        "approve": "approved",
+        "hold": "hold",
+        "reject": "rejected",
+    }
+    audit_decision = (
+        "approval_blocked"
+        if payload.decision == "approve" and blockers
+        else decision_map[payload.decision]
+    )
+    audit = RundownEditorialReview(
+        rundown_id=rundown.id,
+        reviewer_name=payload.reviewer_name.strip(),
+        decision=audit_decision,
+        timing_checked=payload.timing_checked,
+        script_checked=payload.script_checked,
+        source_evidence_checked=payload.source_evidence_checked,
+        visual_rights_checked=payload.visual_rights_checked,
+        guest_booking_checked=payload.guest_booking_checked,
+        review_note=payload.review_note.strip(),
+        blockers=blockers,
+    )
+    db.add(audit)
+
+    if audit_decision == "approved":
+        rundown.status = "editorially_approved"
+        rundown.shortage_minutes = 0
+    elif audit_decision == "hold":
+        rundown.status = "editorial_hold"
+    elif audit_decision == "rejected":
+        rundown.status = "editorial_rejected"
+
+    db.commit()
+    db.refresh(audit)
+
+    if blockers:
+        raise HTTPException(
+            409,
+            detail={
+                "message": "Rundown approval is blocked until every editorial and production requirement is satisfied.",
+                "blockers": blockers,
+                "shortage_minutes": rundown.shortage_minutes,
+                "review_id": audit.id,
+            },
+        )
+
+    return {
+        "review_id": audit.id,
+        "decision": audit_decision,
+        "rundown_status": rundown.status,
+        "editorially_approved": rundown.status == "editorially_approved",
+        "broadcast_ready": False,
+        "blockers": [],
+    }
+
+
+@app.get(
+    "/api/rundowns/{rundown_id}/review-history",
+    dependencies=[Depends(require_operator)],
+)
+def rundown_review_history(rundown_id: str, db: Session = Depends(get_db)):
+    if not db.query(Rundown).filter(Rundown.id == rundown_id).first():
+        raise HTTPException(404, "Rundown not found")
+    rows = (
+        db.query(RundownEditorialReview)
+        .filter(RundownEditorialReview.rundown_id == rundown_id)
+        .order_by(RundownEditorialReview.created_at.desc())
+        .all()
+    )
+    return [{
+        "id": row.id,
+        "reviewer_name": row.reviewer_name,
+        "decision": row.decision,
+        "timing_checked": row.timing_checked,
+        "script_checked": row.script_checked,
+        "source_evidence_checked": row.source_evidence_checked,
+        "visual_rights_checked": row.visual_rights_checked,
+        "guest_booking_checked": row.guest_booking_checked,
+        "review_note": row.review_note,
+        "blockers": row.blockers or [],
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
 
 
 class RundownSegmentUpdate(BaseModel):
@@ -1874,14 +2461,11 @@ class VisualAssetCreate(BaseModel):
 
 @app.post("/api/visual-assets", dependencies=[Depends(require_operator)])
 def create_visual_asset(payload: VisualAssetCreate, db: Session = Depends(get_db)):
-    approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
     if payload.reuse_approved:
-        if payload.licence_status not in approved_licences:
-            raise HTTPException(409, "An unknown or restricted licence cannot be cleared for broadcast")
-        if not payload.source_page_url or not payload.attribution_requirements.strip():
-            raise HTTPException(409, "Rights clearance requires a reviewable source page and documented attribution terms")
-        if payload.licence_status != "permission_granted" and not payload.license_url:
-            raise HTTPException(409, "A reusable licence URL is required before rights clearance")
+        raise HTTPException(
+            409,
+            "New visual candidates cannot be pre-cleared. Use the explicit rights-review endpoint after inspecting the original file page.",
+        )
     if payload.story_id and not db.query(Story).filter(Story.id == payload.story_id).first():
         raise HTTPException(404, "Story not found")
     asset = VisualAsset(**payload.model_dump())
@@ -1914,21 +2498,19 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
     updates = payload.model_dump(exclude_unset=True)
     if updates.get("story_id") and not db.query(Story).filter(Story.id == updates["story_id"]).first():
         raise HTTPException(404, "Story not found")
-    resulting = {
-        "licence_status": updates.get("licence_status", asset.licence_status),
-        "reuse_approved": updates.get("reuse_approved", asset.reuse_approved),
-        "source_page_url": updates.get("source_page_url", asset.source_page_url),
-        "license_url": updates.get("license_url", asset.license_url),
-        "attribution_requirements": updates.get("attribution_requirements", asset.attribution_requirements),
-    }
-    if resulting["reuse_approved"]:
-        approved_licences = {"permission_granted", "public_domain", "cc_by", "cc_by_sa", "licensed"}
-        if resulting["licence_status"] not in approved_licences:
-            raise HTTPException(409, "An unknown or restricted licence cannot be cleared for broadcast")
-        if not resulting["source_page_url"] or not (resulting["attribution_requirements"] or "").strip():
-            raise HTTPException(409, "Rights clearance requires a reviewable source page and documented attribution terms")
-        if resulting["licence_status"] != "permission_granted" and not resulting["license_url"]:
-            raise HTTPException(409, "A reusable licence URL is required before rights clearance")
+    if updates.get("reuse_approved") is True:
+        raise HTTPException(
+            409,
+            "Use the explicit visual review endpoint with reviewer identity and completed rights checks.",
+        )
+    rights_metadata_changed = any(key in updates for key in (
+        "source_page_url", "license_url", "licence_status", "attribution_requirements"
+    ))
+    revoke_previous_clearance = bool(asset.reuse_approved and (
+        rights_metadata_changed or updates.get("reuse_approved") is False
+    ))
+    if revoke_previous_clearance:
+        updates["reuse_approved"] = False
     if updates.get("illustrative_only") is False:
         creator = updates.get("creator", asset.creator)
         location = updates.get("location", asset.location)
@@ -1937,13 +2519,121 @@ def update_visual_asset(asset_id: str, payload: VisualAssetUpdate, db: Session =
             raise HTTPException(409, "Non-illustrative event media requires creator, location, event publication date and source-page provenance")
     for key, value in updates.items():
         setattr(asset, key, value)
+    if revoke_previous_clearance:
+        db.add(VisualAssetRightsReview(
+            visual_asset_id=asset.id,
+            reviewer="system",
+            decision="revoked",
+            licence_status=asset.licence_status,
+            source_page_url=asset.source_page_url,
+            license_url=asset.license_url,
+            attribution_requirements=asset.attribution_requirements or "",
+            illustrative_only=bool(asset.illustrative_only),
+            review_note="Previous reuse clearance revoked because rights metadata changed or an editor explicitly removed approval.",
+        ))
     db.commit()
     return {
         "updated": True, "id": asset.id,
         "reuse_approved": asset.reuse_approved,
         "illustrative_only": asset.illustrative_only,
         "licence_status": asset.licence_status,
+        "rights_clearance_revoked": revoke_previous_clearance,
     }
+
+
+
+class VisualAssetReviewRequest(BaseModel):
+    decision: str = Field(default="approve", pattern=r"^(approve|reject)$")
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    source_page_checked: bool = False
+    licence_checked: bool = False
+    attribution_checked: bool = False
+    event_relevance_checked: bool = False
+    event_date_checked_or_unavailable: bool = False
+    notes: str = Field(min_length=8, max_length=3000)
+
+
+@app.post("/api/visual-assets/{asset_id}/review", dependencies=[Depends(require_operator)])
+def review_visual_asset(
+    asset_id: str,
+    payload: VisualAssetReviewRequest,
+    db: Session = Depends(get_db),
+):
+    asset = db.query(VisualAsset).filter(VisualAsset.id == asset_id).first()
+    if asset is None:
+        raise HTTPException(404, "Visual asset not found")
+
+    checks = {
+        "source_page_checked": payload.source_page_checked,
+        "licence_checked": payload.licence_checked,
+        "attribution_checked": payload.attribution_checked,
+        "event_relevance_checked": payload.event_relevance_checked,
+        "event_date_checked_or_unavailable": payload.event_date_checked_or_unavailable,
+    }
+    if payload.decision == "approve":
+        try:
+            validate_visual_clearance(asset, checks)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        asset.reuse_approved = True
+        decision = "cleared"
+    else:
+        asset.reuse_approved = False
+        decision = "rejected"
+
+    review = VisualAssetRightsReview(
+        visual_asset_id=asset.id,
+        reviewer=payload.reviewer_name.strip(),
+        decision=decision,
+        licence_status=asset.licence_status,
+        source_page_url=asset.source_page_url,
+        license_url=asset.license_url,
+        attribution_requirements=asset.attribution_requirements or "",
+        illustrative_only=bool(asset.illustrative_only),
+        review_note=payload.notes.strip(),
+        **checks,
+    )
+    db.add(review)
+    db.commit()
+    db.refresh(review)
+    return {
+        "review_id": review.id,
+        "asset_id": asset.id,
+        "decision": decision,
+        "reuse_approved": asset.reuse_approved,
+        "illustrative_only": asset.illustrative_only,
+        "message": (
+            "Reuse rights reviewed. Illustrative media remains labelled illustrative."
+            if asset.reuse_approved and asset.illustrative_only
+            else "Review recorded; no automatic event-authenticity claim is made."
+        ),
+    }
+
+
+@app.get("/api/visual-assets/{asset_id}/review-history", dependencies=[Depends(require_operator)])
+def visual_asset_review_history(asset_id: str, db: Session = Depends(get_db)):
+    if not db.query(VisualAsset).filter(VisualAsset.id == asset_id).first():
+        raise HTTPException(404, "Visual asset not found")
+    rows = db.query(VisualAssetRightsReview).filter(
+        VisualAssetRightsReview.visual_asset_id == asset_id
+    ).order_by(VisualAssetRightsReview.created_at.desc()).all()
+    return [{
+        "id": row.id,
+        "reviewer": row.reviewer,
+        "decision": row.decision,
+        "licence_status": row.licence_status,
+        "source_page_url": row.source_page_url,
+        "license_url": row.license_url,
+        "attribution_requirements": row.attribution_requirements,
+        "illustrative_only": row.illustrative_only,
+        "source_page_checked": row.source_page_checked,
+        "licence_checked": row.licence_checked,
+        "attribution_checked": row.attribution_checked,
+        "event_relevance_checked": row.event_relevance_checked,
+        "event_date_checked_or_unavailable": row.event_date_checked_or_unavailable,
+        "review_note": row.review_note,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
 
 
 
@@ -1959,33 +2649,91 @@ class ObservationCreate(BaseModel):
     reported_delay_minutes: int = Field(default=0, ge=0, le=525600)
 
 
+class ObservationReviewRequest(BaseModel):
+    decision: str = Field(default="verify", pattern=r"^(verify|reject)$")
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    source_page_checked: bool = False
+    metric_label_checked: bool = False
+    unit_checked: bool = False
+    reference_period_checked: bool = False
+    corroborating_source_checked: bool = False
+    corroborating_observation_id: str | None = None
+    review_note: str = Field(min_length=8, max_length=3000)
+
+
 @app.get("/api/observations", dependencies=[Depends(require_operator)])
-def list_observations(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
-    rows = db.query(SourceObservation).order_by(SourceObservation.retrieved_at.desc()).limit(limit).all()
+def list_observations(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(SourceObservation, Source)
+        .join(Source, Source.id == SourceObservation.source_id)
+        .order_by(SourceObservation.retrieved_at.desc())
+        .limit(limit)
+        .all()
+    )
+    observation_ids = [row.id for row, _source in rows]
+    review_summary = {}
+    if observation_ids:
+        review_rows = (
+            db.query(SourceObservationReview)
+            .filter(SourceObservationReview.observation_id.in_(observation_ids))
+            .order_by(SourceObservationReview.created_at.desc(), SourceObservationReview.id.desc())
+            .all()
+        )
+        review_summary = latest_observation_review_summary(review_rows)
+
     output = []
-    for row in rows:
-        source = db.query(Source).filter(Source.id == row.source_id).first()
+    for row, source in rows:
         freshness = classify_freshness(
             row.published_at, row.freshness_window_minutes, row.reported_delay_minutes
         )
         if row.freshness_classification != freshness["classification"]:
             row.freshness_classification = freshness["classification"]
+        audit = review_summary.get(row.id, {})
+        latest = audit.get("latest_review")
+        is_primary = (
+            source.authority_level in {"primary", "regulator"}
+            or source.source_type in {"primary_institution", "regulator"}
+        )
+        host = normalized_host(row.source_url)
         output.append({
             "id": row.id,
+            "source_id": row.source_id,
+            "source_authority": source.authority_level,
+            "source_type": source.source_type,
+            "is_primary_source": is_primary,
+            "source_url_matches_registered_source": observation_url_matches_source(row, source),
+            "publisher_host": host,
             "metric_name": row.metric_name,
             "value": row.value_text,
             "unit": row.unit,
             "reference_period": row.reference_period,
-            "source": source.name if source else "Unknown source",
+            "source": source.name,
             "source_url": row.source_url,
             "publication_timestamp": row.published_at.isoformat() if row.published_at else None,
+            "publication_timestamp_precision": row.publication_timestamp_precision or "timestamp",
+            "ingestion_method": row.ingestion_method or "unknown",
             "retrieval_timestamp": row.retrieved_at.isoformat(),
             "verification_timestamp": row.verified_at.isoformat() if row.verified_at else None,
+            "review_status": (
+                "verified" if row.verified_at else
+                "review_recorded_not_verified" if latest else
+                "awaiting_editorial_verification"
+            ),
+            "latest_review_decision": latest.decision if latest else None,
+            "latest_reviewer": latest.reviewer_name if latest else None,
+            "latest_review_note": latest.review_note if latest else None,
+            "latest_review_timestamp": latest.created_at.isoformat() if latest and latest.created_at else None,
+            "review_history_count": int(audit.get("review_count", 0)),
             "freshness_window_minutes": row.freshness_window_minutes,
             "reported_delay_minutes": row.reported_delay_minutes,
             "freshness_classification": row.freshness_classification,
             "freshness": freshness,
+            "is_live": False,
         })
+    db.commit()
     return output
 
 
@@ -2001,6 +2749,8 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
     )
     row = SourceObservation(
         **payload.model_dump(),
+        publication_timestamp_precision="timestamp",
+        ingestion_method="editorial_entry",
         retrieved_at=retrieved_at,
         freshness_classification=freshness["classification"],
     )
@@ -2010,28 +2760,205 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
         "id": row.id,
         "freshness_classification": row.freshness_classification,
         "freshness": freshness,
+        "review_status": "awaiting_editorial_verification",
         "is_live": False,
     }
 
 
-@app.post("/api/observations/{observation_id}/verify", dependencies=[Depends(require_operator)])
-def verify_observation(observation_id: str, db: Session = Depends(get_db)):
+@app.post("/api/observations/{observation_id}/review", dependencies=[Depends(require_operator)])
+def review_observation(
+    observation_id: str,
+    payload: ObservationReviewRequest,
+    db: Session = Depends(get_db),
+):
     row = db.query(SourceObservation).filter(SourceObservation.id == observation_id).first()
-    if not row:
+    if row is None:
         raise HTTPException(404, "Observation not found")
-    row.verified_at = datetime.now(timezone.utc)
-    freshness = classify_freshness(
-        row.published_at, row.freshness_window_minutes, row.reported_delay_minutes,
-        now=row.verified_at,
+    source = db.query(Source).filter(Source.id == row.source_id).first()
+    if source is None:
+        raise HTTPException(409, "The observation's registered source no longer exists.")
+
+    reviewer = payload.reviewer_name.strip()
+    note = payload.review_note.strip()
+    corroborating_id = None
+
+    if payload.decision == "verify":
+        required_checks = {
+            "source_page_checked": payload.source_page_checked,
+            "metric_label_checked": payload.metric_label_checked,
+            "unit_checked": payload.unit_checked,
+            "reference_period_checked": payload.reference_period_checked,
+        }
+        missing = [name for name, checked in required_checks.items() if not checked]
+        if missing:
+            raise HTTPException(
+                422,
+                "Verification requires a human check of the source page, metric label, unit and reference period.",
+            )
+
+        numeric_value = normalized_observation_value(row.value_text)
+        if numeric_value is None:
+            raise HTTPException(409, "Only a single explicit numeric observation can be verified.")
+        if not (row.unit or "").strip():
+            raise HTTPException(409, "A unit is required before a structured observation can be verified.")
+        if not (row.reference_period or "").strip():
+            raise HTTPException(409, "A reference period is required before a structured observation can be verified.")
+        if not observation_url_matches_source(row, source):
+            raise HTTPException(409, "The observation URL does not match the registered source domain.")
+
+        is_primary = (
+            source.authority_level in {"primary", "regulator"}
+            or source.source_type in {"primary_institution", "regulator"}
+        )
+        if not is_primary:
+            if not payload.corroborating_observation_id:
+                raise HTTPException(
+                    409,
+                    "A secondary-source observation requires a matching observation from a different registered publisher.",
+                )
+            if not payload.corroborating_source_checked:
+                raise HTTPException(
+                    422,
+                    "Check the corroborating source page and its metric, value, unit and period.",
+                )
+            corroborating = db.query(SourceObservation).filter(
+                SourceObservation.id == payload.corroborating_observation_id
+            ).first()
+            if corroborating is None or corroborating.id == row.id:
+                raise HTTPException(404, "Corroborating observation not found.")
+            corroborating_value = normalized_observation_value(corroborating.value_text)
+            if (
+                corroborating_value is None
+                or not (corroborating.unit or "").strip()
+                or not (corroborating.reference_period or "").strip()
+            ):
+                raise HTTPException(
+                    409,
+                    "The corroborating observation must include a numeric value, unit and reference period.",
+                )
+            corroborating_source = db.query(Source).filter(
+                Source.id == corroborating.source_id
+            ).first()
+            if corroborating_source is None:
+                raise HTTPException(409, "The corroborating observation has no registered source.")
+            if corroborating.source_id == row.source_id:
+                raise HTTPException(409, "Corroboration must come from a different registered source.")
+            if not observation_url_matches_source(corroborating, corroborating_source):
+                raise HTTPException(409, "The corroborating URL does not match its registered source domain.")
+            if normalized_host(row.source_url) == normalized_host(corroborating.source_url):
+                raise HTTPException(409, "Corroboration must come from a different publisher domain.")
+            if corroborating.metric_name.strip().casefold() != row.metric_name.strip().casefold():
+                raise HTTPException(409, "The corroborating observation measures a different indicator.")
+            if (corroborating.unit or "").strip().casefold() != (row.unit or "").strip().casefold():
+                raise HTTPException(409, "The corroborating observation uses a different unit.")
+            if (corroborating.reference_period or "").strip().casefold() != (row.reference_period or "").strip().casefold():
+                raise HTTPException(409, "The corroborating observation uses a different reference period.")
+            if corroborating_value != numeric_value:
+                raise HTTPException(409, "The corroborating observation reports a different numeric value.")
+            corroborating_id = corroborating.id
+
+        row.verified_at = datetime.now(timezone.utc)
+        row.freshness_classification = classify_freshness(
+            row.published_at, row.freshness_window_minutes, row.reported_delay_minutes,
+            now=row.verified_at,
+        )["classification"]
+    else:
+        row.verified_at = None
+
+        # Revoke dependent secondary-source verifications that relied solely on
+        # this observation. A separate, independently verified support is retained.
+        dependent_reviews = db.query(SourceObservationReview).filter(
+            SourceObservationReview.corroborating_observation_id == row.id,
+            SourceObservationReview.decision == "verified",
+        ).all()
+        for dependent_review in dependent_reviews:
+            dependent = db.query(SourceObservation).filter(
+                SourceObservation.id == dependent_review.observation_id
+            ).first()
+            if dependent is None or dependent.verified_at is None:
+                continue
+            alternate_support = db.query(SourceObservationReview).filter(
+                SourceObservationReview.observation_id == dependent.id,
+                SourceObservationReview.decision == "verified",
+                SourceObservationReview.corroborating_observation_id != row.id,
+            ).first()
+            if alternate_support:
+                continue
+            dependent.verified_at = None
+            db.add(SourceObservationReview(
+                observation_id=dependent.id,
+                reviewer_name=reviewer,
+                decision="rejected",
+                source_page_checked=False,
+                metric_label_checked=False,
+                unit_checked=False,
+                reference_period_checked=False,
+                corroborating_source_checked=True,
+                corroborating_observation_id=row.id,
+                review_note=(
+                    "Verification revoked because supporting observation " + row.id +
+                    " was rejected. " + note
+                )[:3000],
+            ))
+
+    review = SourceObservationReview(
+        observation_id=row.id,
+        reviewer_name=reviewer,
+        decision="verified" if payload.decision == "verify" else "rejected",
+        source_page_checked=payload.source_page_checked,
+        metric_label_checked=payload.metric_label_checked,
+        unit_checked=payload.unit_checked,
+        reference_period_checked=payload.reference_period_checked,
+        corroborating_source_checked=payload.corroborating_source_checked,
+        corroborating_observation_id=corroborating_id,
+        review_note=note,
     )
-    row.freshness_classification = freshness["classification"]
+    db.add(review)
     db.commit()
+    db.refresh(review)
     return {
-        "verified": True,
-        "verified_at": row.verified_at.isoformat(),
+        "reviewed": True,
+        "decision": review.decision,
+        "observation_id": row.id,
+        "verified": row.verified_at is not None,
+        "verified_at": row.verified_at.isoformat() if row.verified_at else None,
+        "review_id": review.id,
+        "corroborating_observation_id": corroborating_id,
         "freshness_classification": row.freshness_classification,
+        "is_live": False,
     }
 
+
+@app.get("/api/observations/{observation_id}/review-history", dependencies=[Depends(require_operator)])
+def observation_review_history(observation_id: str, db: Session = Depends(get_db)):
+    if not db.query(SourceObservation).filter(SourceObservation.id == observation_id).first():
+        raise HTTPException(404, "Observation not found")
+    rows = db.query(SourceObservationReview).filter(
+        SourceObservationReview.observation_id == observation_id
+    ).order_by(SourceObservationReview.created_at.desc()).all()
+    return [{
+        "id": row.id,
+        "reviewer_name": row.reviewer_name,
+        "decision": row.decision,
+        "source_page_checked": row.source_page_checked,
+        "metric_label_checked": row.metric_label_checked,
+        "unit_checked": row.unit_checked,
+        "reference_period_checked": row.reference_period_checked,
+        "corroborating_source_checked": row.corroborating_source_checked,
+        "corroborating_observation_id": row.corroborating_observation_id,
+        "review_note": row.review_note,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
+
+
+@app.post("/api/observations/{observation_id}/verify", dependencies=[Depends(require_operator)])
+def legacy_verify_observation(observation_id: str, db: Session = Depends(get_db)):
+    if not db.query(SourceObservation).filter(SourceObservation.id == observation_id).first():
+        raise HTTPException(404, "Observation not found")
+    raise HTTPException(
+        409,
+        "Unstructured verification is disabled. Use /api/observations/{observation_id}/review with the source, value and corroboration checklist.",
+    )
 
 
 @app.post("/api/visual-research/search", dependencies=[Depends(require_operator)])
