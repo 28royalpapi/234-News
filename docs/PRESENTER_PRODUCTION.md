@@ -85,3 +85,8 @@ The avatar worker must use only original 234 News synthetic character artwork. D
 ## Current acceptance status
 
 The Supabase presenter schema, three identity profiles, 91 slot assignments, candidate engine registry, API approval gates, local YarnGPT worker source and operator studio page are present in this branch. The migration is applied to the connected Supabase project. The voice/video models have **not** been run on a production GPU, no presenter artwork has been created or approved, and no live stream is connected. This is a substantial foundation, not a finished AI television channel.
+
+
+## Pronunciation override behaviour
+
+The newsroom sends only approved dictionary entries to a TTS worker. Overrides are applied to the spoken text payload and never mutate the stored editorial narration. The first YarnGPT worker accepts only English speaking text, so Yoruba/Igbo/Hausa phrases must not be inserted into it as though those languages are supported. Native-language overrides belong to a separately tested, language-specific engine. Use readable target spellings that were confirmed by a fluent reviewer; do not assume IPA text or generic romanisation is correctly pronounced by an English-only engine.
