@@ -348,7 +348,8 @@ export function newsSourcePriority(sourceType:string, authorityLevel:string, url
   const publisherRank = type === "news_publisher" ? 0 : type === "news_agency" ? 1 :
     type === "specialist_publication" ? 2 : 3;
   const authorityRank = authority === "primary" || authority === "regulator" ? 0 : 1;
-  const nigeriaRank = /\.ng(?:\/|$)/.test(host) ? 0 : 1;
+  const nigeriaPublisher = /\.ng(?:\/|$)|\.com\.ng(?:\/|$)|tvcnews\.tv|arise\.tv|channelstv\.com|punchng\.com|premiumtimesng\.com|vanguardngr\.com|guardian\.ng|dailytrust\.com|thenationonlineng\.net|leadership\.ng|ait\.live/i.test(host);
+  const nigeriaRank = nigeriaPublisher ? 0 : 1;
   return publisherRank * 10 + nigeriaRank * 2 + authorityRank;
 }
 
