@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.config import APP_ENV, NEWSROOM_API_KEY
 from app.db import get_db
 from app.models import Programme, ProgrammeSlot, RundownEditorialReview, RundownSegment
+from app.services.presenter_compositor import render_234_branding
 from app.presenter_models import (
     PresenterEngine,
     PresenterEngineReview,
@@ -139,7 +141,7 @@ class PlayoutItemCreate(BaseModel):
 
 
 @router.get("/readiness", dependencies=[Depends(require_operator)])
-def presenter_readiness(db: Session = Depends(get_db)):
+async def presenter_readiness(db: Session = Depends(get_db)):
     presenters = db.query(PresenterProfile).filter(PresenterProfile.active.is_(True)).count()
     total_slots = db.query(ProgrammeSlot).filter(ProgrammeSlot.active.is_(True)).count()
     assigned_slots = db.query(ProgrammeSlot).filter(
@@ -147,9 +149,25 @@ def presenter_readiness(db: Session = Depends(get_db)):
     ).count()
     engines = db.query(PresenterEngine).all()
     approved_tts = [e for e in engines if e.engine_type == "tts" and e.enabled and e.commercial_status == "approved"]
+    approved_voices = db.query(PresenterProfile).filter(PresenterProfile.voice_status == "approved", PresenterProfile.active.is_(True)).count()
     channel = db.query(PresenterPlayoutChannel).filter(
         PresenterPlayoutChannel.slug == "234-news-preview"
     ).first()
+    tts_url = os.getenv("PRESENTER_TTS_URL", "").strip().rstrip("/")
+    avatar_url = os.getenv("PRESENTER_AVATAR_URL", "").strip().rstrip("/")
+    tts_worker_reachable = False
+    tts_worker_model_loaded = False
+    if tts_url:
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                health = await client.get(f"{tts_url}/health")
+                if health.status_code == 200:
+                    tts_worker_reachable = True
+                    tts_worker_model_loaded = bool(health.json().get("model_loaded"))
+        except (httpx.HTTPError, ValueError):
+            pass
+    ffmpeg_value = os.getenv("PRESENTER_FFMPEG_PATH", "").strip()
+    ffmpeg_available = bool(ffmpeg_value and (Path(ffmpeg_value).is_file() or shutil.which(ffmpeg_value)))
     return {
         "presenter_profiles_created": presenters == 3,
         "presenter_profiles": presenters,
@@ -157,9 +175,11 @@ def presenter_readiness(db: Session = Depends(get_db)):
         "slots_with_presenter_assignment": assigned_slots,
         "slots_assignment_complete": total_slots > 0 and assigned_slots == total_slots,
         "commercially_cleared_tts_engines": len(approved_tts),\n        "presenter_voices_auditioned_and_approved": approved_voices,
-        "tts_runtime_configured": bool(os.getenv("PRESENTER_TTS_URL", "").strip()),
-        "avatar_runtime_configured": bool(os.getenv("PRESENTER_AVATAR_URL", "").strip()),
-        "ffmpeg_available": bool(os.getenv("PRESENTER_FFMPEG_PATH", "").strip()),
+        "tts_runtime_configured": bool(tts_url),
+        "tts_worker_reachable": tts_worker_reachable,
+        "tts_worker_model_loaded": tts_worker_model_loaded,
+        "avatar_runtime_configured": bool(avatar_url),
+        "ffmpeg_available": ffmpeg_available,
         "preview_channel_connected": bool(channel and channel.enabled and channel.playback_url),
         "broadcast_ready": False,
         "blocking_note": "Voice auditions, native-language acceptance, original avatar assets, render-worker deployment, media review and an authorised stream are still required.",
@@ -404,13 +424,20 @@ def create_production_job(payload: ProductionJobCreate, db: Session = Depends(ge
     previous = db.query(func.max(PresenterProductionJob.revision)).filter(
         PresenterProductionJob.rundown_segment_id == segment.id
     ).scalar() or 0
-    cleared = engine.enabled and engine.commercial_status == "approved"
+    engine_cleared = engine.enabled and engine.commercial_status == "approved"
+    voice_cleared = presenter.voice_status == "approved"
+    job_status = "queued_for_audio_generation" if engine_cleared and voice_cleared else (
+        "blocked_engine_clearance" if not engine_cleared else "blocked_voice_audition"
+    )
     job = PresenterProductionJob(
         rundown_segment_id=segment.id, presenter_id=presenter.id, engine_id=engine.id,
         revision=int(previous) + 1, language=payload.language,
         narration_snapshot=narration, voice_preset_snapshot=presenter.candidate_voice_preset,
-        status="queued_for_audio_generation" if cleared else "blocked_engine_clearance",
-        last_error=None if cleared else "The selected TTS engine has not passed commercial, training-data, voice-rights and quality clearance.",
+        status=job_status,
+        last_error=None if job_status == "queued_for_audio_generation" else (
+            "The selected TTS engine has not passed commercial, training-data, voice-rights and quality clearance."
+            if not engine_cleared else "This presenter voice has not passed an individual native-editor audition."
+        ),
     )
     db.add(job)
     db.commit()
@@ -470,17 +497,104 @@ async def render_production_job(job_id: str, db: Session = Depends(get_db)):
         raise HTTPException(502, "Presenter TTS service returned an unexpected response")
     audio_path.write_bytes(response.content)
     job.audio_asset_uri = f"private://presenters/audio/{filename}"
-    job.status = "audio_generated_waiting_for_avatar"
     job.generation_metadata = {
         "tts_engine": engine.slug, "content_type": content_type,
-        "audio_bytes": len(response.content), "generated_at": _utcnow().isoformat(),
+        "audio_bytes": len(response.content), "audio_generated_at": _utcnow().isoformat(),
+    }
+    avatar_url = os.getenv("PRESENTER_AVATAR_URL", "").strip().rstrip("/")
+    if not avatar_url:
+        job.status = "audio_generated_waiting_for_avatar"
+        job.updated_at = _utcnow()
+        db.commit()
+        return JSONResponse(status_code=202, content={
+            "job_id": job.id, "status": job.status,
+            "audio_asset_uri": job.audio_asset_uri,
+            "next_requirement": "A cleared avatar renderer and original licensed presenter artwork are required to produce the video.",
+        })
+
+    video_dir = media_root / "video"
+    staging_dir = media_root / "staging"
+    video_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    raw_video = staging_dir / f"{job.id}-r{job.revision}-raw.mp4"
+    final_video = video_dir / f"{job.id}-r{job.revision}.mp4"
+    avatar_headers = {}
+    avatar_token = os.getenv("PRESENTER_AVATAR_TOKEN", "").strip()
+    if avatar_token:
+        avatar_headers["Authorization"] = f"Bearer {avatar_token}"
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=20.0)) as client:
+            avatar_response = await client.post(
+                f"{avatar_url}/v1/render",
+                files={"audio": (filename, response.content, "audio/wav")},
+                data={
+                    "presenter_slug": presenter.slug,
+                    "presenter_display_name": presenter.display_name,
+                    "synthetic_disclosure": "AI-GENERATED PRESENTER",
+                    "original_avatar_asset_uri": presenter.avatar_asset_uri or "",
+                },
+                headers=avatar_headers,
+            )
+            avatar_response.raise_for_status()
+    except httpx.HTTPError as exc:
+        job.status = "avatar_render_failed"
+        job.last_error = str(exc)[:3000]
+        job.updated_at = _utcnow()
+        db.commit()
+        raise HTTPException(502, "Avatar renderer failed; the failure was recorded")
+    avatar_type = avatar_response.headers.get("content-type", "").lower()
+    if not avatar_type.startswith("video/"):
+        job.status = "avatar_render_failed"
+        job.last_error = "Avatar renderer did not return a video media type"
+        job.updated_at = _utcnow()
+        db.commit()
+        raise HTTPException(502, "Avatar renderer returned an unexpected response")
+    raw_video.write_bytes(avatar_response.content)
+    job.generation_metadata = {
+        **(job.generation_metadata or {}),
+        "avatar_renderer": avatar_url,
+        "avatar_content_type": avatar_type,
+        "raw_video_bytes": len(avatar_response.content),
+        "avatar_rendered_at": _utcnow().isoformat(),
+    }
+    ffmpeg_value = os.getenv("PRESENTER_FFMPEG_PATH", "").strip()
+    ffmpeg_path = ffmpeg_value if ffmpeg_value and (Path(ffmpeg_value).is_file() or shutil.which(ffmpeg_value)) else shutil.which("ffmpeg")
+    if not ffmpeg_path:
+        job.video_asset_uri = f"private://presenters/staging/{raw_video.name}"
+        job.status = "video_rendered_waiting_for_branding"
+        job.updated_at = _utcnow()
+        db.commit()
+        return JSONResponse(status_code=202, content={
+            "job_id": job.id, "status": job.status,
+            "video_asset_uri": job.video_asset_uri,
+            "next_requirement": "FFmpeg must apply the 234 News lower-third, programme identity and permanent synthetic-presenter disclosure.",
+        })
+    segment = db.query(RundownSegment).filter(RundownSegment.id == job.rundown_segment_id).first()
+    try:
+        render_234_branding(
+            raw_video, final_video, headline=segment.title if segment else "234 News",
+            presenter_name=presenter.display_name, programme_name="234 NEWS",
+            ffmpeg_path=ffmpeg_path,
+        )
+    except Exception as exc:
+        job.status = "branding_failed"
+        job.last_error = f"{type(exc).__name__}: {exc}"[:3000]
+        job.updated_at = _utcnow()
+        db.commit()
+        raise HTTPException(502, "234 News video branding failed; the failure was recorded")
+    job.video_asset_uri = f"private://presenters/video/{final_video.name}"
+    job.status = "video_rendered_pending_review"
+    job.generation_metadata = {
+        **(job.generation_metadata or {}),
+        "branded_video_bytes": final_video.stat().st_size,
+        "branded_at": _utcnow().isoformat(),
     }
     job.updated_at = _utcnow()
     db.commit()
     return JSONResponse(status_code=202, content={
         "job_id": job.id, "status": job.status,
-        "audio_asset_uri": job.audio_asset_uri,
-        "next_requirement": "A cleared avatar renderer and original licensed presenter artwork are required to produce the video.",
+        "audio_asset_uri": job.audio_asset_uri, "video_asset_uri": job.video_asset_uri,
+        "next_requirement": "An editor must review pronunciation, lip sync, presenter identity, graphics, synthetic disclosure and media rights.",
     })
 
 
