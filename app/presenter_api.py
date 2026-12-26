@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -22,6 +22,7 @@ from app.services.presenter_compositor import render_234_branding
 from app.presenter_models import (
     PresenterEngine,
     PresenterEngineReview,
+    PresenterAvatarReview,
     PresenterMediaReview,
     PresenterPlayoutChannel,
     PresenterPlayoutItem,
@@ -110,6 +111,16 @@ class ProductionJobCreate(BaseModel):
     language: str = Field(default="en", min_length=2, max_length=12)
 
 
+class AvatarReviewRequest(BaseModel):
+    reviewer_name: str = Field(min_length=2, max_length=180)
+    decision: str
+    original_synthetic_confirmed: bool = False
+    usage_rights_confirmed: bool = False
+    no_real_person_clone_confirmed: bool = False
+    visual_quality_checked: bool = False
+    review_note: str = Field(default="", max_length=4000)
+
+
 class VoiceReviewRequest(BaseModel):
     reviewer_name: str = Field(min_length=2, max_length=180)
     engine_slug: str = Field(min_length=2, max_length=100)
@@ -150,6 +161,7 @@ async def presenter_readiness(db: Session = Depends(get_db)):
     engines = db.query(PresenterEngine).all()
     approved_tts = [e for e in engines if e.engine_type == "tts" and e.enabled and e.commercial_status == "approved"]
     approved_voices = db.query(PresenterProfile).filter(PresenterProfile.voice_status == "approved", PresenterProfile.active.is_(True)).count()
+    approved_avatars = db.query(PresenterProfile).filter(PresenterProfile.avatar_status == "approved", PresenterProfile.avatar_asset_uri.is_not(None), PresenterProfile.active.is_(True)).count()
     channel = db.query(PresenterPlayoutChannel).filter(
         PresenterPlayoutChannel.slug == "234-news-preview"
     ).first()
@@ -175,10 +187,12 @@ async def presenter_readiness(db: Session = Depends(get_db)):
         "slots_with_presenter_assignment": assigned_slots,
         "slots_assignment_complete": total_slots > 0 and assigned_slots == total_slots,
         "commercially_cleared_tts_engines": len(approved_tts),\n        "presenter_voices_auditioned_and_approved": approved_voices,
+        "original_avatars_uploaded_and_approved": approved_avatars,
         "tts_runtime_configured": bool(tts_url),
         "tts_worker_reachable": tts_worker_reachable,
         "tts_worker_model_loaded": tts_worker_model_loaded,
         "avatar_runtime_configured": bool(avatar_url),
+        "original_avatars_approved": approved_avatars == 3,
         "ffmpeg_available": ffmpeg_available,
         "preview_channel_connected": bool(channel and channel.enabled and channel.playback_url),
         "broadcast_ready": False,
@@ -266,6 +280,81 @@ def review_presenter_voice(presenter_slug: str, payload: VoiceReviewRequest, db:
     presenter.updated_at = _utcnow()
     db.commit()
     return {"reviewed": True, "presenter_slug": presenter.slug, "voice_status": presenter.voice_status}
+
+
+@router.post("/{presenter_slug}/avatar", dependencies=[Depends(require_operator)])
+async def upload_presenter_avatar(
+    presenter_slug: str,
+    uploader_name: str = Form(min_length=2, max_length=180),
+    originality_attested: bool = Form(False),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    presenter = db.query(PresenterProfile).filter(PresenterProfile.slug == presenter_slug).first()
+    if not presenter:
+        raise HTTPException(404, "Presenter profile not found")
+    if not originality_attested:
+        raise HTTPException(422, "Confirm that the submitted artwork is an original synthetic 234 News character")
+    if file.content_type not in {"image/png", "image/jpeg", "image/webp"}:
+        raise HTTPException(415, "Avatar artwork must be PNG, JPEG or WebP")
+    content = await file.read(12 * 1024 * 1024 + 1)
+    if len(content) > 12 * 1024 * 1024:
+        raise HTTPException(413, "Avatar artwork must be 12 MB or smaller")
+    valid_signature = (
+        (file.content_type == "image/png" and content.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+        or (file.content_type == "image/jpeg" and content.startswith(b"\\xff\\xd8\\xff"))
+        or (file.content_type == "image/webp" and content.startswith(b"RIFF") and content[8:12] == b"WEBP")
+    )
+    if not valid_signature:
+        raise HTTPException(415, "Image content does not match its declared media type")
+    extension = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[file.content_type]
+    filename = f"{presenter.slug}-{uuid4().hex}.{extension}"
+    avatar_dir = Path(os.getenv("PRESENTER_MEDIA_DIR", "/var/lib/234-newsroom/presenters")) / "avatars"
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    (avatar_dir / filename).write_bytes(content)
+    presenter.avatar_asset_uri = f"private://presenters/avatars/{filename}"
+    presenter.avatar_status = "pending_originality_review"
+    presenter.updated_at = _utcnow()
+    db.commit()
+    return {
+        "uploaded": True, "presenter_slug": presenter.slug,
+        "avatar_asset_uri": presenter.avatar_asset_uri,
+        "avatar_status": presenter.avatar_status,
+        "uploaded_by": uploader_name.strip(),
+        "next_step": "A second reviewer must confirm originality, rights, no real-person cloning and image quality.",
+    }
+
+
+@router.post("/{presenter_slug}/avatar-review", dependencies=[Depends(require_operator)])
+def review_presenter_avatar(presenter_slug: str, payload: AvatarReviewRequest, db: Session = Depends(get_db)):
+    presenter = db.query(PresenterProfile).filter(PresenterProfile.slug == presenter_slug).first()
+    if not presenter:
+        raise HTTPException(404, "Presenter profile not found")
+    if not presenter.avatar_asset_uri:
+        raise HTTPException(409, "Upload an original avatar asset before review")
+    decision = payload.decision.strip().lower()
+    if decision not in {"approve", "reject", "hold"}:
+        raise HTTPException(422, "Decision must be approve, reject or hold")
+    checks = (
+        payload.original_synthetic_confirmed and payload.usage_rights_confirmed
+        and payload.no_real_person_clone_confirmed and payload.visual_quality_checked
+    )
+    if decision == "approve" and not checks:
+        raise HTTPException(422, "Avatar approval requires originality, rights, no-real-person-clone and visual-quality checks")
+    db.add(PresenterAvatarReview(
+        presenter_id=presenter.id, reviewer_name=payload.reviewer_name.strip(), decision=decision,
+        original_synthetic_confirmed=payload.original_synthetic_confirmed,
+        usage_rights_confirmed=payload.usage_rights_confirmed,
+        no_real_person_clone_confirmed=payload.no_real_person_clone_confirmed,
+        visual_quality_checked=payload.visual_quality_checked,
+        review_note=payload.review_note.strip(),
+    ))
+    presenter.avatar_status = "approved" if decision == "approve" else (
+        "rejected" if decision == "reject" else "pending_editor_review"
+    )
+    presenter.updated_at = _utcnow()
+    db.commit()
+    return {"reviewed": True, "presenter_slug": presenter.slug, "avatar_status": presenter.avatar_status}
 
 
 @router.get("/engines", dependencies=[Depends(require_operator)])
@@ -502,14 +591,14 @@ async def render_production_job(job_id: str, db: Session = Depends(get_db)):
         "audio_bytes": len(response.content), "audio_generated_at": _utcnow().isoformat(),
     }
     avatar_url = os.getenv("PRESENTER_AVATAR_URL", "").strip().rstrip("/")
-    if not avatar_url:
+    if not avatar_url or not presenter.avatar_asset_uri or presenter.avatar_status != "approved":
         job.status = "audio_generated_waiting_for_avatar"
         job.updated_at = _utcnow()
         db.commit()
         return JSONResponse(status_code=202, content={
             "job_id": job.id, "status": job.status,
             "audio_asset_uri": job.audio_asset_uri,
-            "next_requirement": "A cleared avatar renderer and original licensed presenter artwork are required to produce the video.",
+            "next_requirement": "A self-hosted avatar renderer and an individually reviewed original synthetic avatar asset are required to produce the video.",
         })
 
     video_dir = media_root / "video"
@@ -531,7 +620,7 @@ async def render_production_job(job_id: str, db: Session = Depends(get_db)):
                     "presenter_slug": presenter.slug,
                     "presenter_display_name": presenter.display_name,
                     "synthetic_disclosure": "AI-GENERATED PRESENTER",
-                    "original_avatar_asset_uri": presenter.avatar_asset_uri or "",
+                    "original_avatar_asset_uri": presenter.avatar_asset_uri,
                 },
                 headers=avatar_headers,
             )
