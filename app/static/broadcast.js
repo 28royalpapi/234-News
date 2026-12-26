@@ -1,5 +1,5 @@
 const $=(id)=>document.getElementById(id);
-const state={occurrences:[],masters:[],releases:[],sessions:[],readiness:null,channel:null};
+const state={occurrences:[],masters:[],releases:[],sessions:[],readiness:null,channel:null,whatsapp:null};
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function badge(v){const s=String(v||"unknown");const cls=/ready|approved|published|live|healthy|connected/i.test(s)?"good":/failed|blocked|rejected|error|offline|unavailable/i.test(s)?"bad":"warn";return '<span class="badge '+cls+'">'+esc(s.replaceAll("_"," "))+'</span>';}
 async function api(path,options={}){const headers={"Content-Type":"application/json","X-Newsroom-Key":$("operator-key").value.trim(),...(options.headers||{})};const response=await fetch(path,{...options,headers});if(!response.ok)throw new Error(await response.text()||"Request failed ("+response.status+")");return response.status===204?null:response.json();}
@@ -16,8 +16,60 @@ function renderSessions(){$("sessions").innerHTML='<table><thead><tr><th>Title</
 s.status==="prepared"?'<button class="primary" data-start="'+esc(s.id)+'">Start</button>':
 ["live","live_web_only","starting"].includes(s.status)?'<button data-check="'+esc(s.id)+'">Check YouTube</button> <button class="danger" data-stop="'+esc(s.id)+'">Stop</button>':"—"
 )+'</td></tr>').join("")+'</tbody></table>';}
-async function loadAll(){ $("refresh").disabled=true;try{const [readiness,masters,releases,sessions,occurrences,channel]=await Promise.all([api("/api/broadcast/readiness"),api("/api/broadcast/masters"),api("/api/broadcast/releases"),api("/api/broadcast/live/sessions"),api("/api/commercial/occurrences?days=30"),api("/api/broadcast/youtube/channel")]);state.readiness=readiness;state.masters=masters;state.releases=releases;state.sessions=sessions;state.occurrences=occurrences;state.channel=channel;renderReadiness();renderMasters();renderReleases();renderSessions();renderOccurrences();renderChannel();renderMetrics();}catch(e){$("readiness").innerHTML='<div class="empty error">'+esc(e.message)+'</div>';}finally{$("refresh").disabled=false;}}
-$("assemble-form").addEventListener("submit",async e=>{e.preventDefault();const id=$("occurrence").value;const who=e.currentTarget.elements.requested_by.value.trim();if(!id||!who)return;try{const x=await api("/api/broadcast/occurrences/"+encodeURIComponent(id)+"/assemble?requested_by="+encodeURIComponent(who),{method:"POST"});$("assemble-note").textContent="Assembly job queued: "+x.job_id+" · "+x.status;await loadAll();}catch(err){$("assemble-note").textContent=err.message;}});
+async function loadWhatsAppStatus(){
+ try{
+  const response=await fetch("/api/broadcast/whatsapp/channel-status",{cache:"no-store"});
+  if(!response.ok)throw new Error("Channel status not available");
+  state.whatsapp=await response.json();
+  const open=$("wa-open-channel");
+  if(state.whatsapp.channel_url){open.href=state.whatsapp.channel_url;open.hidden=false;}
+  else{open.hidden=true;}
+  $("wa-status").textContent=state.whatsapp.configured
+   ?"Channel link configured. A Channel admin still publishes the prepared update."
+   :"Add WHATSAPP_CHANNEL_URL in the server environment to connect the destination link.";
+ }catch{
+  $("wa-status").textContent="WhatsApp Channel composer is available; channel link is not configured on the server yet.";
+ }
+}
+
+async function loadAll(){ $("refresh").disabled=true;try{const [readiness,masters,releases,sessions,occurrences,channel]=await Promise.all([api("/api/broadcast/readiness"),api("/api/broadcast/masters"),api("/api/broadcast/releases"),api("/api/broadcast/live/sessions"),api("/api/commercial/occurrences?days=30"),api("/api/broadcast/youtube/channel")]);state.readiness=readiness;state.masters=masters;state.releases=releases;state.sessions=sessions;state.occurrences=occurrences;state.channel=channel;renderReadiness();renderMasters();renderReleases();renderSessions();renderOccurrences();renderChannel();renderMetrics();}catch(e){$("readiness").innerHTML='<div class="empty error">'+esc(e.message)+'</div>';}finally{$("refresh").disabled=false;loadWhatsAppStatus();}}
+$("assemble-form").addEventListener("submit",async e=>{e.preventDefault();const id=$("occurrence").value;const who=e.currentTarget.elements.requested_by.value.trim();if(!id||!who)return;try{const x=await api("/api/broadcast/occurrences/"+encodeURIComponent(id)+"/assemble?requested_by="+encodeURIComponent(who),{method:"POST"});$("assemble-note").textContent="Assembly job queued: "+x.job_id+" · "+x.status;await 
+$("wa-generate").addEventListener("click",async()=>{
+ const title=$("wa-title").value.trim(),summary=$("wa-summary").value.trim();
+ if(!title||!summary){$("wa-status").textContent="Add a headline and a short update first.";return;}
+ const related=[];
+ for(const line of $("wa-related").value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean)){
+  const parts=line.split("|");
+  if(parts.length<2){$("wa-status").textContent="Each related link must use: Label | https://...";return;}
+  related.push({label:parts.shift().trim(),url:parts.join("|").trim()});
+ }
+ try{
+  $("wa-generate").disabled=true;
+  const result=await api("/api/broadcast/whatsapp/channel-draft",{method:"POST",body:JSON.stringify({
+   title,summary,category:$("wa-category").value.trim()||null,
+   article_url:$("wa-article").value.trim()||null,
+   video_url:$("wa-video").value.trim()||null,
+   related_links:related
+  })});
+  $("wa-output").value=result.body;
+  $("wa-copy").disabled=false;
+  $("wa-status").textContent=result.posting_instruction;
+ }catch(err){$("wa-status").textContent="Could not build WhatsApp update: "+err.message;}
+ finally{$("wa-generate").disabled=false;}
+});
+$("wa-copy").addEventListener("click",async()=>{
+ const value=$("wa-output").value;
+ if(!value)return;
+ try{
+  await navigator.clipboard.writeText(value);
+  $("wa-status").textContent="Copied. Paste it into the 234 News WhatsApp Channel as an authorised admin.";
+ }catch{
+  $("wa-output").focus();$("wa-output").select();
+  $("wa-status").textContent="Select and copy the prepared text, then paste it into WhatsApp.";
+ }
+});
+
+loadAll();}catch(err){$("assemble-note").textContent=err.message;}});
 $("release-form").addEventListener("submit",async e=>{e.preventDefault();const raw=Object.fromEntries(new FormData(e.currentTarget).entries());raw.tags=raw.tags?raw.tags.split(",").map(x=>x.trim()).filter(Boolean):[];try{const r=await api("/api/broadcast/releases",{method:"POST",body:JSON.stringify(raw)});alert("Release draft saved: "+r.id);e.currentTarget.reset();await loadAll();}catch(err){alert(err.message);}});
 $("releases").addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;try{if(b.dataset.review){const reviewer=prompt("Name of the editor approving this programme release:");if(!reviewer)return;const approve=confirm("Approve this completed programme for website/YouTube publication?");await api("/api/broadcast/releases/"+encodeURIComponent(b.dataset.review)+"/review",{method:"POST",body:JSON.stringify({reviewer_name:reviewer,approve,review_note:"Named editor reviewed the completed programme master."})});}else if(b.dataset.publish){const who=prompt("Name of the operator queueing publication:");if(!who)return;const res=await api("/api/broadcast/releases/"+encodeURIComponent(b.dataset.publish)+"/publish?requested_by="+encodeURIComponent(who),{method:"POST"});alert("Publication jobs queued: "+JSON.stringify(res.jobs));}await loadAll();}catch(err){alert(err.message);}});
 $("live-form").addEventListener("submit",async e=>{e.preventDefault();const raw=Object.fromEntries(new FormData(e.currentTarget).entries());try{const r=await api("/api/broadcast/live/sessions",{method:"POST",body:JSON.stringify(raw)});alert("Live session prepared. YouTube: "+(r.youtube_connected?"prepared":"not connected"));e.currentTarget.reset();await loadAll();}catch(err){alert(err.message);}});
