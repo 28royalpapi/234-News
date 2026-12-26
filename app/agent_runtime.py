@@ -42,6 +42,7 @@ from app.orchestration_models import BroadcastMaster, BroadcastPublication, Broa
 from app.orchestration_seed import refresh_agent_availability
 from app.services.social_publisher import configured_social_destinations, publish_release_to_social
 from app.services.youtube import youtube_oauth_configured
+from app.services.agent_reach import AgentReachError, scan_public_channels
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ JOB_AGENT_MAP = {
     "publish_release_instagram": "social-distribution",
     "publish_release_tiktok": "social-distribution",
     "operations_health_check": "engineering-operations",
+    "social_intelligence_scan": "social-intelligence",
 }
 JOB_LEASE_MINUTES = 20
 WORKER_ID = os.getenv("AGENT_WORKER_ID", f"newsroom-agent-{uuid4().hex[:8]}")
@@ -489,6 +491,25 @@ def _build_source_data_packet(observation_id: str) -> dict:
         }
 
 
+
+async def _run_social_intelligence_scan(scan_id: str, payload: dict | None = None) -> dict:
+    payload = payload or {}
+    query = str(payload.get("query") or "").strip()
+    channels = payload.get("channels") or ["reddit", "youtube", "web"]
+    try:
+        result = await asyncio.to_thread(scan_public_channels, query, channels)
+    except AgentReachError as exc:
+        raise PermanentJobError(str(exc)) from exc
+    return {
+        "department": "social-intelligence",
+        "scan_id": scan_id,
+        "requested_by": payload.get("requested_by"),
+        **result,
+        "publishing_performed": False,
+        "private_messages_sent": False,
+    }
+
+
 async def _operations_health_check() -> dict:
     checks: dict[str, dict] = {}
     with SessionLocal() as db:
@@ -736,6 +757,8 @@ async def _execute_job(job: AgentJob) -> dict:
             return assemble_programme_master(db, str(job.target_id))
     if job.job_type == "operations_health_check":
         return await _operations_health_check()
+    if job.job_type == "social_intelligence_scan":
+        return await _run_social_intelligence_scan(str(job.target_id), job.payload or {})
     if job.job_type == "publish_release_website":
         return await asyncio.to_thread(_publish_website, str(job.target_id))
     if job.job_type == "publish_release_youtube":
