@@ -17,7 +17,7 @@ from app.config import (
 )
 from app.db import SessionLocal
 from app.models import (
-    Article, Evidence, EditorialDecision, ProgrammeOccurrence, ResearchAssignment,
+    Article, Evidence, EditorialDecision, ProgrammeOccurrence, ProgrammeSlot, ResearchAssignment,
     ResearchBrief, ResearchFinding, Rundown, RundownSegment, Source, SourceObservation,
     Story, VisualAsset, StoryLinkCandidate,
 )
@@ -213,8 +213,8 @@ async def _run_desk_research(occurrence_id: str, payload: dict | None = None) ->
         ).count()
         finding_result = process_occurrence_assignments(db, occurrence.id)
         brief_result = await generate_occurrence_briefs(db, occurrence.id)
-        slot = db.query(__import__("app.models", fromlist=["ProgrammeSlot"]).ProgrammeSlot).filter(
-            __import__("app.models", fromlist=["ProgrammeSlot"]).ProgrammeSlot.id == occurrence.slot_id
+        slot = db.query(ProgrammeSlot).filter(
+            ProgrammeSlot.id == occurrence.slot_id
         ).first()
         verification_job_ids: list[str] = []
         if slot:
