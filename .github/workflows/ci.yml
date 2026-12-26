@@ -46,6 +46,7 @@ jobs:
           node --check app/static/watch.js
           node --check app/static/orchestration.js
           node --check app/static/broadcast.js
+          node --check app/static/whatsapp-channel.js
           node --check app/static/interview-host.js
           node --check app/static/public-home.js
           node --check app/static/public-news.js
