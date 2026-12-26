@@ -41,7 +41,7 @@ def test_agent_reach_cli_calls_are_allow_listed_and_do_not_use_a_shell(monkeypat
     assert captured["command"] == [
         "/usr/local/bin/agent-reach", "twitter", "tweets", "ARISEtv", "--limit", "10"
     ]
-    assert captured["kwargs"]["shell"] is False
+    assert captured["kwargs"].get("shell", False) is False
     assert items[0]["url"] == "https://example.com/post"
 
     with pytest.raises(social.SocialIntelligenceUnavailable, match="not allow-listed"):
