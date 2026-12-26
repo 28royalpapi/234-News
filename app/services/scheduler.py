@@ -353,6 +353,40 @@ async def scheduler_tick() -> None:
         await redis.aclose()
 
 
+async def continuous_news_scan_tick() -> None:
+    """Run Agent Rich independently of programme T-minus research tasks."""
+    redis = Redis.from_url(REDIS_URL, decode_responses=True)
+    token = str(uuid4())
+    key = "234-newsroom:agent-rich-scan-lock"
+    release_script = (
+        "if redis.call('get', KEYS[1]) == ARGV[1] "
+        "then return redis.call('del', KEYS[1]) else return 0 end"
+    )
+    acquired = False
+    try:
+        acquired = bool(await redis.set(key, token, nx=True, ex=240))
+        if not acquired:
+            return
+        from app.services.agent_rich import run_agent_rich
+        with SessionLocal() as db:
+            result = await run_agent_rich(db, source_limit=6)
+            logger.info(
+                "Agent Rich scan complete: attempted=%s saved=%s urgent_leads=%s",
+                result["ingestion"]["sources_attempted"],
+                result["ingestion"]["articles_saved"],
+                len(result["urgent_editorial_leads"]),
+            )
+    except Exception:
+        logger.exception("Agent Rich continuous news scan failed")
+    finally:
+        if acquired:
+            try:
+                await redis.eval(release_script, 1, key, token)
+            except Exception as exc:
+                logger.warning("Could not release Agent Rich scan lock: %s", exc)
+        await redis.aclose()
+
+
 def start_scheduler() -> None:
     if scheduler.running:
         return
@@ -361,6 +395,15 @@ def start_scheduler() -> None:
         "interval",
         seconds=max(15, SCHEDULER_INTERVAL_SECONDS),
         id="newsroom-scheduler-tick",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        continuous_news_scan_tick,
+        "interval",
+        seconds=60,
+        id="agent-rich-continuous-news-scan",
         max_instances=1,
         coalesce=True,
         replace_existing=True,
