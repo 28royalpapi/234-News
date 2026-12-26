@@ -4,7 +4,7 @@ Status: implementation specification. No production credentials, social accounts
 
 ## Product objective
 
-Make 234 News a continuously operating Nigerian digital newsroom and broadcaster. A single approved editorial release can be rendered once, then distributed to the 234 News website, YouTube, X, Facebook, Instagram and (subject to approval) TikTok. The newsroom must monitor public reporting and broadcaster formats, learn platform-specific presentation patterns, and prepare story-specific outreach to relevant sources, experts and interview guests.
+Make 234 News a continuously operating Nigerian digital newsroom and broadcaster. A single approved editorial release can be rendered once, then distributed to the 234 News website, YouTube, Facebook, Instagram and TikTok. The newsroom must monitor public reporting and broadcaster formats, learn platform-specific presentation patterns, and prepare story-specific outreach to relevant sources, experts and interview guests.
 
 The newsroom must not copy competitors' text, branding, graphics, presenter likenesses, or proprietary footage. It should learn public-facing format patterns (headline length, cadence, video duration, programme packaging and calls to action) and create original 234 News content.
 
@@ -90,15 +90,13 @@ Implement each provider separately with OAuth, token refresh, capability checks,
 | YouTube | YouTube Data API + Live Streaming API | OAuth; upload videos and schedule/bind/transition live broadcasts. Quota and channel eligibility apply. |
 | Facebook | Meta Graph API Page publishing | Page token and permissions such as pages_manage_posts; app review/permission access may be required. |
 | Instagram | Instagram Platform Content Publishing | Professional account and connected Page; supported media formats, public media URL, permissions and app review. |
-| X | X API | Current developer access is pay-per-use; budget per endpoint. Do not promise a free posting API. |
-| TikTok (optional next) | Content Posting API | User authorisation and video.publish; app audit required for public direct posts. Unreviewed direct posts are private-only. |
+| TikTok | Content Posting API | User authorisation and video.publish; app audit required for public direct posts. Unreviewed direct posts are private-only. |
 
 Never automate browser-cookie posting or scrape private endpoints as a substitute for official publishing permission. Do not ask users to share passwords. OAuth must be completed by an account administrator in each platform developer console.
 
 ### Editorial distribution policy
 - Website: full article, full programme video, transcript, sources and related coverage.
 - YouTube: title, description, chapters, thumbnail, subtitles, playlist and live event.
-- X: concise factual headline, source link, native clip or image, follow-up thread only where warranted.
 - Facebook: contextual summary, link/video and accessible caption.
 - Instagram: vertical Reel, cover, short caption and on-screen subtitles; no article-link assumptions.
 - TikTok: vertical short video with creator-selected privacy and interaction settings.
@@ -155,7 +153,7 @@ Full migration-ledger reconciliation, clean database bootstrap test and producti
 TTS auditions, original presenter approval, SadTalker baseline, MuseTalk comparison, studio compositing and one complete programme render.
 
 ### Phase 4 — Website and channel publishing
-Finish video library/watch UX, then YouTube and Meta publishing adapters; X after cost budget and account access are approved; TikTok after its audit.
+Finish video library/watch UX, then YouTube and Meta publishing adapters; TikTok after its app audit.
 
 ### Phase 5 — Listening, outreach and autonomy
 Agent Reach read-only research adapter, competitor-format observation, source-relations workflow, email and interview booking. Enable narrowly scoped auto-publication only after repeated successful runs.
