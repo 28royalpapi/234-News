@@ -245,12 +245,34 @@ async function refreshAll() {
     renderReviewTargets();
     renderIncidents();
     renderMetrics();
+    await refreshSocialStatus();
     await refreshWorkflow();
   } catch (error) {
     $("agents").innerHTML =
       '<div class="empty error">' + esc(error.message) + "</div>";
   } finally {
     $("refresh").disabled = false;
+  }
+}
+
+
+async function refreshSocialStatus() {
+  try {
+    const status = await api("/api/orchestration/social-intelligence/status");
+    if (status.available) {
+      $("social-status").innerHTML =
+        "<strong>Agent Reach available</strong> " + badge("installed") +
+        "<br><small>Read-only channels: " + esc((status.allowed_channels || []).join(", ")) +
+        ". Publishing and private messages are disabled.</small>";
+    } else {
+      $("social-status").innerHTML =
+        "<strong>Agent Reach not ready</strong> " + badge("not installed") +
+        "<br><small>" + esc(status.error || "The CLI is not configured on the worker.") +
+        "</small>";
+    }
+  } catch (error) {
+    $("social-status").innerHTML =
+      '<span class="error">' + esc(error.message) + "</span>";
   }
 }
 
@@ -270,6 +292,43 @@ async function reloadReviewTargets() {
   renderReviewTargets();
   renderIncidents();
 }
+
+
+$("social-status-refresh").addEventListener("click", refreshSocialStatus);
+
+$("social-scan").addEventListener("click", async () => {
+  const query = $("social-query").value.trim();
+  const requestedBy = $("social-requester").value.trim();
+  const channels = Array.from($("social-channels").selectedOptions).map((option) => option.value);
+  if (query.length < 3) {
+    alert("Enter a topic or question of at least three characters.");
+    return;
+  }
+  if (!requestedBy) {
+    alert("Enter the editor or producer requesting this scan.");
+    return;
+  }
+  if (!channels.length) {
+    alert("Select at least one public research channel.");
+    return;
+  }
+  $("social-scan").disabled = true;
+  try {
+    const result = await api("/api/orchestration/social-intelligence/scans", {
+      method: "POST",
+      body: JSON.stringify({ query, channels, requested_by: requestedBy }),
+    });
+    $("social-scan-result").textContent =
+      "Scan queued as " + result.job_id + " · " + result.agent +
+      " · " + result.editorial_status + ".";
+    await reloadJobs();
+  } catch (error) {
+    $("social-scan-result").innerHTML =
+      '<span class="error">' + esc(error.message) + "</span>";
+  } finally {
+    $("social-scan").disabled = false;
+  }
+});
 
 $("workflow-form").addEventListener("submit", async (event) => {
   event.preventDefault();
