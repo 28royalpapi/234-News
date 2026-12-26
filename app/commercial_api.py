@@ -534,6 +534,9 @@ def record_delivery(placement_id: str, payload: DeliveryCreate, db: Session = De
         raise HTTPException(422, "Delivery timestamp must include an explicit timezone")
     if db.query(CampaignDelivery).filter(CampaignDelivery.placement_id == row.id).first():
         raise HTTPException(409, "Delivery evidence already exists for this placement")
+    reported_metrics = any(value is not None for value in (payload.impressions, payload.unique_viewers, payload.completed_views))
+    if reported_metrics and (not payload.measurement_source.strip() or not payload.measurement_method.strip() or not payload.audience_report_uri.strip()):
+        raise HTTPException(422, "Audience metrics require a named measurement source, method and supporting report URI")
     delivery = CampaignDelivery(placement_id=row.id, **payload.model_dump())
     db.add(delivery)
     row.status = "delivered"
