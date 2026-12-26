@@ -190,6 +190,7 @@ async def presenter_readiness(db: Session = Depends(get_db)):
         "presenter_voices_auditioned_and_approved": approved_voices,
         "original_avatars_uploaded_and_approved": approved_avatars,
         "tts_runtime_configured": bool(tts_url),
+        "tts_token_configured": bool(os.getenv("PRESENTER_TTS_TOKEN", "").strip()),
         "tts_worker_reachable": tts_worker_reachable,
         "tts_worker_model_loaded": tts_worker_model_loaded,
         "avatar_runtime_configured": bool(avatar_url),
@@ -562,12 +563,20 @@ async def render_production_job(job_id: str, db: Session = Depends(get_db)):
         headers["Authorization"] = f"Bearer {token}"
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=15.0)) as client:
+            approved_pronunciations = db.query(PresenterPronunciation).filter(
+                PresenterPronunciation.language == job.language,
+                PresenterPronunciation.review_status == "approved",
+            ).all()
+            pronunciation_rules = [
+                {"term": row.term, "pronunciation_text": row.pronunciation_text}
+                for row in sorted(approved_pronunciations, key=lambda row: len(row.term), reverse=True)
+            ]
             response = await client.post(
                 f"{base_url}/v1/audio",
                 json={
                     "text": job.narration_snapshot, "language": job.language,
                     "speaker": job.voice_preset_snapshot, "presenter_slug": presenter.slug,
-                    "synthetic_disclosure": True,
+                    "synthetic_disclosure": True, "pronunciations": pronunciation_rules,
                 },
                 headers=headers,
             )
@@ -589,7 +598,8 @@ async def render_production_job(job_id: str, db: Session = Depends(get_db)):
     job.audio_asset_uri = f"private://presenters/audio/{filename}"
     job.generation_metadata = {
         "tts_engine": engine.slug, "content_type": content_type,
-        "audio_bytes": len(response.content), "audio_generated_at": _utcnow().isoformat(),
+        "audio_bytes": len(response.content), "pronunciation_overrides": len(pronunciation_rules),
+        "audio_generated_at": _utcnow().isoformat(),
     }
     avatar_url = os.getenv("PRESENTER_AVATAR_URL", "").strip().rstrip("/")
     if not avatar_url or not presenter.avatar_asset_uri or presenter.avatar_status != "approved":
