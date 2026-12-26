@@ -232,7 +232,15 @@ def collect_social_observations(
             )
             for item in items:
                 published = _published_at(item)
-                if published and published < cutoff:
+                # Do not treat undated search results as recent. They may be
+                # older posts resurfaced by a platform search endpoint.
+                if published is None:
+                    summary.setdefault("undated_skipped", 0)
+                    summary["undated_skipped"] += 1
+                    continue
+                if published < cutoff or published > now + timedelta(minutes=5):
+                    summary.setdefault("out_of_window_skipped", 0)
+                    summary["out_of_window_skipped"] += 1
                     continue
                 reference = _public_reference(item, target["outlet"], target["platform"])
                 summary["samples"] += 1
@@ -254,6 +262,8 @@ def collect_social_observations(
         output.append({
             "outlet": item["outlet"], "platform": item["platform"], "account": item["account"],
             "samples": item["samples"],
+            "undated_skipped": item.get("undated_skipped", 0),
+            "out_of_window_skipped": item.get("out_of_window_skipped", 0),
             "topic_mix": dict(item["topics"]),
             "format_mix": dict(item["formats"]),
             "presentation_patterns": dict(item["hooks"]),
