@@ -49,6 +49,29 @@ input,select,textarea{width:100%;min-width:0;background:#0e1924;border:1px solid
 <div class="actions span"><button class="primary" type="submit">Create draft proposal</button></div></form></section>
 <section class="card full"><div class="head"><div><h2>Programme sponsorship packages</h2><p>Quote-only packages seeded against active 234 News programmes. There is no published rate card yet.</p></div><span class="badge warn">Quote required</span></div><div id="packages" class="state">Loading packages…</div></section>
 <section class="card full"><div class="head"><div><h2>Advertisers and pipeline</h2><p>Move proposals through draft, proposed, independently approved and contracted active stages.</p></div><button id="load-advertisers">Load advertisers</button></div><div id="advertisers" class="tablewrap"><div class="state">Loading…</div></div></section>
+<section class="card full"><div class="head"><div><h2>Reserve programme placements</h2><p>Bookings use a real scheduled occurrence. Creative rights and sponsor labelling must pass review before delivery.</p></div></div>
+<form id="placement-form" class="formgrid">
+<label>Active campaign<select id="placement-deal" name="deal_id" required><option value="">Choose active campaign</option></select></label>
+<label>Programme sponsorship package<select id="placement-package" name="package_id" required><option value="">Choose package</option></select></label>
+<label class="span">Programme occurrence<select id="placement-occurrence" name="programme_occurrence_id" required><option value="">Choose upcoming programme slot</option></select></label>
+<label>Placement key<input name="placement_key" value="opening_sponsor" required placeholder="e.g. opening_sponsor"></label>
+<label>Placement type<select name="placement_type"><option value="commercial_break">Commercial break</option><option value="title_sponsorship">Title sponsor acknowledgement</option><option value="segment_sponsorship">Segment sponsor acknowledgement</option><option value="sponsored_production">Sponsored production</option></select></label>
+<label>Scheduled time<input type="datetime-local" name="scheduled_at" required></label>
+<label>Duration seconds<input type="number" name="duration_seconds" min="1" max="1800" value="15" required></label>
+<label>Sponsor label<input name="sponsor_label" required placeholder="e.g. Sponsored by Brand"></label>
+<label class="span">Private creative asset URI<input name="creative_asset_uri" required placeholder="private://commercial/creative/..."></label>
+<label class="span">Notes<textarea name="notes"></textarea></label>
+<div class="actions span"><button type="submit" class="primary">Reserve placement</button></div>
+</form><div id="placements" class="tablewrap" style="margin-top:14px"><div class="state">Loading placements…</div></div></section>
+<section class="card"><div class="head"><div><h2>Issue invoice</h2><p>Invoices are created against active or completed campaign deals.</p></div></div>
+<form id="invoice-form" class="formgrid">
+<label class="span">Campaign deal<select id="invoice-deal" name="deal_id" required><option value="">Choose active campaign</option></select></label>
+<label>Invoice number<input name="invoice_number" required></label><label>Issued by<input name="issued_by" required></label>
+<label>Issue date<input type="date" name="issue_date" required></label><label>Due date<input type="date" name="due_date" required></label>
+<label>Net amount (NGN)<input type="number" name="net_amount" min="0.01" step="0.01" required></label><label>Tax amount (NGN)<input type="number" name="tax_amount" min="0" step="0.01" value="0" required></label>
+<label class="span">Description<textarea name="description"></textarea></label>
+<div class="actions span"><button class="primary" type="submit">Create invoice</button></div></form></section>
+<section class="card"><div class="head"><div><h2>Invoices & payments</h2><p>Payments are recorded and reconciled manually. No gateway is connected.</p></div><button id="load-invoices">Refresh invoices</button></div><div id="invoices" class="tablewrap"><div class="state">Loading…</div></div></section>
 <section class="card full"><div class="head"><div><h2>Campaign deals</h2><p>Approval requires explicit acknowledgement that sponsors cannot direct or suppress editorial coverage.</p></div><button id="load-deals">Refresh deals</button></div><div id="deals" class="tablewrap"><div class="state">Loading…</div></div></section>
 </div>
 <div class="notice"><strong>Commercial/editorial separation.</strong> Sponsorship acknowledgement, advertising creative and commercial production must be labelled. Advertisers do not buy positive coverage, story suppression, guest selection or editorial conclusions. Impressions, viewers and delivery figures must come from a real measurement source and must never be guessed.</div>
