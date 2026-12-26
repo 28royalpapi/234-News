@@ -62,6 +62,8 @@ function renderMetrics() {
 
 function departmentGroup(department) {
   const value = String(department || "");
+  if (/Newsroom leadership/i.test(value)) return "Newsroom leadership";
+  if (/Social intelligence/i.test(value)) return "Social intelligence";
   if (/News gathering|Research|Verification|Data verification|Visual journalism/i.test(value)) {
     return "Editorial & intelligence";
   }
@@ -90,7 +92,9 @@ function renderAgents() {
     groups.get(department).push(agent);
   });
   const order = [
+    "Newsroom leadership",
     "Editorial & intelligence",
+    "Social intelligence",
     "Broadcast & presenter studio",
     "Distribution & publishing",
     "Relations & interviews",
