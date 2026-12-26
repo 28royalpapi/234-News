@@ -16,7 +16,7 @@ def test_social_intelligence_is_disabled_by_default(monkeypatch):
     assert result["configured"] is False
     assert result["read_only"] is True
     assert result["posting_allowed"] is False
-    assert len(result["targets"]) == 8
+    assert len(result["targets"]) == 9
 
 
 def test_agent_reach_cli_calls_are_allow_listed_and_do_not_use_a_shell(monkeypatch):
