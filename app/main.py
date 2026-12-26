@@ -53,6 +53,8 @@ from app.commercial_seed import seed_commercial_packages
 from app.orchestration_seed import seed_agent_registry
 from app.orchestration_api import router as orchestration_router
 from app.broadcast_api import router as broadcast_router
+from app.interview_host_api import router as interview_host_router
+from app.interview_host_seed import seed_interview_engine_candidates
 from app.presenter_api import router as presenter_router
 from app.presenter_seed import seed_presenter_foundation, ensure_default_playout_channel
 from app.services.scheduler import (
@@ -140,6 +142,7 @@ async def lifespan(app: FastAPI):
         ensure_default_playout_channel(db)
         seed_commercial_packages(db)
         seed_agent_registry(db)
+        seed_interview_engine_candidates(db)
         sync_upcoming_occurrences(db)
     if ENABLE_SCHEDULER:
         start_scheduler()
@@ -161,6 +164,7 @@ app.include_router(presenter_router)
 app.include_router(commercial_router)
 app.include_router(orchestration_router)
 app.include_router(broadcast_router)
+app.include_router(interview_host_router)
 
 
 @app.get("/")
