@@ -22,7 +22,7 @@ def call_public_rpc(
     The configured key is a public/anon key, never a service-role key. The RPCs
     enforce editorial freshness and expose only explicitly selected fields.
     """
-    if not SUPABASE_URL or not SUPABASE_PUBLISHABLE_KEY:
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
         raise PublicDataError("Public Supabase data access is not configured.")
     if not function_name.startswith("api_public_") or not function_name.replace("_", "").isalnum():
         raise ValueError("Unsupported public data function.")
@@ -34,8 +34,8 @@ def call_public_rpc(
             f"{SUPABASE_URL}/rest/v1/rpc/{function_name}",
             json=payload,
             headers={
-                "apikey": SUPABASE_PUBLISHABLE_KEY,
-                "Authorization": f"Bearer {SUPABASE_PUBLISHABLE_KEY}",
+                "apikey": SUPABASE_ANON_KEY,
+                "Authorization": f"Bearer {SUPABASE_ANON_KEY}",
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
