@@ -33,6 +33,8 @@ def normalized_observation_value(value: str | None) -> str | None:
         return None
     if not number.is_finite():
         return None
+    if number == 0:
+        return "0"
     normalized = number.normalize()
     return format(normalized, "f")
 
