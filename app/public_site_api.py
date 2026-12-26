@@ -10,9 +10,6 @@ router = APIRouter(prefix="/api/public", tags=["public newsroom website"])
 
 # Public editorial surfaces are intentionally stricter than the internal archive:
 # both the source publication and the newsroom retrieval must be recent.
-PUBLIC_NEWS_MAX_AGE_HOURS = 24
-PUBLIC_NEWS_FUTURE_TOLERANCE_MINUTES = 5
-
 
 @contextmanager
 def _session():
