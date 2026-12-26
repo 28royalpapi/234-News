@@ -164,3 +164,20 @@ class PresenterPlayoutItem(Base):
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="queued")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PresenterEngineReview(Base):
+    __tablename__ = "presenter_engine_reviews"
+    __table_args__ = (Index("ix_presenter_engine_reviews_engine", "engine_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    engine_id: Mapped[str] = mapped_column(ForeignKey("presenter_engines.id", ondelete="CASCADE"))
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    code_license_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    weights_license_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    training_data_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    voice_identity_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    quality_audition_passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
