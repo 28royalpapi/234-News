@@ -23,5 +23,6 @@ RUN python -m pip install --upgrade pip \
 
 WORKDIR /srv/yarngpt-service
 COPY service.py ./service.py
+COPY pronunciation.py ./pronunciation.py
 EXPOSE 8110
 CMD ["uvicorn","service:app","--host","0.0.0.0","--port","8110"]
