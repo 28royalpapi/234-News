@@ -208,3 +208,31 @@ class CommercialPayment(Base):
     reconciled_by: Mapped[str] = mapped_column(String(180))
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CampaignDealReview(Base):
+    __tablename__ = "campaign_deal_reviews"
+    __table_args__ = (Index("ix_campaign_deal_reviews_deal", "deal_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    deal_id: Mapped[str] = mapped_column(ForeignKey("campaign_deals.id", ondelete="CASCADE"))
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    editorial_independence_acknowledged: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CampaignPlacementReview(Base):
+    __tablename__ = "campaign_placement_reviews"
+    __table_args__ = (Index("ix_campaign_placement_reviews_placement", "placement_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    placement_id: Mapped[str] = mapped_column(ForeignKey("campaign_placements.id", ondelete="CASCADE"))
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    creative_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    sponsor_label_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    brand_safety_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
