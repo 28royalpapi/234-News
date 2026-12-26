@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import hashlib
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,7 +11,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -31,6 +32,7 @@ from app.presenter_models import (
     PresenterPronunciation,
     PresenterPronunciationReview,
     PresenterVoiceReview,
+    PresenterVoiceAudition,
 )
 
 router = APIRouter(prefix="/api/presenters", tags=["presenter production"])
@@ -119,6 +121,11 @@ class AvatarReviewRequest(BaseModel):
     no_real_person_clone_confirmed: bool = False
     visual_quality_checked: bool = False
     review_note: str = Field(default="", max_length=4000)
+
+
+class VoiceAuditionRequest(BaseModel):
+    requested_by: str = Field(min_length=2, max_length=180)
+    script_text: str = Field(min_length=30, max_length=1800)
 
 
 class VoiceReviewRequest(BaseModel):
@@ -260,6 +267,122 @@ def assign_presenter_slot(slot_id: str, payload: SlotAssignment, db: Session = D
     slot.presenter = payload.presenter_slug
     db.commit()
     return {"updated": True, "slot_id": slot.id, "presenter_slug": slot.presenter}
+
+
+@router.post("/{presenter_slug}/voice-audition", dependencies=[Depends(require_operator)])
+async def generate_presenter_voice_audition(
+    presenter_slug: str,
+    payload: VoiceAuditionRequest,
+    db: Session = Depends(get_db),
+):
+    presenter = db.query(PresenterProfile).filter(
+        PresenterProfile.slug == presenter_slug,
+        PresenterProfile.active.is_(True),
+    ).first()
+    if not presenter:
+        raise HTTPException(404, "Active presenter profile not found")
+    engine = db.query(PresenterEngine).filter(
+        PresenterEngine.slug == presenter.candidate_engine_slug,
+        PresenterEngine.engine_type == "tts",
+    ).first()
+    if not engine:
+        raise HTTPException(409, "The presenter has no registered text-to-speech candidate")
+    if engine.commercial_status == "rejected":
+        raise HTTPException(409, "The candidate speech engine was rejected and cannot be auditioned")
+    base_url = os.getenv("PRESENTER_TTS_URL", "").strip().rstrip("/")
+    if not base_url:
+        raise HTTPException(503, "No private presenter TTS worker is configured")
+    headers = {}
+    token = os.getenv("PRESENTER_TTS_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    approved_pronunciations = db.query(PresenterPronunciation).filter(
+        PresenterPronunciation.language == "en",
+        PresenterPronunciation.review_status == "approved",
+    ).all()
+    pronunciation_rules = [
+        {"term": row.term, "pronunciation_text": row.pronunciation_text}
+        for row in sorted(approved_pronunciations, key=lambda row: len(row.term), reverse=True)
+    ]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=15.0)) as client:
+            response = await client.post(
+                f"{base_url}/v1/audio",
+                json={
+                    "text": payload.script_text.strip(),
+                    "language": "en",
+                    "speaker": presenter.candidate_voice_preset,
+                    "presenter_slug": presenter.slug,
+                    "synthetic_disclosure": True,
+                    "pronunciations": pronunciation_rules,
+                },
+                headers=headers,
+            )
+            response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Voice audition failed at the private TTS worker: {type(exc).__name__}") from exc
+    content_type = response.headers.get("content-type", "").lower()
+    if not content_type.startswith("audio/") or not response.content:
+        raise HTTPException(502, "TTS worker did not return a valid audio audition")
+    audition_id = str(uuid4())
+    digest = hashlib.sha256(response.content).hexdigest()
+    folder = Path(os.getenv("PRESENTER_MEDIA_DIR", "/var/lib/234-newsroom/presenters")) / "auditions"
+    folder.mkdir(parents=True, exist_ok=True)
+    filename = f"{presenter.slug}-{audition_id}.wav"
+    path = folder / filename
+    path.write_bytes(response.content)
+    row = PresenterVoiceAudition(
+        id=audition_id,
+        presenter_id=presenter.id,
+        engine_id=engine.id,
+        requested_by=payload.requested_by.strip(),
+        language="en",
+        voice_preset=presenter.candidate_voice_preset,
+        script_text=payload.script_text.strip(),
+        audio_asset_uri=f"private://presenters/auditions/{filename}",
+        content_sha256=digest,
+        generation_metadata={
+            "engine_slug": engine.slug,
+            "content_type": content_type,
+            "audio_bytes": len(response.content),
+            "pronunciation_overrides": len(pronunciation_rules),
+            "generated_at": _utcnow().isoformat(),
+            "purpose": "private_voice_audition_only",
+            "broadcast_approved": False,
+        },
+    )
+    db.add(row)
+    db.commit()
+    return FileResponse(
+        path,
+        media_type="audio/wav",
+        filename=filename,
+        headers={
+            "X-234-Voice-Audition-ID": audition_id,
+            "X-234-Presenter": presenter.slug,
+            "X-234-Broadcast-Approved": "false",
+        },
+    )
+
+
+@router.get("/{presenter_slug}/voice-auditions", dependencies=[Depends(require_operator)])
+def list_presenter_voice_auditions(presenter_slug: str, db: Session = Depends(get_db)):
+    presenter = db.query(PresenterProfile).filter(PresenterProfile.slug == presenter_slug).first()
+    if not presenter:
+        raise HTTPException(404, "Presenter profile not found")
+    rows = db.query(PresenterVoiceAudition).filter(
+        PresenterVoiceAudition.presenter_id == presenter.id
+    ).order_by(PresenterVoiceAudition.created_at.desc()).limit(30).all()
+    return [{
+        "id": row.id,
+        "requested_by": row.requested_by,
+        "voice_preset": row.voice_preset,
+        "script_text": row.script_text,
+        "audio_asset_uri": row.audio_asset_uri,
+        "content_sha256": row.content_sha256,
+        "created_at": row.created_at.isoformat(),
+        "broadcast_approved": False,
+    } for row in rows]
 
 
 @router.post("/{presenter_slug}/voice-review", dependencies=[Depends(require_operator)])
