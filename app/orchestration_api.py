@@ -224,6 +224,37 @@ def request_occurrence_research_refresh(
     return {"queued": True, "job_id": job.id, "status": job.status, "agent": job.agent_slug}
 
 
+@router.post("/jobs/{job_id}/retry", dependencies=[Depends(require_orchestration_operator)])
+def retry_agent_job(job_id: str, requested_by: str = Query(min_length=2, max_length=180), db: Session = Depends(get_db)):
+    job = db.query(AgentJob).filter(AgentJob.id == job_id).with_for_update().first()
+    if job is None:
+        raise HTTPException(404, "Agent job not found")
+    if job.status not in {"blocked", "failed"}:
+        raise HTTPException(409, "Only a blocked or failed job can be manually retried")
+    agent = db.query(NewsroomAgent).filter(
+        NewsroomAgent.slug == job.agent_slug, NewsroomAgent.enabled.is_(True)
+    ).first()
+    if agent is None:
+        raise HTTPException(409, "The assigned agent is disabled")
+    previous_status = job.status
+    job.status = "queued"
+    job.attempts = 0
+    job.scheduled_at = datetime.now(timezone.utc)
+    job.locked_by = None
+    job.locked_at = None
+    job.lease_expires_at = None
+    job.started_at = None
+    job.completed_at = None
+    job.last_error = None
+    job.updated_at = datetime.now(timezone.utc)
+    db.add(AgentJobEvent(
+        job_id=job.id, event_type="manually_requeued", actor=requested_by.strip(),
+        details={"previous_status": previous_status},
+    ))
+    db.commit()
+    return {"requeued": True, "job_id": job.id, "status": job.status, "agent": job.agent_slug}
+
+
 @router.post("/operations/health-check", dependencies=[Depends(require_orchestration_operator)], status_code=202)
 def request_operations_health_check(requested_by: str = Query(min_length=2, max_length=180), db: Session = Depends(get_db)):
     try:
