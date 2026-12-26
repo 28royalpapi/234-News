@@ -10,10 +10,22 @@ function renderStories(rows){
  if(!rows.length){target.innerHTML='<div class="empty-editorial"><div class="symbol">✓</div><strong>No approved stories in this view yet</strong><p>Recent material may be in the newsroom research archive, but only corroborated and editorially approved stories appear on the public site. We will not fill this space with unverified headlines.</p></div>';return;}
  target.innerHTML=rows.map(s=>'<article class="story-card"><div class="story-art '+artClass(s.category)+'"><span class="art-label">'+esc(s.category||"News")+'</span></div><div class="story-body"><div class="story-meta"><span class="story-category">'+esc(s.category||"News")+'</span><span>·</span><span>'+esc(s.publisher)+'</span></div><h3>'+esc(s.headline)+'</h3><p>'+esc(s.excerpt||"")+'</p><div class="story-foot"><span>Published '+esc(dateLabel(s.published_at))+'</span><a href="/article/'+encodeURIComponent(s.story_id)+'">Read story ↗</a></div></div></article>').join("");
 }
+function renderHeadlineTicker(rows){
+ const target=$("headline-ticker");
+ if(!target)return;
+ if(!rows.length){target.innerHTML="<span>No recent approved headlines are available.</span>";return;}
+ target.innerHTML=rows.slice(0,6).map(row=>'<a href="/article/'+encodeURIComponent(row.story_id)+'">'+esc(row.headline)+'</a>').join("");
+}
 async function loadStories(category=""){
  const p=new URLSearchParams({limit:"9"});if(category)p.set("category",category);
- try{renderStories(await getJson("/api/public/news?"+p));}
- catch(e){$("home-story-grid").innerHTML='<div class="empty-editorial"><strong>News feed unavailable</strong><p>'+esc(e.message)+'</p></div>';}
+ try{
+  const rows=await getJson("/api/public/news?"+p);
+  renderStories(rows);
+  if(!category)renderHeadlineTicker(rows);
+ }catch(e){
+  $("home-story-grid").innerHTML='<div class="empty-editorial"><strong>News feed unavailable</strong><p>'+esc(e.message)+'</p></div>';
+  if(!category)renderHeadlineTicker([]);
+ }
 }
 function stopPlayer(){if(homeHls){homeHls.destroy();homeHls=null;}const v=$("home-live-video");v.pause();v.removeAttribute("src");v.load();}
 function playStream(url){
@@ -51,7 +63,7 @@ async function loadVideos(){
  try{
   const rows=await getJson("/api/broadcast/public/releases?limit=8");
   if(!rows.length){target.innerHTML='<div class="empty-editorial"><div class="symbol">▶</div><strong>No programme editions have been published yet</strong><p>Approved recordings will appear after a complete programme master has been reviewed and released.</p></div>';return;}
-  target.innerHTML=rows.map((x,i)=>{const d=x.destinations||[],w=d.find(v=>v.destination==="website"),y=d.find(v=>v.destination==="youtube");return '<article class="video-card"><div class="video-cover '+(i%3===1?"red":"")+'"><span class="play-icon">▶</span><small>234 NEWS · FULL EDITION</small></div><div class="video-body"><strong>'+esc(x.title)+'</strong><small>'+esc(dateLabel(x.published_at))+'</small><div class="video-links">'+(w?'<a href="'+esc(w.url)+'" target="_blank" rel="noopener">Website ↗</a>':"")+(y?'<a href="'+esc(y.url)+'" target="_blank" rel="noopener">YouTube ↗</a>':"")+'</div></div></article>';}).join("");
+  target.innerHTML=rows.map((x,i)=>{const d=x.destinations||[],w=d.find(v=>v.destination==="website"),y=d.find(v=>v.destination==="youtube");return '<article class="video-card">'+(w?'<video class="archive-player" controls playsinline preload="none" src="'+esc(w.url)+'"></video>':'<div class="video-cover '+(i%3===1?"red":"")+'"><span class="play-icon">▶</span><small>234 NEWS · VIDEO EDITION</small></div>')+'<div class="video-body"><strong>'+esc(x.title)+'</strong><small>'+esc(dateLabel(x.published_at))+'</small><div class="video-links">'+(y?'<a href="'+esc(y.url)+'" target="_blank" rel="noopener">Watch on YouTube ↗</a>':"")+'</div></div></article>';}).join("");
  }catch(e){target.innerHTML='<div class="empty-editorial"><strong>Programme library unavailable</strong><p>'+esc(e.message)+'</p></div>';}
 }
 async function loadSchedule(){
@@ -61,7 +73,7 @@ async function loadSchedule(){
   const dayNames=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
   const todayName=new Date().toLocaleString("en-US",{timeZone:"Africa/Lagos",weekday:"short"});
   const today=dayNames.indexOf(todayName);
-  target.innerHTML=days.map(d=>{const first=d.slots[0],second=d.slots[1];return '<article class="day-card '+(d.weekday===today?"today":"")+'"><strong>'+esc(d.day)+'</strong><small>'+d.slots.length+' scheduled programmes</small>'+(first?'<div class="day-first"><b>'+esc(first.programme)+'</b><span>'+esc(first.start_time)+' WAT · '+esc(first.presenter||"Presenter pending")+'</span></div>':'<div class="day-first"><span>No active slots</span></div>')+(second?'<div class="day-first"><b>'+esc(second.programme)+'</b><span>'+esc(second.start_time)+' WAT</span></div>':'')+'<a class="day-more" href="/schedule">View day ↗</a></article>';}).join("");
+  target.innerHTML=days.map(d=>{const first=d.slots[0],second=d.slots[1];return '<article class="day-card '+(d.weekday===today?"today":"")+'"><strong>'+esc(d.day)+'</strong><small>'+d.slots.length+' scheduled programmes</small>'+(first?'<div class="day-first"><b><a href="/programmes/'+encodeURIComponent(first.slug)+'">'+esc(first.programme)+'</a></b><span>'+esc(first.start_time)+' WAT · '+esc(first.presenter||"Presenter pending")+'</span></div>':'<div class="day-first"><span>No active slots</span></div>')+(second?'<div class="day-first"><b><a href="/programmes/'+encodeURIComponent(second.slug)+'">'+esc(second.programme)+'</a></b><span>'+esc(second.start_time)+' WAT · '+esc(second.presenter||"Presenter pending")+'</span></div>':'')+'<a class="day-more" href="/schedule">View day ↗</a></article>';}).join("");
  }catch(e){target.innerHTML='<div class="empty-editorial"><strong>Programme schedule unavailable</strong><p>'+esc(e.message)+'</p></div>';}
 }
 $("home-category-chips").addEventListener("click",e=>{const b=e.target.closest("[data-category]");if(!b)return;document.querySelectorAll("#home-category-chips [data-category]").forEach(x=>x.classList.toggle("active",x===b));loadStories(b.dataset.category||"");});

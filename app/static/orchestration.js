@@ -60,17 +60,65 @@ function renderMetrics() {
   ).join("");
 }
 
+function departmentGroup(department) {
+  const value = String(department || "");
+  if (/Newsroom leadership/i.test(value)) return "Newsroom leadership";
+  if (/Social intelligence/i.test(value)) return "Social intelligence";
+  if (/News gathering|Research|Verification|Data verification|Visual journalism/i.test(value)) {
+    return "Editorial & intelligence";
+  }
+  if (/Programme production|Presenter studio|Broadcast operations/i.test(value)) {
+    return "Broadcast & presenter studio";
+  }
+  if (/Guest Relations|Live interviews/i.test(value)) {
+    return "Relations & interviews";
+  }
+  if (/Digital publishing|Social and video distribution|Social media/i.test(value)) {
+    return "Distribution & publishing";
+  }
+  if (/Audience and analytics|Community/i.test(value)) {
+    return "Audience & community";
+  }
+  if (/Commercial/i.test(value)) return "Commercial";
+  if (/Engineering/i.test(value)) return "Engineering & reliability";
+  return "Other specialist work";
+}
+
 function renderAgents() {
-  $("agents").innerHTML = state.agents.map((agent) =>
-    '<article class="agent"><strong>' + esc(agent.display_name) + "</strong>" +
-    "<small>" + esc(agent.department) + " · " +
-    esc((agent.execution_mode || "").replaceAll("_", " ")) + "</small>" +
-    "<small>" + esc(agent.responsibility) + "</small>" +
-    "<small><b>Autonomy:</b> " + esc((agent.autonomy_scope || []).join(", ")) + "</small>" +
-    "<small><b>Human gates:</b> " + esc((agent.mandatory_human_gates || []).join(", ")) + "</small>" +
-    '<div class="agent-foot">' + badge(agent.enabled ? "enabled" : "disabled") +
-    " " + badge(agent.available ? "working" : "standby") + "</div></article>"
-  ).join("");
+  const groups = new Map();
+  state.agents.forEach((agent) => {
+    const department = departmentGroup(agent.department);
+    if (!groups.has(department)) groups.set(department, []);
+    groups.get(department).push(agent);
+  });
+  const order = [
+    "Newsroom leadership",
+    "Editorial & intelligence",
+    "Social intelligence",
+    "Broadcast & presenter studio",
+    "Distribution & publishing",
+    "Relations & interviews",
+    "Audience & community",
+    "Commercial",
+    "Engineering & reliability",
+    "Other specialist work",
+  ];
+  $("agents").innerHTML = order.filter((name) => groups.has(name)).map((name) => {
+    const members = groups.get(name);
+    const cards = members.map((agent) =>
+      '<article class="agent"><strong>' + esc(agent.display_name) + "</strong>" +
+      "<small>" + esc(agent.department) + " · " +
+      esc((agent.execution_mode || "").replaceAll("_", " ")) + "</small>" +
+      "<small>" + esc(agent.responsibility) + "</small>" +
+      "<small><b>Autonomy:</b> " + esc((agent.autonomy_scope || []).join(", ")) + "</small>" +
+      "<small><b>Human gates:</b> " + esc((agent.mandatory_human_gates || []).join(", ")) + "</small>" +
+      '<div class="agent-foot">' + badge(agent.enabled ? "enabled" : "disabled") +
+      " " + badge(agent.available ? "working" : "standby") + "</div></article>"
+    ).join("");
+    return '<section class="department-group"><div class="department-head"><strong>' +
+      esc(name) + '</strong><span>' + members.length + ' specialist agents</span></div>' +
+      '<div class="department-agents">' + cards + "</div></section>";
+  }).join("");
 }
 
 function renderOccurrences() {
@@ -197,12 +245,34 @@ async function refreshAll() {
     renderReviewTargets();
     renderIncidents();
     renderMetrics();
+    await refreshSocialStatus();
     await refreshWorkflow();
   } catch (error) {
     $("agents").innerHTML =
       '<div class="empty error">' + esc(error.message) + "</div>";
   } finally {
     $("refresh").disabled = false;
+  }
+}
+
+
+async function refreshSocialStatus() {
+  try {
+    const status = await api("/api/orchestration/social-intelligence/status");
+    if (status.available) {
+      $("social-status").innerHTML =
+        "<strong>Agent Reach available</strong> " + badge("installed") +
+        "<br><small>Read-only channels: " + esc((status.allowed_channels || []).join(", ")) +
+        ". Publishing and private messages are disabled.</small>";
+    } else {
+      $("social-status").innerHTML =
+        "<strong>Agent Reach not ready</strong> " + badge("not installed") +
+        "<br><small>" + esc(status.error || "The CLI is not configured on the worker.") +
+        "</small>";
+    }
+  } catch (error) {
+    $("social-status").innerHTML =
+      '<span class="error">' + esc(error.message) + "</span>";
   }
 }
 
@@ -222,6 +292,43 @@ async function reloadReviewTargets() {
   renderReviewTargets();
   renderIncidents();
 }
+
+
+$("social-status-refresh").addEventListener("click", refreshSocialStatus);
+
+$("social-scan").addEventListener("click", async () => {
+  const query = $("social-query").value.trim();
+  const requestedBy = $("social-requester").value.trim();
+  const channels = Array.from($("social-channels").selectedOptions).map((option) => option.value);
+  if (query.length < 3) {
+    alert("Enter a topic or question of at least three characters.");
+    return;
+  }
+  if (!requestedBy) {
+    alert("Enter the editor or producer requesting this scan.");
+    return;
+  }
+  if (!channels.length) {
+    alert("Select at least one public research channel.");
+    return;
+  }
+  $("social-scan").disabled = true;
+  try {
+    const result = await api("/api/orchestration/social-intelligence/scans", {
+      method: "POST",
+      body: JSON.stringify({ query, channels, requested_by: requestedBy }),
+    });
+    $("social-scan-result").textContent =
+      "Scan queued as " + result.job_id + " · " + result.agent +
+      " · " + result.editorial_status + ".";
+    await reloadJobs();
+  } catch (error) {
+    $("social-scan-result").innerHTML =
+      '<span class="error">' + esc(error.message) + "</span>";
+  } finally {
+    $("social-scan").disabled = false;
+  }
+});
 
 $("workflow-form").addEventListener("submit", async (event) => {
   event.preventDefault();

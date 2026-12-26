@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#087443">
+<meta name="description" content="Meet the original synthetic presenters of 234 News.">
+<title>234 News Presenter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/public-site.css">
+<style>
+.profile-hero{padding:38px 0 26px;display:grid;grid-template-columns:minmax(240px,.72fr) 1.28fr;gap:34px;align-items:center}
+.profile-art{min-height:380px;border-radius:26px;position:relative;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at 50% 35%,#e1f2e5,#a6d1b2 52%,#0a673e);box-shadow:0 25px 55px rgba(9,80,43,.14)}
+.profile-art:before,.profile-art:after{content:"";position:absolute;width:76%;aspect-ratio:1;border:1px solid rgba(255,255,255,.55);border-radius:50%;transform:rotateX(67deg) rotateZ(-22deg)}
+.profile-art:after{width:58%;transform:rotateX(67deg) rotateZ(35deg);border-color:rgba(217,35,53,.42)}
+.profile-art img{position:relative;z-index:2;width:76%;height:340px;object-fit:cover;object-position:center 24%;border:7px solid white;border-radius:47% 47% 23px 23px;box-shadow:0 24px 45px rgba(5,45,26,.2)}
+.profile-monogram{position:relative;z-index:2;width:180px;height:180px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#fff,#d8ecdd);color:var(--green);font:900 84px var(--display);box-shadow:0 24px 45px rgba(5,45,26,.18)}
+.profile-art small{position:absolute;z-index:3;bottom:16px;left:17px;padding:8px 11px;background:#fff;color:var(--green);font-weight:900;font-size:8px;letter-spacing:1px;border-radius:30px}
+.profile-copy h1{font:900 clamp(44px,6vw,76px)/.98 var(--display);letter-spacing:-3px;margin:10px 0 16px}
+.profile-copy p{max-width:700px;color:var(--muted);font-size:13px;line-height:1.85}
+.profile-tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:19px}
+.profile-tag{border:1px solid var(--line);background:#fff;color:#53645a;border-radius:99px;padding:8px 11px;font-size:9px;font-weight:800}
+.profile-tag.red{border-color:#f1c6c9;color:var(--red)}
+.profile-slot{display:grid;grid-template-columns:105px 1fr auto;gap:13px;align-items:center;padding:15px 16px;background:white;border:1px solid var(--line);border-radius:14px;margin:9px 0}
+.profile-slot time{font:900 15px var(--display);color:var(--green)}
+.profile-slot strong{display:block;font:800 12px var(--display)}
+.profile-slot small{display:block;color:var(--muted);font-size:9px;margin-top:4px;line-height:1.5}
+@media(max-width:760px){.profile-hero{grid-template-columns:1fr}.profile-art{min-height:300px}.profile-art img{height:280px}.profile-slot{grid-template-columns:70px 1fr}.profile-slot>a{grid-column:2}}
+</style></head><body>
+<div class="utility"><div class="site-shell utility-inner"><div class="utility-left"><strong>234 NEWS</strong><span class="sep">|</span><span>OUR PRESENTER</span></div><div class="utility-right" id="lagos-clock">AFRICA/LAGOS · WAT</div></div></div>
+<header class="site-header"><div class="site-shell header-inner"><a class="brand" href="/"><span class="brand-mark">234</span><span class="brand-copy"><strong>234 NEWS</strong><small>NIGERIA'S NEWS. OUR PRIORITY.</small></span></a><nav class="main-nav"><a href="/">Home</a><a href="/news">Latest news</a><a href="/watch">Live TV</a><a href="/schedule">Programmes</a></nav><div class="header-actions"><a class="btn btn-red" href="/watch">● Watch live</a></div></div></header>
+<main class="site-shell">
+<div class="page-intro"><a href="/">Home</a> / <a href="/schedule">Newsroom</a> / Presenter profile</div>
+<section class="profile-hero"><div class="profile-art" id="profile-art"><div class="profile-monogram" id="profile-monogram">234</div><small id="portrait-status">ORIGINAL CHARACTER ARTWORK</small></div>
+<div class="profile-copy"><div class="eyebrow">MEET THE PRESENTER · 234 NEWS</div><h1 id="profile-name">Loading presenter…</h1><p id="profile-description">Loading the public presenter profile.</p><div class="profile-tags"><span class="profile-tag">Original synthetic presenter identity</span><span class="profile-tag red">One presenter on air at a time</span><span class="profile-tag" id="portrait-label">Portrait status pending</span></div><div class="hero-actions"><a class="btn btn-green" href="/schedule">See the weekly guide</a><a class="btn btn-outline" href="/watch">Watch 234 News</a></div></div></section>
+<section class="section"><div class="section-head"><div><div class="section-kicker">Weekly assignments</div><h2>Programmes presented</h2><p>Published schedule from the 234 News programme grid, displayed in West Africa Time.</p></div></div><div id="profile-programmes"><div class="empty-editorial"><strong>Loading presenter schedule</strong></div></div></section>
+</main><footer class="footer"><div class="site-shell footer-bottom"><span>© 234 News</span><span>AI presenter. Synthetic identity disclosed. Human editorial approval remains mandatory.</span><span>All times WAT.</span></div></footer>
+<script src="/static/presenter-profile.js"></script></body></html>

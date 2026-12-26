@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import secrets
+from uuid import uuid4
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -18,6 +20,7 @@ from app.orchestration_models import (
 )
 from app.presenter_models import PresenterProductionJob
 from app.agent_runtime import enqueue_agent_job
+from app.services.agent_reach import ALLOWED_PUBLIC_CHANNELS, agent_reach_status
 
 router = APIRouter(prefix="/api/orchestration", tags=["multi-agent newsroom orchestration"])
 
@@ -299,8 +302,69 @@ def resolve_operations_incident(incident_id: str, payload: OpsIncidentResolve, d
     return {"resolved": True, "incident_id": row.id, "status": row.status}
 
 
+
+class SocialIntelligenceScanRequest(BaseModel):
+    query: str = Field(min_length=3, max_length=240)
+    channels: list[str] = Field(default_factory=lambda: ["reddit", "youtube", "web"], min_length=1, max_length=3)
+    requested_by: str = Field(min_length=2, max_length=180)
+
+
 class WorkflowCreate(BaseModel):
     requested_by: str = Field(min_length=2, max_length=180)
+
+
+
+@router.get("/social-intelligence/status", dependencies=[Depends(require_orchestration_operator)])
+def get_social_intelligence_status():
+    return agent_reach_status()
+
+
+@router.post("/social-intelligence/scans", dependencies=[Depends(require_orchestration_operator)], status_code=202)
+def request_social_intelligence_scan(
+    payload: SocialIntelligenceScanRequest,
+    db: Session = Depends(get_db),
+):
+    channels = [channel.strip().lower() for channel in payload.channels]
+    unknown = sorted(set(channels) - ALLOWED_PUBLIC_CHANNELS)
+    if unknown:
+        raise HTTPException(
+            422,
+            "Unsupported social listening channel(s): " + ", ".join(unknown)
+            + ". Enabled channels: " + ", ".join(sorted(ALLOWED_PUBLIC_CHANNELS)),
+        )
+    query = " ".join(payload.query.split())
+    if len(query) < 3:
+        raise HTTPException(422, "Search query must contain at least three characters")
+    digest = hashlib.sha256(
+        (query.lower() + "|" + "|".join(sorted(set(channels)))).encode("utf-8")
+    ).hexdigest()[:20]
+    hour = datetime.now(timezone.utc).strftime("%Y%m%d%H")
+    try:
+        job = enqueue_agent_job(
+            db,
+            job_type="social_intelligence_scan",
+            target_type="social_topic",
+            target_id=str(uuid4()),
+            payload={
+                "query": query,
+                "channels": list(dict.fromkeys(channels)),
+                "requested_by": payload.requested_by.strip(),
+            },
+            idempotency_key=f"social-intelligence:{digest}:{hour}",
+            priority=35,
+            max_attempts=2,
+        )
+        db.commit()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {
+        "queued": True,
+        "job_id": job.id,
+        "status": job.status,
+        "agent": job.agent_slug,
+        "editorial_status": "unverified_research_leads_only",
+        "warning": "External social posts are not corroboration and must not be published without independent editorial review.",
+    }
 
 
 @router.get("/agents", dependencies=[Depends(require_orchestration_operator)])
