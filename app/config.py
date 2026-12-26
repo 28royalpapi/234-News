@@ -21,7 +21,7 @@ ENABLE_AGENT_WORKER = os.getenv("ENABLE_AGENT_WORKER", "false").lower() == "true
 DB_INIT_ON_STARTUP = os.getenv("DB_INIT_ON_STARTUP", "true").lower() == "true"
 PUBLIC_DATA_PROVIDER = os.getenv("PUBLIC_DATA_PROVIDER", "database").strip().lower()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
 WHATSAPP_CHANNEL_URL = os.getenv("WHATSAPP_CHANNEL_URL", "").strip()
 ENABLE_BROWSER_CRAWLER = os.getenv("ENABLE_BROWSER_CRAWLER", "true").lower() == "true"
 CRAWL_USER_AGENT = os.getenv(
