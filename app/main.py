@@ -28,6 +28,7 @@ from app.models import (
     ProgrammeSlot, ResearchDesk, ResearchTask, Rundown, RundownSegment, Source, Story,
     VisualAsset, VisualAssetRightsReview, ResearchAssignment, ResearchFinding, ResearchBrief, StoryCorrection, EditorialDecision, SourceObservation, SourceObservationFeedState, SourceObservationReview, StoryLinkCandidate, RundownEditorialReview,
 )
+from app.services.public_data import call_public_rpc, PublicDataError
 from app.services.editorial import resolve_theme
 from app.services.director import assign_occurrence_desks
 from app.services.evidence import article_evidence_matches
@@ -366,9 +367,19 @@ async def health(db: Session = Depends(get_db)):
         # Local test/dev databases may not have the cloud worker migration installed.
         autonomous_worker["state"] = "not_configured"
 
+    public_data_status = "local_database"
+    if PUBLIC_DATA_PROVIDER == "supabase_rpc":
+        try:
+            schedule_check = call_public_rpc("api_public_schedule", {})
+            if not isinstance(schedule_check, list) or len(schedule_check) != 7:
+                raise PublicDataError("Public schedule RPC returned an invalid shape.")
+            public_data_status = "healthy"
+        except PublicDataError as exc:
+            raise HTTPException(503, "Public newsroom data service is unavailable.") from exc
     return {
         "status": "ok",
         "database": "supabase_rpc" if PUBLIC_DATA_PROVIDER == "supabase_rpc" else "connected",
+        "public_data": public_data_status,
         "timezone": "Africa/Lagos",
         "local_time": datetime.now(NEWSROOM_TZ).isoformat(),
         "scheduler_enabled": ENABLE_SCHEDULER,
