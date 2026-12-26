@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import threading
 from typing import Literal
 
@@ -35,12 +36,36 @@ MODEL_STATE: dict = {"loaded": False, "error": None, "model": None, "tokenizer":
 app = FastAPI(title="234 News YarnGPT TTS", version="0.1.0")
 
 
+class PronunciationRule(BaseModel):
+    term: str = Field(min_length=1, max_length=240)
+    pronunciation_text: str = Field(min_length=1, max_length=400)
+
+
 class SpeechRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     language: Literal["en"] = "en"
     speaker: str = "idera"
     presenter_slug: str | None = Field(default=None, max_length=80)
     synthetic_disclosure: bool = True
+    pronunciations: list[PronunciationRule] = Field(default_factory=list, max_length=500)
+
+
+def apply_pronunciation_overrides(text: str, rules: list[PronunciationRule]) -> str:
+    """Apply editor-approved pronunciation spellings to spoken audio only.
+
+    The stored editorial script remains unchanged. Long phrases are applied before
+    short terms, and Unicode word boundaries prevent accidental substring edits.
+    """
+    spoken = text
+    for rule in sorted(rules, key=lambda item: len(item.term), reverse=True):
+        pattern = r"(?<!\\w)" + re.escape(rule.term) + r"(?!\\w)"
+        spoken = re.sub(
+            pattern,
+            lambda _match, value=rule.pronunciation_text: value,
+            spoken,
+            flags=re.IGNORECASE,
+        )
+    return spoken
 
 
 def _authorize(authorization: str | None) -> None:
@@ -102,7 +127,8 @@ def synthesize(payload: SpeechRequest, authorization: str | None = Header(defaul
         raise HTTPException(422, "Narration text cannot be empty")
     try:
         model, tokenizer = _load_models()
-        prompt = tokenizer.create_prompt(payload.text.strip(), lang="english", speaker_name=speaker)
+        spoken_text = apply_pronunciation_overrides(payload.text.strip(), payload.pronunciations)
+        prompt = tokenizer.create_prompt(spoken_text, lang="english", speaker_name=speaker)
         input_ids = tokenizer.tokenize_prompt(prompt)
         with torch.inference_mode():
             output = model.generate(
@@ -124,6 +150,7 @@ def synthesize(payload: SpeechRequest, authorization: str | None = Header(defaul
                 "X-234-TTS-Model": MODEL_ID,
                 "X-234-TTS-Language": "en",
                 "X-234-TTS-Synthetic": "true",
+                "X-234-Pronunciation-Overrides": str(len(payload.pronunciations)),
             },
         )
     except HTTPException:
