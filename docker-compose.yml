@@ -7,6 +7,8 @@ services:
       POSTGRES_PASSWORD: newsroom_local_only
     volumes:
       - newsroom-postgres:/var/lib/postgresql/data
+    labels:
+      com.234.role: database
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U newsroom -d newsroom"]
       interval: 5s
@@ -19,6 +21,8 @@ services:
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - newsroom-redis:/data
+    labels:
+      com.234.role: cache
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -105,8 +109,34 @@ services:
       - mediamtx
     restart: unless-stopped
 
+  ops-watchdog:
+    build:
+      context: ./ops_watchdog
+    profiles: ["ops"]
+    environment:
+      OPS_WATCHDOG_API_URL: \${OPS_WATCHDOG_API_URL:-http://newsroom:8000/api/orchestration/operations/incidents}
+      OPS_WATCHDOG_TOKEN: \${OPS_WATCHDOG_TOKEN-}
+      OPS_WATCHDOG_POLL_SECONDS: \${OPS_WATCHDOG_POLL_SECONDS:-20}
+      OPS_WATCHDOG_UNHEALTHY_POLLS: \${OPS_WATCHDOG_UNHEALTHY_POLLS:-3}
+      OPS_WATCHDOG_MAX_RESTARTS: \${OPS_WATCHDOG_MAX_RESTARTS:-2}
+      OPS_WATCHDOG_WINDOW_SECONDS: \${OPS_WATCHDOG_WINDOW_SECONDS:-1800}
+      OPS_WATCHDOG_STATE_PATH: /state/restart-history.json
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ops-watchdog-state:/state
+    depends_on:
+      newsroom:
+        condition: service_started
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   newsroom:
     build: .
+    labels:
+      com.234.recovery.allow: newsroom
     env_file:
       - .env
     volumes:
@@ -136,6 +166,7 @@ services:
       YOUTUBE_REFRESH_TOKEN: ${YOUTUBE_REFRESH_TOKEN-}
       YOUTUBE_CHANNEL_ID: ${YOUTUBE_CHANNEL_ID-}
       YOUTUBE_NOTIFY_SUBSCRIBERS: ${YOUTUBE_NOTIFY_SUBSCRIBERS:-false}
+      OPS_WATCHDOG_TOKEN: ${OPS_WATCHDOG_TOKEN-}
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -159,3 +190,4 @@ volumes:
   presenter-media:
   public-media:
   sadtalker-checkpoints:
+  ops-watchdog-state:
