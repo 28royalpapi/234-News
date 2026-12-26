@@ -16,15 +16,13 @@ def _value(name: str) -> str:
     return os.getenv(name, "").strip()
 
 
+def _enabled(name: str) -> bool:
+    return _value(name).lower() in {"1", "true", "yes", "on"}
+
+
 def social_channel_readiness() -> dict[str, dict[str, Any]]:
-    """Report configuration only; a configured token is not proof of a successful post."""
+    """Report configuration only; credentials never prove successful account access."""
     return {
-        "x": {
-            "configured": bool(_value("X_USER_ACCESS_TOKEN")),
-            "required": ["X_USER_ACCESS_TOKEN"],
-            "account": _value("X_ACCOUNT_LABEL") or None,
-            "note": "OAuth 2.0 user-context token with tweet.write scope. X API is pay-per-use.",
-        },
         "facebook": {
             "configured": bool(_value("FACEBOOK_PAGE_ID") and _value("FACEBOOK_PAGE_ACCESS_TOKEN")),
             "required": ["FACEBOOK_PAGE_ID", "FACEBOOK_PAGE_ACCESS_TOKEN"],
@@ -35,14 +33,20 @@ def social_channel_readiness() -> dict[str, dict[str, Any]]:
             "configured": bool(_value("INSTAGRAM_USER_ID") and _value("INSTAGRAM_ACCESS_TOKEN")),
             "required": ["INSTAGRAM_USER_ID", "INSTAGRAM_ACCESS_TOKEN"],
             "account": _value("INSTAGRAM_ACCOUNT_LABEL") or None,
-            "note": "Professional Business/Creator account with instagram_business_content_publishing permission.",
+            "note": "Professional Business/Creator account with publishing permission and public HTTPS media.",
+        },
+        "tiktok": {
+            "configured": bool(_value("TIKTOK_ACCESS_TOKEN") and _value("TIKTOK_PRIVACY_LEVEL") and _enabled("TIKTOK_CONTENT_POSTING_AUDITED")),
+            "required": ["TIKTOK_ACCESS_TOKEN", "TIKTOK_PRIVACY_LEVEL", "TIKTOK_CONTENT_POSTING_AUDITED=true"],
+            "account": _value("TIKTOK_ACCOUNT_LABEL") or None,
+            "audit_passed": _enabled("TIKTOK_CONTENT_POSTING_AUDITED"),
+            "note": "Direct Post requires video.publish, fresh creator-info privacy validation, and a passed Content Posting API audit.",
         },
     }
 
 
 def configured_social_destinations() -> list[str]:
-    readiness = social_channel_readiness()
-    return [name for name, state in readiness.items() if state["configured"]]
+    return [name for name, state in social_channel_readiness().items() if state["configured"]]
 
 
 def _require_https_media_url(value: str) -> str:
@@ -62,7 +66,7 @@ def _response_json(response: httpx.Response, provider: str) -> dict[str, Any]:
         except (ValueError, AttributeError):
             message = response.text[:1000]
         for secret_name in (
-            "X_USER_ACCESS_TOKEN", "FACEBOOK_PAGE_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN",
+            "FACEBOOK_PAGE_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN", "TIKTOK_ACCESS_TOKEN",
         ):
             secret = _value(secret_name)
             if secret:
@@ -77,44 +81,6 @@ def _response_json(response: httpx.Response, provider: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SocialPublishingError(f"{provider} returned an unexpected response")
     return payload
-
-
-def publish_x_post(
-    *,
-    title: str,
-    description: str,
-    public_url: str,
-    client: httpx.Client | None = None,
-) -> dict[str, Any]:
-    token = _value("X_USER_ACCESS_TOKEN")
-    if not token:
-        raise SocialPublishingError("X is not connected. Configure X_USER_ACCESS_TOKEN from the authorised 234 News developer app.")
-    url = _require_https_media_url(public_url)
-    detail = " ".join((description or "").split())
-    # Leave room for the link and line break. X applies its own URL weighting.
-    text = title.strip()
-    if detail:
-        text += "\n\n" + detail[: max(0, 220 - len(text))]
-    text += "\n" + url
-    if len(text) > 280:
-        text = text[: max(0, 279 - len(url))].rstrip() + " " + url
-    payload = {"text": text}
-    own_client = client is None
-    api = client or httpx.Client(timeout=30.0)
-    try:
-        response = api.post(
-            "https://api.x.com/2/tweets",
-            json=payload,
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        )
-        result = _response_json(response, "X")
-    finally:
-        if own_client:
-            api.close()
-    post_id = (result.get("data") or {}).get("id")
-    if not post_id:
-        raise SocialPublishingError("X accepted no post ID in its response")
-    return {"destination": "x", "external_id": str(post_id), "url": f"https://x.com/i/web/status/{post_id}"}
 
 
 def publish_facebook_page_post(
@@ -240,6 +206,123 @@ def publish_instagram_reel(
     }
 
 
+def _tiktok_data(response: httpx.Response, stage: str) -> dict[str, Any]:
+    payload = _response_json(response, "TikTok")
+    error = payload.get("error") or {}
+    code = str(error.get("code") or "ok").lower()
+    if code not in {"ok", "0", ""}:
+        raise SocialPublishingError(
+            f"TikTok {stage} failed: {str(error.get('message') or code)[:800]}"
+        )
+    data = payload.get("data") or {}
+    if not isinstance(data, dict):
+        raise SocialPublishingError(f"TikTok {stage} returned an unexpected data object")
+    return data
+
+
+def _utf16_length(value: str) -> int:
+    return len(value.encode("utf-16-le")) // 2
+
+
+def publish_tiktok_video(
+    *,
+    title: str,
+    description: str,
+    public_url: str,
+    client: httpx.Client | None = None,
+    poll_interval_seconds: float = 3.0,
+    max_polls: int = 30,
+) -> dict[str, Any]:
+    """Publish via TikTok Direct Post after checking creator privacy and app audit."""
+    token = _value("TIKTOK_ACCESS_TOKEN")
+    privacy_level = _value("TIKTOK_PRIVACY_LEVEL")
+    if not token:
+        raise SocialPublishingError("TikTok is not connected: authorised access token is missing.")
+    if not privacy_level:
+        raise SocialPublishingError("TikTok privacy is not configured by the account owner.")
+    if not _enabled("TIKTOK_CONTENT_POSTING_AUDITED"):
+        raise SocialPublishingError(
+            "TikTok Direct Post is disabled until the Content Posting API audit passes."
+        )
+    video_url = _require_https_media_url(public_url)
+    api = client or httpx.Client(timeout=60.0)
+    own_client = client is None
+    base = "https://open.tiktokapis.com/v2"
+    try:
+        creator = _tiktok_data(api.post(
+            f"{base}/post/publish/creator_info/query/",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"},
+            json={},
+        ), "creator-info check")
+        if privacy_level not in (creator.get("privacy_level_options") or []):
+            raise SocialPublishingError(
+                "The selected TikTok privacy level is not available for this creator account."
+            )
+        username = str(creator.get("creator_username") or "")
+        caption = title.strip()
+        if description.strip():
+            caption += "\n\n" + " ".join(description.split())
+        caption = caption[:2200]
+        while _utf16_length(caption) > 2200:
+            caption = caption[:-1]
+        initialized = _tiktok_data(api.post(
+            f"{base}/post/publish/video/init/",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"},
+            json={
+                "post_info": {
+                    "title": caption,
+                    "privacy_level": privacy_level,
+                    "disable_comment": not _enabled("TIKTOK_ALLOW_COMMENTS"),
+                    "disable_duet": not _enabled("TIKTOK_ALLOW_DUET"),
+                    "disable_stitch": not _enabled("TIKTOK_ALLOW_STITCH"),
+                },
+                "source_info": {"source": "PULL_FROM_URL", "video_url": video_url},
+            },
+        ), "Direct Post initialisation")
+        publish_id = initialized.get("publish_id")
+        if not publish_id:
+            raise SocialPublishingError("TikTok did not return a publish ID.")
+        final = {}
+        polls = max(1, min(max_polls, 60))
+        for poll in range(polls):
+            final = _tiktok_data(api.post(
+                f"{base}/post/publish/status/fetch/",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"},
+                json={"publish_id": publish_id},
+            ), "publication status check")
+            status = str(final.get("status") or "").upper()
+            if status in {"PUBLISH_COMPLETE", "FAILED", "CANCELLED"}:
+                break
+            if poll + 1 < polls:
+                time.sleep(max(0.0, poll_interval_seconds))
+        else:
+            raise SocialPublishingError(
+                "TikTok is still processing this publish ID; inspect status before retrying."
+            )
+        if str(final.get("status") or "").upper() != "PUBLISH_COMPLETE":
+            raise SocialPublishingError(
+                "TikTok did not publish the video: "
+                + str(final.get("fail_reason") or final.get("status") or "unknown failure")[:800]
+            )
+        published_ids = final.get("publicaly_available_post_id") or []
+        external_id = str(published_ids[0]) if published_ids else str(publish_id)
+        permalink = (
+            f"https://www.tiktok.com/@{username}/video/{external_id}"
+            if username and published_ids else "https://www.tiktok.com/"
+        )
+    finally:
+        if own_client:
+            api.close()
+    return {
+        "destination": "tiktok",
+        "external_id": external_id,
+        "url": permalink,
+        "publish_id": str(publish_id),
+        "privacy_level": privacy_level,
+        "creator_username": username or None,
+    }
+
+
 def publish_release_to_social(
     destination: str,
     *,
@@ -247,10 +330,10 @@ def publish_release_to_social(
     description: str,
     public_url: str,
 ) -> dict[str, Any]:
-    if destination == "x":
-        return publish_x_post(title=title, description=description, public_url=public_url)
     if destination == "facebook":
         return publish_facebook_page_post(title=title, description=description, public_url=public_url)
     if destination == "instagram":
         return publish_instagram_reel(title=title, description=description, public_url=public_url)
+    if destination == "tiktok":
+        return publish_tiktok_video(title=title, description=description, public_url=public_url)
     raise SocialPublishingError(f"Unsupported social destination: {destination}")
