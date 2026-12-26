@@ -171,12 +171,6 @@ def create_release(payload: ReleaseCreate, db: Session = Depends(get_db)):
 
 @router.get("/releases", dependencies=[Depends(require_broadcast_operator)])
 def list_releases(status: str | None = None, db: Session = Depends(get_db)):
-    query = db.query(BroadcastRelease, Programme.name).join(
-        ProgrammeOccurrence, ProgrammeOccurrence.id == BroadcastRelease.occurrence_id
-    ).join(
-        Programme, Programme.id == ProgrammeOccurrence.slot_id
-    )
-    # ProgrammeOccurrence points to a programme slot, not directly to Programme.
     from app.models import ProgrammeSlot
     query = db.query(BroadcastRelease, Programme.name).join(
         ProgrammeOccurrence, ProgrammeOccurrence.id == BroadcastRelease.occurrence_id
@@ -451,18 +445,23 @@ def public_live_status(db: Session = Depends(get_db)):
 
 @router.get("/public/releases")
 def public_releases(limit: int = Query(default=20, ge=1, le=100), db: Session = Depends(get_db)):
-    rows = db.query(BroadcastRelease).filter(BroadcastRelease.status == "published").order_by(
-        BroadcastRelease.published_at.desc()
-    ).limit(limit).all()
+    rows = db.query(BroadcastRelease).filter(
+        BroadcastRelease.status.in_(("published", "partial"))
+    ).order_by(BroadcastRelease.published_at.desc()).limit(limit * 2).all()
     output = []
     for release in rows:
         destinations = db.query(BroadcastPublication).filter(
             BroadcastPublication.release_id == release.id,
             BroadcastPublication.status == "published",
         ).all()
+        # A partial release is public only when the website copy has actually succeeded.
+        if not any(p.destination == "website" and p.public_url for p in destinations):
+            continue
         output.append({
             "id": release.id, "title": release.title, "description": release.description,
             "published_at": release.published_at.isoformat() if release.published_at else None,
             "destinations": [{"destination": p.destination, "url": p.public_url} for p in destinations],
         })
+        if len(output) >= limit:
+            break
     return output
