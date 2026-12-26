@@ -214,3 +214,20 @@ class PresenterAvatarReview(Base):
     visual_quality_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     review_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PresenterVoiceAudition(Base):
+    __tablename__ = "presenter_voice_auditions"
+    __table_args__ = (Index("ix_presenter_voice_auditions_profile", "presenter_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    presenter_id: Mapped[str] = mapped_column(ForeignKey("presenter_profiles.id", ondelete="CASCADE"))
+    engine_id: Mapped[str] = mapped_column(ForeignKey("presenter_engines.id", ondelete="RESTRICT"))
+    requested_by: Mapped[str] = mapped_column(String(180))
+    language: Mapped[str] = mapped_column(String(12), default="en")
+    voice_preset: Mapped[str] = mapped_column(String(80))
+    script_text: Mapped[str] = mapped_column(Text)
+    audio_asset_uri: Mapped[str] = mapped_column(String(1200))
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    generation_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
