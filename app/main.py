@@ -177,6 +177,11 @@ def public_news_page():
     return FileResponse(STATIC_DIR / "public-news.html")
 
 
+@app.get("/category/{category}")
+def public_category_page(category: str):
+    return FileResponse(STATIC_DIR / "public-news.html")
+
+
 @app.get("/article/{story_id}")
 def public_article_page(story_id: str):
     return FileResponse(STATIC_DIR / "public-article.html")
@@ -217,6 +222,11 @@ def interview_host_workspace():
 @app.get("/watch")
 def public_watch_page():
     return FileResponse(STATIC_DIR / "watch.html")
+
+
+@app.get("/schedule")
+def public_schedule_page():
+    return FileResponse(STATIC_DIR / "schedule.html")
 
 
 @app.get("/api/health")
