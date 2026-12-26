@@ -53,6 +53,7 @@ from app.commercial_seed import seed_commercial_packages
 from app.orchestration_seed import seed_agent_registry
 from app.orchestration_api import router as orchestration_router
 from app.broadcast_api import router as broadcast_router
+from app.public_site_api import router as public_site_router
 from app.interview_host_api import router as interview_host_router
 from app.interview_host_seed import seed_interview_engine_candidates
 from app.presenter_api import router as presenter_router
@@ -164,13 +165,33 @@ app.include_router(presenter_router)
 app.include_router(commercial_router)
 app.include_router(orchestration_router)
 app.include_router(broadcast_router)
+app.include_router(public_site_router)
 app.include_router(interview_host_router)
 
 
 @app.get("/")
+def public_home_page():
+    return FileResponse(STATIC_DIR / "public-home.html")
+
+
+@app.get("/news")
+def public_news_page():
+    return FileResponse(STATIC_DIR / "public-news.html")
+
+
+@app.get("/article/{story_id}")
+def public_article_page(story_id: str):
+    return FileResponse(STATIC_DIR / "public-article.html")
+
+
+@app.get("/operator")
 def dashboard():
     return FileResponse(STATIC_DIR / "index.html")
 
+
+@app.get("/category/{category}")
+def public_category_page(category: str):
+    return FileResponse(STATIC_DIR / "public-news.html")
 
 @app.get("/operator/presenters")
 def presenter_workspace():
