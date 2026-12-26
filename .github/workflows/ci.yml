@@ -90,49 +90,25 @@ jobs:
             supabase/migrations/20261212095608_add_aes_chat_intake_and_retry_backoff.sql; do
             docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d aes_ci < "$migration"
           done
-          docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U postgres -d aes_ci <<'SQL'
-          DO $
-          DECLARE
-            table_count integer;
-          BEGIN
-            SELECT count(*) INTO table_count
-              FROM pg_class c
-              JOIN pg_namespace n ON n.oid = c.relnamespace
-             WHERE n.nspname = 'aes_control'
-               AND c.relkind = 'r'
-               AND c.relrowsecurity;
-            IF table_count <> 5 THEN
-              RAISE EXCEPTION 'Expected 5 RLS-protected AES tables, found %', table_count;
-            END IF;
-            IF has_schema_privilege('anon','aes_control','USAGE')
-               OR has_schema_privilege('authenticated','aes_control','USAGE') THEN
-              RAISE EXCEPTION 'AES schema is exposed to public application roles';
-            END IF;
-            IF NOT has_schema_privilege('service_role','aes_control','USAGE') THEN
-              RAISE EXCEPTION 'service_role cannot use AES schema';
-            END IF;
-            IF has_table_privilege('anon','aes_control.tasks','SELECT')
-               OR has_table_privilege('authenticated','aes_control.tasks','SELECT') THEN
-              RAISE EXCEPTION 'AES tasks table is exposed to public application roles';
-            END IF;
-            IF NOT has_table_privilege('service_role','aes_control.tasks','SELECT')
-               OR NOT has_table_privilege('service_role','aes_control.tasks','INSERT')
-               OR NOT has_table_privilege('service_role','aes_control.tasks','UPDATE') THEN
-              RAISE EXCEPTION 'service_role lacks expected AES task permissions';
-            END IF;
-            IF has_function_privilege('anon','public.aes_chat_enqueue(text,text,text,jsonb,text,text,smallint)','EXECUTE')
-               OR has_function_privilege('authenticated','public.aes_chat_enqueue(text,text,text,jsonb,text,text,smallint)','EXECUTE') THEN
-              RAISE EXCEPTION 'AES chat intake RPC is executable by public roles';
-            END IF;
-            IF NOT has_function_privilege('service_role','public.aes_chat_enqueue(text,text,text,jsonb,text,text,smallint)','EXECUTE')
-               OR NOT has_function_privilege('service_role','public.aes_worker_claim(text,integer)','EXECUTE')
-               OR NOT has_function_privilege('service_role','public.aes_worker_complete(uuid,uuid,uuid,text,text,text,text)','EXECUTE')
-               OR NOT has_function_privilege('service_role','public.aes_worker_fail(uuid,uuid,uuid,text,boolean)','EXECUTE')
-               OR NOT has_function_privilege('service_role','public.aes_worker_heartbeat(uuid,uuid,uuid,text,jsonb,text,integer)','EXECUTE') THEN
-              RAISE EXCEPTION 'service_role is missing one or more AES worker RPC grants';
-            END IF;
-          END $;
-          SQL
+          table_count=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='aes_control' AND c.relkind='r' AND c.relrowsecurity")
+          test "$table_count" = "5"
+          anon_usage=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT has_schema_privilege('anon','aes_control','USAGE')")
+          auth_usage=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT has_schema_privilege('authenticated','aes_control','USAGE')")
+          service_usage=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT has_schema_privilege('service_role','aes_control','USAGE')")
+          test "$anon_usage" = "f"
+          test "$auth_usage" = "f"
+          test "$service_usage" = "t"
+          anon_table=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT has_table_privilege('anon','aes_control.tasks','SELECT')")
+          auth_table=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT has_table_privilege('authenticated','aes_control.tasks','SELECT')")
+          service_table=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT has_table_privilege('service_role','aes_control.tasks','SELECT') AND has_table_privilege('service_role','aes_control.tasks','INSERT') AND has_table_privilege('service_role','aes_control.tasks','UPDATE')")
+          test "$anon_table" = "f"
+          test "$auth_table" = "f"
+          test "$service_table" = "t"
+          anon_rpc=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT has_function_privilege('anon','public.aes_chat_enqueue(text,text,text,jsonb,text,text,smallint)','EXECUTE') OR has_function_privilege('authenticated','public.aes_chat_enqueue(text,text,text,jsonb,text,text,smallint)','EXECUTE')")
+          service_rpc=$(docker exec "$container" psql -At -U postgres -d aes_ci -c "SELECT has_function_privilege('service_role','public.aes_chat_enqueue(text,text,text,jsonb,text,text,smallint)','EXECUTE') AND has_function_privilege('service_role','public.aes_worker_claim(text,integer)','EXECUTE') AND has_function_privilege('service_role','public.aes_worker_complete(uuid,uuid,uuid,text,text,text,text)','EXECUTE') AND has_function_privilege('service_role','public.aes_worker_fail(uuid,uuid,uuid,text,boolean)','EXECUTE') AND has_function_privilege('service_role','public.aes_worker_heartbeat(uuid,uuid,uuid,text,jsonb,text,integer)','EXECUTE')")
+          test "$anon_rpc" = "f"
+          test "$service_rpc" = "t"
+
       - name: Build production newsroom container
         run: docker build --pull -t 234-newsroom:ci .
       - name: Check application startup, database seeding and OpenAPI
