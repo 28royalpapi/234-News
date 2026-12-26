@@ -2483,6 +2483,8 @@ Deno.serve(async (request: Request) => {
     backfill_articles_checked:0,backfill_story_links_processed:0,
     backfill_observations_processed:0,backfill_skipped_inconsistent:0,backfill_failures:0,
     structured_feeds_checked:0,structured_observations_created:0,structured_feed_errors:0,
+    news_radar_sources_checked:0,news_radar_articles_saved:0,news_radar_urgent_leads:0,
+    news_radar_schedule_overrides:0,news_radar_source_failures:0,news_radar_errors:0,
   };
   try {
     const radar = await runNewsRadar();
