@@ -186,7 +186,8 @@ async def presenter_readiness(db: Session = Depends(get_db)):
         "active_schedule_slots": total_slots,
         "slots_with_presenter_assignment": assigned_slots,
         "slots_assignment_complete": total_slots > 0 and assigned_slots == total_slots,
-        "commercially_cleared_tts_engines": len(approved_tts),\n        "presenter_voices_auditioned_and_approved": approved_voices,
+        "commercially_cleared_tts_engines": len(approved_tts),
+        "presenter_voices_auditioned_and_approved": approved_voices,
         "original_avatars_uploaded_and_approved": approved_avatars,
         "tts_runtime_configured": bool(tts_url),
         "tts_worker_reachable": tts_worker_reachable,
@@ -301,8 +302,8 @@ async def upload_presenter_avatar(
     if len(content) > 12 * 1024 * 1024:
         raise HTTPException(413, "Avatar artwork must be 12 MB or smaller")
     valid_signature = (
-        (file.content_type == "image/png" and content.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
-        or (file.content_type == "image/jpeg" and content.startswith(b"\\xff\\xd8\\xff"))
+        (file.content_type == "image/png" and content.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10])))
+        or (file.content_type == "image/jpeg" and content.startswith(bytes([255, 216, 255])))
         or (file.content_type == "image/webp" and content.startswith(b"RIFF") and content[8:12] == b"WEBP")
     )
     if not valid_signature:
