@@ -553,7 +553,7 @@ function renderBriefs(rows) {
     const questions = (row.open_questions || []).slice(0,4).map(esc).join(" · ");
     const conflicts = (row.conflicts || []).slice(0,3).map(item => esc(item.issue)).join(" · ");
     const rewriteSources = (row.rewrite_sources || []).map(source => {
-      const url = /^https?:\\/\\//i.test(source.url || "") ? source.url : "#";
+      const url = /^https?:\/\//i.test(source.url || "") ? source.url : "#";
       return '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.publisher)+' · '+esc(source.title)+'</a>';
     }).join(" · ");
     const editorialDraft = row.editorial_draft
