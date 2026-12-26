@@ -69,10 +69,11 @@ def test_facebook_publishing_uses_page_access_token_and_link_post(monkeypatch):
         client=_client(handler),
     )
 
-    assert "/v27.0/page-234/feed" in captured["url"]
+    assert "/v27.0/page-234/videos" in captured["url"]
     assert captured["form"]["access_token"] == ["page-token"]
+    assert captured["form"]["file_url"] == ["https://234news.ng/media/broadcasts/evening.mp4"]
     assert result["external_id"] == "page-234_456"
-    assert result["url"] == "https://facebook.com/page-234_456"
+    assert result["url"] == "https://www.facebook.com/watch/?v=page-234_456"
 
 
 def test_instagram_publishes_reel_only_after_media_container_finishes(monkeypatch):
