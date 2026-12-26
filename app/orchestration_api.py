@@ -303,6 +303,56 @@ class WorkflowCreate(BaseModel):
     requested_by: str = Field(min_length=2, max_length=180)
 
 
+@router.get("/social-intelligence/readiness", dependencies=[Depends(require_orchestration_operator)])
+def social_intelligence_status():
+    from app.services.social_intelligence import social_intelligence_readiness
+    return social_intelligence_readiness()
+
+
+@router.post("/social-intelligence/refresh", dependencies=[Depends(require_orchestration_operator)], status_code=202)
+def request_social_intelligence_refresh(
+    requested_by: str = Query(min_length=2, max_length=180),
+    lookback_hours: int = Query(default=48, ge=1, le=168),
+    limit_per_account: int = Query(default=12, ge=1, le=30),
+    db: Session = Depends(get_db),
+):
+    from app.services.social_intelligence import social_intelligence_readiness
+    readiness = social_intelligence_readiness()
+    if not readiness["configured"]:
+        raise HTTPException(
+            409,
+            "Read-only social monitoring is not configured. Install the official Agent Reach CLI, review its account list, then enable SOCIAL_INTELLIGENCE_ENABLED.",
+        )
+    hour_key = datetime.now(timezone.utc).strftime("%Y%m%d%H")
+    try:
+        job = enqueue_agent_job(
+            db,
+            job_type="social_intelligence_digest",
+            target_type="social_intelligence",
+            target_id=hour_key,
+            payload={
+                "requested_by": requested_by.strip(),
+                "lookback_hours": lookback_hours,
+                "limit_per_account": limit_per_account,
+            },
+            idempotency_key=f"social-intelligence-digest:{hour_key}",
+            priority=60,
+            max_attempts=2,
+        )
+        db.commit()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {
+        "queued": True,
+        "job_id": job.id,
+        "status": job.status,
+        "agent": job.agent_slug,
+        "lookback_hours": lookback_hours,
+        "read_only": True,
+        "posting_performed": False,
+    }
+
+
 @router.get("/agents", dependencies=[Depends(require_orchestration_operator)])
 def list_agents(db: Session = Depends(get_db)):
     return [_agent(row) for row in db.query(NewsroomAgent).order_by(NewsroomAgent.department, NewsroomAgent.display_name).all()]
