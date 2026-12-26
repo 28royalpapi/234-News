@@ -41,6 +41,7 @@ from app.services.observation_review import (
 from app.orchestration_models import BroadcastMaster, BroadcastPublication, BroadcastRelease
 from app.orchestration_seed import refresh_agent_availability
 from app.services.social_publisher import configured_social_destinations, publish_release_to_social
+from app.services.youtube import youtube_oauth_configured
 
 logger = logging.getLogger(__name__)
 
