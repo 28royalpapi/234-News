@@ -170,7 +170,7 @@ class _DirectorySession:
         self.statements.append((sql, params or {}))
         if "from public.presenter_profiles" in sql:
             return _FakeRows(rows=self.profile_rows, first=self.profile_rows[0] if self.profile_rows else None)
-        if "from public.programmes p" in sql:
+        if "from public.programmes" in sql:
             return _FakeRows(rows=self.programme_rows, first=self.programme_rows[0] if self.programme_rows else None)
         if "from public.programme_slots" in sql:
             return _FakeRows(rows=self.slot_rows)
