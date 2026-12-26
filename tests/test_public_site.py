@@ -34,10 +34,11 @@ class _FakeSession:
         self.params.append(params or {})
         if "from public.programme_slots" in sql:
             return _FakeRows(rows=self.schedule_rows)
-        if "select id,headline,verification_status,updated_at" in sql:
+        if "select id,headline,category,verification_status,updated_at" in sql:
             return _FakeRows(first={
                 "id": "story-id",
                 "headline": "A verified Nigerian news story",
+                "category": "Politics",
                 "verification_status": "corroborated",
                 "updated_at": None,
             })
