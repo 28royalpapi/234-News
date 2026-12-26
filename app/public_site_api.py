@@ -7,9 +7,16 @@ from sqlalchemy import text
 
 from app.db import SessionLocal
 from app.config import PUBLIC_DATA_PROVIDER
-from app.services.public_data import call_public_rpc
+from app.services.public_data import call_public_rpc, PublicDataError
 
 router = APIRouter(prefix="/api/public", tags=["public newsroom website"])
+
+
+def _public_rpc(name: str, payload: dict):
+    try:
+        return call_public_rpc(name, payload)
+    except PublicDataError as exc:
+        raise HTTPException(503, "Public newsroom data is temporarily unavailable.") from exc
 
 # The public news surface is intentionally stricter than the internal archive:
 # both source publication and newsroom retrieval must be recent.
@@ -35,7 +42,7 @@ def public_news(
     category_value = category_text or None
     search_value = search_text or None
     if PUBLIC_DATA_PROVIDER == "supabase_rpc":
-        result = call_public_rpc("api_public_news", {
+        result = _public_rpc("api_public_news", {
             "p_limit": limit, "p_category": category_value, "p_search": search_value,
         })
         return result if isinstance(result, list) else []
@@ -94,7 +101,7 @@ def public_news(
 def public_schedule():
     """Return the active Monday-to-Sunday programme grid in Africa/Lagos time."""
     if PUBLIC_DATA_PROVIDER == "supabase_rpc":
-        result = call_public_rpc("api_public_schedule", {})
+        result = _public_rpc("api_public_schedule", {})
         return result if isinstance(result, list) else []
     with _session() as db:
         rows = db.execute(text("""
@@ -123,7 +130,7 @@ def public_schedule():
 @router.get("/news/{story_id}")
 def public_news_detail(story_id: str):
     if PUBLIC_DATA_PROVIDER == "supabase_rpc":
-        result = call_public_rpc("api_public_news_detail", {"p_story_id": story_id})
+        result = _public_rpc("api_public_news_detail", {"p_story_id": story_id})
         if not isinstance(result, dict):
             raise HTTPException(404, "Approved news story with recent source evidence not found.")
         return result
