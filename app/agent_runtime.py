@@ -40,6 +40,7 @@ from app.services.observation_review import (
 )
 from app.orchestration_models import BroadcastMaster, BroadcastPublication, BroadcastRelease
 from app.orchestration_seed import refresh_agent_availability
+from app.services.social_publisher import configured_social_destinations, publish_release_to_social
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +54,20 @@ JOB_AGENT_MAP = {
     "assemble_broadcast_master": "broadcast-director",
     "publish_release_website": "web-publisher",
     "publish_release_youtube": "youtube-publisher",
+    "publish_release_x": "social-distribution",
+    "publish_release_facebook": "social-distribution",
+    "publish_release_instagram": "social-distribution",
     "operations_health_check": "engineering-operations",
 }
 JOB_LEASE_MINUTES = 20
 WORKER_ID = os.getenv("AGENT_WORKER_ID", f"newsroom-agent-{uuid4().hex[:8]}")
+PUBLISH_JOB_DESTINATIONS = {
+    "publish_release_website": "website",
+    "publish_release_youtube": "youtube",
+    "publish_release_x": "x",
+    "publish_release_facebook": "facebook",
+    "publish_release_instagram": "instagram",
+}
 
 
 class PermanentJobError(RuntimeError):
@@ -524,7 +535,8 @@ def _sync_release_status(db, release: BroadcastRelease) -> None:
     ).all()
     successful = {row.destination for row in publications if row.status == "published"}
     failures = {row.destination for row in publications if row.status in {"failed", "blocked_configuration"}}
-    if {"website", "youtube"}.issubset(successful):
+    required_destinations = {"website", "youtube"} | set(configured_social_destinations())
+    if required_destinations.issubset(successful):
         release.status = "published"
         release.published_at = datetime.now(timezone.utc)
     elif successful or failures:
@@ -646,6 +658,65 @@ def _publish_youtube(release_id: str) -> dict:
     return {"destination": "youtube", **result, "status": "published"}
 
 
+def _publish_social_release(release_id: str, destination: str) -> dict:
+    with SessionLocal() as db:
+        release = db.query(BroadcastRelease).filter(BroadcastRelease.id == release_id).first()
+        if not release or release.status not in {"approved", "publishing", "partial"} or not release.approved_by:
+            raise PermanentJobError("Only a named-editor-approved broadcast release can be published")
+        master = db.query(BroadcastMaster).filter(BroadcastMaster.id == release.master_id).first()
+        if not master or master.status != "ready" or not master.asset_uri:
+            raise PermanentJobError("A completed broadcast master is required for social publication")
+        website = db.query(BroadcastPublication).filter(
+            BroadcastPublication.release_id == release.id,
+            BroadcastPublication.destination == "website",
+            BroadcastPublication.status == "published",
+        ).first()
+        if not website or not website.public_url:
+            raise PermanentJobError("Publish the approved master to the 234 News website before social distribution")
+        publication = db.query(BroadcastPublication).filter(
+            BroadcastPublication.release_id == release.id,
+            BroadcastPublication.destination == destination,
+        ).first()
+        if publication and publication.status == "published" and publication.public_url:
+            return {
+                "destination": destination, "status": "published",
+                "public_url": publication.public_url, "already_published": True,
+            }
+        if publication is None:
+            publication = BroadcastPublication(release_id=release.id, destination=destination)
+            db.add(publication)
+            db.flush()
+        publication.status = "publishing"
+        publication.attempts = (publication.attempts or 0) + 1
+        publication.last_error = None
+        db.commit()
+        title = release.title
+        description = release.description
+        public_url = website.public_url
+
+    result = publish_release_to_social(
+        destination, title=title, description=description, public_url=public_url
+    )
+
+    with SessionLocal() as db:
+        publication = db.query(BroadcastPublication).filter(
+            BroadcastPublication.release_id == release_id,
+            BroadcastPublication.destination == destination,
+        ).first()
+        release = db.query(BroadcastRelease).filter(BroadcastRelease.id == release_id).first()
+        if publication is None or release is None:
+            raise PermanentJobError("Social publication record disappeared after provider acceptance")
+        publication.status = "published"
+        publication.external_id = result.get("external_id")
+        publication.public_url = result.get("url") or public_url
+        publication.published_at = datetime.now(timezone.utc)
+        publication.last_error = None
+        publication.result_metadata = result
+        _sync_release_status(db, release)
+        db.commit()
+    return {"destination": destination, **result, "status": "published"}
+
+
 async def _execute_job(job: AgentJob) -> dict:
     if job.job_type == "occurrence_research_refresh":
         return await _run_news_discovery(str(job.target_id), job.payload or {})
@@ -668,6 +739,9 @@ async def _execute_job(job: AgentJob) -> dict:
         return await asyncio.to_thread(_publish_website, str(job.target_id))
     if job.job_type == "publish_release_youtube":
         return await asyncio.to_thread(_publish_youtube, str(job.target_id))
+    if job.job_type in {"publish_release_x", "publish_release_facebook", "publish_release_instagram"}:
+        destination = PUBLISH_JOB_DESTINATIONS[job.job_type]
+        return await asyncio.to_thread(_publish_social_release, str(job.target_id), destination)
     raise PermanentJobError("No executor is registered for this job type")
 
 
@@ -728,8 +802,8 @@ async def _process_agent_job_inner(job_id: str) -> None:
                 if agent:
                     agent.available = False
                     agent.last_heartbeat_at = datetime.now(timezone.utc)
-                if job.job_type in {"publish_release_website", "publish_release_youtube"}:
-                    destination = "website" if job.job_type.endswith("website") else "youtube"
+                if job.job_type in PUBLISH_JOB_DESTINATIONS:
+                    destination = PUBLISH_JOB_DESTINATIONS[job.job_type]
                     publication = db.query(BroadcastPublication).filter(
                         BroadcastPublication.release_id == job.target_id,
                         BroadcastPublication.destination == destination,
@@ -759,8 +833,8 @@ async def _process_agent_job_inner(job_id: str) -> None:
                 if job.attempts >= job.max_attempts:
                     job.status = "failed"
                     job.completed_at = datetime.now(timezone.utc)
-                    if job.job_type in {"publish_release_website", "publish_release_youtube"}:
-                        destination = "website" if job.job_type.endswith("website") else "youtube"
+                    if job.job_type in PUBLISH_JOB_DESTINATIONS:
+                        destination = PUBLISH_JOB_DESTINATIONS[job.job_type]
                         publication = db.query(BroadcastPublication).filter(
                             BroadcastPublication.release_id == job.target_id,
                             BroadcastPublication.destination == destination,
