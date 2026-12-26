@@ -1,0 +1,30 @@
+logLevel: info
+logDestinations: [stdout]
+
+rtmp: yes
+rtmpAddress: :1935
+
+hls: yes
+hlsAddress: :8888
+hlsVariant: fmp4
+hlsSegmentCount: 8
+hlsSegmentDuration: 2s
+hlsPartDuration: 200ms
+hlsSegmentMaxSize: 50M
+hlsAlwaysRemux: yes
+
+webrtc: no
+srt: no
+rtsp: no
+
+api: yes
+apiAddress: :9997
+metrics: yes
+metricsAddress: :9998
+pprof: no
+
+# The RTMP publisher and HLS reader are inside the private Docker network.
+# The host ports, when exposed, are bound to loopback for a local reverse proxy.
+paths:
+  all_others:
+    source: publisher
