@@ -181,3 +181,20 @@ class PresenterEngineReview(Base):
     quality_audition_passed: Mapped[bool] = mapped_column(Boolean, default=False)
     review_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PresenterVoiceReview(Base):
+    __tablename__ = "presenter_voice_reviews"
+    __table_args__ = (Index("ix_presenter_voice_reviews_profile", "presenter_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    presenter_id: Mapped[str] = mapped_column(ForeignKey("presenter_profiles.id", ondelete="CASCADE"))
+    engine_id: Mapped[str] = mapped_column(ForeignKey("presenter_engines.id", ondelete="RESTRICT"))
+    reviewer_name: Mapped[str] = mapped_column(String(180))
+    decision: Mapped[str] = mapped_column(String(24))
+    native_editor_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    audio_quality_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    pronunciation_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    voice_identity_rights_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
